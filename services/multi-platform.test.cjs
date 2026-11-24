@@ -20,7 +20,10 @@ test('startup exposes cached cards read-only and a ready platform before slow lo
   const manager=new MultiPlatform(adapters);
   try {
     const cached=[{id:'qq:cached',platform:'qq',name:'Cached',editable:true}];
-    const session={platform:'multi',accounts:Object.fromEntries(['kugou','netease','qq'].map(p=>[p,{profile:{id:p}}]))};
+    const session={platform:'multi',accounts:{
+      kugou:{platform:'lite',cookie:{token:'fixture',userid:'kugou'},profile:{id:'kugou'}},
+      netease:{cookie:'fixture',profile:{id:'netease'}},qq:{credential:{musicid:1},profile:{id:'qq'}}
+    }};
     const first=await manager.run({op:'startup',session,cachedPlaylists:cached});
     assert.equal(first.playlists[0].id,'qq:cached');assert.equal(first.accounts.every(account=>!account.playlistsReady),true);
     for(let i=0;i<50 && !manager.accounts.netease.playlistsReady;i++)await new Promise(resolve=>setTimeout(resolve,2));
@@ -53,7 +56,7 @@ test('startup preserves failed-account cache, clears changed-account cache and r
   };
   const old={profile:{id:'old'}};
   try {
-    await manager.run({op:'startup',session:{platform:'multi',accounts:{netease:old,qq:old}},cachedPlaylists:[{id:'netease:old',platform:'netease'},{id:'qq:old',platform:'qq'}]});
+    await manager.run({op:'startup',session:{platform:'multi',accounts:{netease:{...old,cookie:'fixture'},qq:{...old,credential:{musicid:1}}}},cachedPlaylists:[{id:'netease:old',platform:'netease'},{id:'qq:old',platform:'qq'}]});
     await manager.startupJob.promise;const result=await manager.run({op:'startup_state'});
     assert.deepEqual(result.playlists.map(row=>row.id),['netease:old']);
     assert.equal(result.accounts.find(a=>a.platform==='netease').playlistsReady,false);
@@ -72,7 +75,7 @@ test('restarting verification waits for old authentication on that platform befo
     }
     if(request.op==='sync')return {playlists:[{id:'netease:'+owner,name:owner}]};return {};
   }}]));
-  const manager=new MultiPlatform(adapters),request=id=>({op:'startup',session:{platform:'multi',accounts:{netease:{profile:{id}}}}});
+  const manager=new MultiPlatform(adapters),request=id=>({op:'startup',session:{platform:'multi',accounts:{netease:{cookie:'fixture',profile:{id}}}}});
   try {
     await manager.run(request('old'));await manager.run(request('new'));
     assert.deepEqual(authenticated,['old']);
@@ -143,6 +146,47 @@ test('a replaced or signed-out playlist job cannot publish old account data',asy
   await Promise.all([old.promise,manager.loading.promise]);
   assert.equal(old.status,'failed');assert.equal(manager.loading.status,'failed');assert.equal(manager.loading.data,null);
   assert.equal(manager.readCache.size,0);
+});
+
+test('startup only initializes saved accounts and defers guest QQ with the current profile',async()=>{
+  const {manager,calls}=fixture();
+  const profileDir='fixture-test-profile';
+  const session={platform:'multi',accounts:{
+    kugou:{platform:'lite',cookie:{KUGOU_API_GUID:'guest'}},
+    netease:{cookie:'fixture'},qq:{credential:null}
+  }};
+  await manager.run({op:'startup',session,profileDir});
+  await manager.startupJob.promise;
+  assert.deepEqual(calls.filter(([,request])=>request.op==='init').map(([platform])=>platform),['netease']);
+  await manager.run({op:'search',keywords:'fixture',page:1});
+  const qqSearch=calls.find(([platform,request])=>platform==='qq' && request.op==='search');
+  assert.equal(qqSearch?.[1].profileDir,profileDir);
+  await manager.close();
+});
+
+test('QQ rejects malformed replies and ignores events from a replaced child',async()=>{
+  const {EventEmitter}=require('node:events');
+  const {PassThrough}=require('node:stream');
+  const {QQAdapter}=require('./qq.cjs');
+  const children=[];
+  const adapter=new QQAdapter(()=>{
+    const child=new EventEmitter();
+    child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+    children.push(child);
+    return child;
+  });
+  try {
+    const first=adapter.command({op:'init'});
+    await Promise.resolve();
+    children[0].stdout.write('{"ok":"yes","data":{}}\n');
+    await assert.rejects(first,{lyricsReason:'invalid_data'});
+    const second=adapter.command({op:'init'});
+    await Promise.resolve();
+    children[0].emit('exit');
+    children[0].stdout.write('{"ok":true,"data":{"old":true}}\n');
+    children[1].stdout.write('{"ok":true,"data":{"connected":false}}\n');
+    assert.deepEqual(await second,{connected:false});
+  } finally {adapter.stop('fixture complete');}
 });
 
 test('QQ playlist pages yield the single response slot to foreground playback',async()=>{

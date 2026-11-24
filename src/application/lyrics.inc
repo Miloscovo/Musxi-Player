@@ -5,6 +5,8 @@ Json lyricsResult=nullptr; // Last completed reply for lyricsTrackId.
 std::future<Json> lyricsFuture;
 std::atomic_bool lyricsCancelled{false};
 cloud::Bridge lyricsBridge;
+ULONGLONG lyricsBridgeIdleAt=0;
+const wchar_t* lyricsService=L"lyrics.cjs"; // Tests substitute an offline fixture.
 std::uint64_t lyricsGeneration=0;
 std::string lyricsPlaybackId;
 ULONGLONG lyricsResultUntil=0;
@@ -113,10 +115,13 @@ void cancelTranslation() {
     translationCancelled=true;translationBridge.cancel();translationTrackId.clear();
     if(lyricsResult.is_object() && lyricsResult.value("translationPending",false))translationSupport(lyricsResult);
 }
+void closeLyricsBridge() {
+    lyricsBridge.stop();lyricsBridgeIdleAt=0;
+}
 void stopLyrics() {
     lyricsCancelled=true;lyricsBridge.cancel();++lyricsGeneration;
     if(lyricsFuture.valid()) {try {lyricsFuture.get();} catch(...) {}}
-    lyricsBridge.stop();
+    closeLyricsBridge();
     cancelTranslation();
     if(translationFuture.valid()) {try {translationFuture.get();} catch(...) {}}
     translationBridge.stop();translationCancelled=false;
@@ -124,7 +129,8 @@ void stopLyrics() {
     translationAttempted.clear();translationOutcomes.clear();translationManualId.clear();
 }
 void cancelLyrics() {
-    lyricsCancelled=true;lyricsBridge.cancel();++lyricsGeneration;
+    lyricsCancelled=true;++lyricsGeneration;
+    if(lyricsFuture.valid())lyricsBridge.cancel();else closeLyricsBridge();
     lyricsTrackId.clear();lyricsResult=nullptr;
     if(!translationTrackId.empty())cancelTranslation();
 }
@@ -199,17 +205,24 @@ void startTranslation() {
     std::wstring error;(void)translationBridge.start(error,translationService);
     translationFuture=std::async(std::launch::async,[refresh=lyricsRefresh] {return refreshTranslation(refresh);});
 }
-void lyricsTick() {
+void lyricsTick(ULONGLONG now=GetTickCount64()) {
     if((lyricsFuture.valid() || !translationTrackId.empty()) && lyricsPlaybackId!=audioTrackId && !lyricsCancelled.load())cancelLyrics();
     translationTick();
     startTranslation();
-    if(!lyricsFuture.valid() || lyricsFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+    if(!lyricsFuture.valid()) {
+        if(lyricsBridgeIdleAt && (now>=lyricsBridgeIdleAt || lyricsBridge.exited()))closeLyricsBridge();
+        return;
+    }
+    if(lyricsFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
     Json result;
     try {result=lyricsFuture.get();} catch(...) {}
-    lyricsBridge.stop();
     // A cancelled lookup may be partial; never cache it.
-    if(!lyricsCancelled.load() && result.is_object() && result.value("id","")==lyricsTrackId &&
-        result.value("generation",std::uint64_t{})==lyricsGeneration) {
+    const bool current=!lyricsCancelled.load() && result.is_object() && result.value("id","")==lyricsTrackId &&
+        result.value("generation",std::uint64_t{})==lyricsGeneration;
+    if(current && result.value("origin","")=="online" && result.value("platform","")=="qq" && !lyricsBridge.exited())
+        lyricsBridgeIdleAt=now+30000;
+    else closeLyricsBridge();
+    if(current) {
         result.erase("generation");lyricsResult=std::move(result);lyricsResultUntil=GetTickCount64()+60000;
         if(translationManualId==lyricsTrackId) {
             if(lyricsResult.value("translationRetryable",false))lyricsResult["translationRefresh"]=true;
@@ -446,17 +459,20 @@ Json requestLyrics(const std::string& source,const std::string& id,bool retryTra
         const auto key=musxi::lyrics::onlineKey(id,track->value("hash",""));
         if(key.empty())throw std::invalid_argument("歌曲缺少有效标识");
         const auto platform=key.substr(0,key.find(':'));
+        if(lyricsBridgeIdleAt && platform!="qq")closeLyricsBridge();
         const auto session=lyricsSession(cloud::readSession(),platform);
         const auto profile=cloud::dataDir();
         const Json request={{"op","lyrics"},{"source",source},{"id",id},{"platform",platform},{"track",playbackTrack(*track)},
             {"profileDir",profile.u8string()},{"session",session}};
         lyricsRefresh={{"id",id},{"source",source},{"request",request},{"directory",(profile/L"lyrics-cache").u8string()},{"key",key}};
-        std::wstring error;const bool ready=lyricsBridge.start(error,L"lyrics.cjs");
+        std::wstring error;const bool ready=lyricsBridge.start(error,lyricsService);
+        lyricsBridgeIdleAt=0;
         lyricsFuture=std::async(std::launch::async,[request,directory=profile/L"lyrics-cache",key,ready,generation,forceTranslation] {
             auto result=readOnlineLyrics(request,directory,key,ready,forceTranslation);result["generation"]=generation;return result;
         });
         return pending;
     }
+    if(lyricsBridgeIdleAt)closeLyricsBridge();
     const auto* row=findLocalTrack(id);
     if(!row) {lyricsTrackId.clear();throw std::out_of_range("本地歌曲不存在");}
     lyricsRefresh={{"id",id},{"source",source},{"path",row->at("path")}};

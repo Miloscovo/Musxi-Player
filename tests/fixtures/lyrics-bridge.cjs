@@ -1,9 +1,15 @@
 // Offline IPC fixture. Keep one operation pending until its job is cancelled.
 const readline=require('node:readline');
+const instance=require('node:crypto').randomUUID();
 const ORIGINAL='[00:01.00]IPC fixture\n[00:02.00]Second line';
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const request=JSON.parse(line);
   if(request.op==='hang')return;
+  if(request.op==='pause_stdin'){
+    require('node:fs').writeSync(1,'{"ok":true}\n');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);
+    return;
+  }
   const mode=request.track?.name;
   if(mode==='Fixture timeout') {
     process.stdout.write(JSON.stringify({ok:false,reason:'timeout',error:'synthetic'})+'\n');return;
@@ -27,6 +33,10 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     const data=request.translationOnly?{outcome:'found',format:'krc',text:krc}:
       {outcome:'found',format:'lrc',text:ORIGINAL,translationState:'unknown',...(request.includeTranslation?{krc}:{})};
     process.stdout.write(JSON.stringify({ok:true,data})+'\n');return;
+  }
+  if(request.id?.startsWith('qq:warm')) {
+    process.stdout.write(JSON.stringify({ok:true,data:{outcome:'found',format:'lrc',
+      text:`[00:01.00]Worker ${instance}`,translationState:'none'}})+'\n');return;
   }
   // netease:789 has a translation; netease:790 returns a newer original the user never chose.
   const data={outcome:'found',format:'lrc',text:ORIGINAL,translationState:'none'};

@@ -65,6 +65,22 @@ int main() {
 #ifdef MUSXI_TEST_LYRICS_IPC
         lyricsCancelled=false;
         std::wstring error;cloud::Bridge playback;
+        require(coverBridge.start(error,L"lyrics-bridge.cjs"),"cover fixture start");
+        std::promise<Json> coverWork;coverFuture=coverWork.get_future();
+        coverIdleAt=1;coverTick(100);
+        require(coverBridge.running() && !coverBridge.exited(),"idle deadline killed an in-flight cover request");
+        const std::string coverUrl="https://example.test/fixture";
+        coverWork.set_value({{"ok",true},{"data",{{"size",300},{"images",Json::array({
+            {{"url",coverUrl},{"image","data:image/png;base64,Zml4dHVyZQ=="}}
+        })}}}});
+        coverTick(100);
+        coverTick(60099);
+        require(coverBridge.running() && !coverBridge.exited(),"cover worker exited before idle deadline");
+        coverTick(60100);
+        const auto reapDeadline=GetTickCount64()+2000;
+        while(coverBridge.running() && GetTickCount64()<reapDeadline){Sleep(10);coverTick(60100);}
+        require(!coverBridge.running() && !coverCache.at({coverUrl,300})->data.empty(),"idle cover worker or cache was not preserved correctly");
+        stopCovers();
         require(playback.start(error,L"lyrics-bridge.cjs") && lyricsBridge.start(error,L"lyrics-bridge.cjs"),"IPC fixture start");
         auto blockedNetwork=std::async(std::launch::async,[]{return lyricsBridge.call({{"op","hang"}},15000);});
         const auto before=GetTickCount64();
@@ -73,6 +89,14 @@ int main() {
         lyricsBridge.cancel();
         require(blockedNetwork.wait_for(std::chrono::seconds(2))==std::future_status::ready,"network cancellation did not finish");
         require(!blockedNetwork.get().value("ok",true),"cancelled IPC succeeded");
+        lyricsBridge.stop();
+        require(lyricsBridge.start(error,L"lyrics-bridge.cjs") &&
+            lyricsBridge.call({{"op","pause_stdin"}},2000).value("ok",false),"paused stdin fixture did not start");
+        auto blockedWrite=std::async(std::launch::async,[]{return lyricsBridge.call({{"body",std::string(1024*1024,'x')}},15000);});
+        const bool writePending=blockedWrite.wait_for(std::chrono::milliseconds(100))==std::future_status::timeout;
+        lyricsBridge.cancel();
+        require(blockedWrite.wait_for(std::chrono::seconds(2))==std::future_status::ready,"blocked pipe write did not cancel");
+        require(writePending && !blockedWrite.get().value("ok",true),"paused stdin did not block and cancel the write");
         lyricsBridge.stop();playback.stop();
         require(lyricsBridge.start(error,L"lyrics-bridge.cjs"),"IPC restart after cancel");
         require(!lyricsBridge.call({{"op","hang"}},100).value("ok",true),"lyrics deadline ignored");
@@ -89,6 +113,32 @@ int main() {
         // Isolated test profile; only the records written here are removed afterwards.
         cloud::testProfile=true;translationService=L"lyrics-bridge.cjs";
         const auto profileCache=cloud::dataDir()/L"lyrics-cache";
+        lyricsService=L"lyrics-bridge.cjs";
+        const auto qqId="qq:warm"+std::to_string(GetCurrentProcessId());
+        const auto qqLookup=[&](const std::string& id) {
+            currentPlaybackTrack={{"id",id},{"name","Warm fixture"}};audioTrackId=id;
+            Json value;const auto until=GetTickCount64()+3000;
+            do {value=requestLyrics("queue",id);if(value["status"]=="ready")break;Sleep(10);}
+            while(GetTickCount64()<until);
+            require(value.value("origin","")=="online" && lyricsBridgeIdleAt,"QQ lyrics worker did not remain idle");
+            musxi::lyrics::removeCache(profileCache,id);
+            return value["lines"][0]["text"];
+        };
+        const auto firstWorker=qqLookup(qqId+"a");
+        require(qqLookup(qqId+"b")==firstWorker,"consecutive QQ lyrics spawned another worker");
+        lyricsTick(lyricsBridgeIdleAt);
+        require(!lyricsBridge.running() && lyricsBridgeIdleAt==0,"idle QQ lyrics worker was not reaped");
+        require(qqLookup(qqId+"c")!=firstWorker,"QQ lyric lookup did not restart after idle exit");
+        const auto timeoutId=qqId+"timeout";
+        currentPlaybackTrack={{"id",timeoutId},{"name","Fixture timeout"}};audioTrackId=timeoutId;
+        (void)requestLyrics("queue",timeoutId);
+        require(lyricsFuture.wait_for(std::chrono::seconds(3))==std::future_status::ready,"QQ timeout fixture did not return");
+        lyricsTick();
+        require(!lyricsBridge.running() && lyricsResult.value("error",false),"QQ timeout retained a possibly busy worker");
+        (void)qqLookup(qqId+"d");
+        cancelLyrics();
+        require(!lyricsBridge.running(),"cancel retained the idle QQ worker");
+        lyricsService=L"lyrics.cjs";
         {fs::create_directories(profileCache);musxi::lyrics::CacheEntry seeded;seeded.text="[00:01.00]IPC fixture\n[00:02.00]Second line";
          require(musxi::lyrics::writeCache(profileCache,"netease:789",seeded,lyricsNow()),"seed v0.4-like entry");}
         currentPlaybackTrack={{"id","netease:789"},{"name","Translated"}};audioTrackId="netease:789";

@@ -104,6 +104,7 @@ std::vector<CoverKey> wantedCovers;
 std::map<CoverKey,ULONGLONG> webWantedCovers;
 cloud::Bridge coverBridge,cloudBridge;
 std::future<Json> coverFuture,cloudFuture;
+ULONGLONG coverIdleAt=0;
 bool cloudBusy(){return cloudFuture.valid();}
 void notice(const std::wstring& value){toast=value;toastUntil=GetTickCount64()+6000;}
 std::string utf8(const std::wstring& str){
@@ -372,20 +373,22 @@ void clearQr() {libraryQr.clear();}
 void loadQr(const std::string& data) {libraryQr=imageDataUri(data)?data:"";}
 void stopCovers() {
     coverBridge.cancel();if(coverFuture.valid()) {try {coverFuture.get();} catch(...) {}}
-    coverBridge.stop();coverCache.clear();wantedCovers.clear();webWantedCovers.clear();cloudNowCover.clear();
+    coverBridge.stop();coverIdleAt=0;coverCache.clear();wantedCovers.clear();webWantedCovers.clear();cloudNowCover.clear();
 }
-void coverTick() {
+void coverTick(ULONGLONG now=GetTickCount64()) {
     wantedCovers.clear();
     for(auto it=webWantedCovers.begin();it!=webWantedCovers.end();) {
-        if(GetTickCount64()>it->second) it=webWantedCovers.erase(it);
+        if(now>it->second) it=webWantedCovers.erase(it);
         else {if(std::find(wantedCovers.begin(),wantedCovers.end(),it->first)==wantedCovers.end()) wantedCovers.push_back(it->first);++it;}
     }
     if(coverFuture.valid()) {
         if(coverFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready) return;
+        coverIdleAt=now+60000;
         try {
             auto result=coverFuture.get();
+            if(result.value("fatal",false)) {coverBridge.cancel();coverIdleAt=0;}
             if(result.value("ok",false)) for(const auto& item:result.at("data").at("images")) {
-                auto entry=std::make_unique<CoverImage>();entry->retryAt=GetTickCount64()+60000;
+                auto entry=std::make_unique<CoverImage>();entry->retryAt=now+60000;
                 auto image=item.value("image","");if(imageDataUri(image))entry->data=std::move(image);
                 coverCache[{item.value("url",""),result.at("data").value("size",1200)}]=std::move(entry);
             }
@@ -398,12 +401,18 @@ void coverTick() {
             coverCache.erase(old);
         }
     }
+    if(coverBridge.exited()) {coverBridge.stop();coverIdleAt=0;}
+    if(coverBridge.running() && coverIdleAt && now>=coverIdleAt) {
+        coverIdleAt=0;
+        coverBridge.cancel();
+    }
+    if(coverBridge.running() && !coverIdleAt)return;
     Json urls=Json::array();int size=0;
     for(const auto& url:wantedCovers) {
         if(size && url.second!=size)continue;
         auto found=coverCache.find(url);
-        if(found==coverCache.end() || (found->second->data.empty() && GetTickCount64()>=found->second->retryAt)) {
-            auto& entry=coverCache[url];if(!entry) entry=std::make_unique<CoverImage>();entry->retryAt=GetTickCount64()+60000;
+        if(found==coverCache.end() || (found->second->data.empty() && now>=found->second->retryAt)) {
+            auto& entry=coverCache[url];if(!entry) entry=std::make_unique<CoverImage>();entry->retryAt=now+60000;
             size=url.second;urls.push_back(url.first);if(urls.size()==8) break;
         }
     }
@@ -417,6 +426,7 @@ musxi::PlaylistSnapshots playlistSnapshots;
 void cloudRequest(Json request) {
     if(cloudBusy()) return;
     const auto requestOp=request.value("op","");
+    if(!request.contains("profileDir"))request["profileDir"]=cloud::dataDir().u8string();
     if(requestOp=="init" || requestOp=="startup" || requestOp=="logout" || requestOp=="sync" || requestOp=="song_update") {
         playlistIncomplete=playlistLoading || playlistIncomplete;playlistLoading=false;playlistLoadToken.clear();
     }
@@ -434,14 +444,41 @@ void cloudRequest(Json request) {
     cloudOperation=request.value("op","");requestGeneration=cloudGeneration;
     cloudFuture=std::async(std::launch::async,[request=std::move(request)] {return cloudBridge.call(request);});
 }
-void cloudConnect() {
+bool hasCloudCredentials(const Json& session,const std::string& platform) {
+    if(!session.is_object())return false;
+    const Json* account=&session;
+    if(session.contains("platform") && session["platform"]=="multi") {
+        const auto accounts=session.find("accounts");
+        if(accounts==session.end() || !accounts->is_object() || !accounts->contains(platform))return false;
+        account=&accounts->at(platform);
+    } else if(platform!="kugou")return false;
+    if(!account->is_object())return false;
+    if(platform=="qq")return account->contains("credential") && (*account)["credential"].is_object() && !(*account)["credential"].empty();
+    const auto cookie=account->find("cookie");
+    if(cookie==account->end())return false;
+    if(platform=="netease")return cookie->is_string() && !cookie->get_ref<const std::string&>().empty();
+    const auto present=[](const Json& value) {
+        return (value.is_string() && !value.get_ref<const std::string&>().empty()) || (value.is_number() && value!=0);
+    };
+    return account->contains("platform") && (*account)["platform"]=="lite" && cookie->is_object() &&
+        cookie->contains("token") && present((*cookie)["token"]) && cookie->contains("userid") && present((*cookie)["userid"]);
+}
+bool hasCloudCredentials(const Json& session) {
+    return hasCloudCredentials(session,"kugou") || hasCloudCredentials(session,"netease") || hasCloudCredentials(session,"qq");
+}
+void cloudConnect(const Json& session) {
     if(cloudBusy()) return;
-    cloudStatus=L"正在连接本机接口…";
-    const auto session=cloud::readSession();
-    cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
+    const bool connecting=hasCloudCredentials(session);
+    if(connecting)cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
+    else {playlistSnapshots.clear();cloudPlaylists=Json::array();}
     cloudAccounts=Json::array();cloudConnected=false;
-    for(const auto* platform:{"kugou","netease","qq"})cloudAccounts.push_back({{"platform",platform},{"name",platform},{"connected",false},{"user",""},{"error",""},{"verifying",true},{"playlistsReady",false}});
-    startupPending=playlistsRefreshing=true;favoritesCountKnown=false;startupRevision=-1;startupPollAt=0;startupVipNotified=false;
+    const std::pair<const char*,const char*> platforms[]={{"kugou","酷狗概念版"},{"netease","网易云音乐"},{"qq","QQ 音乐"}};
+    for(const auto& [platform,name]:platforms)
+        cloudAccounts.push_back({{"platform",platform},{"name",name},{"connected",false},{"user",""},{"error",""},
+            {"verifying",hasCloudCredentials(session,platform)},{"playlistsReady",false}});
+    startupPending=playlistsRefreshing=connecting;favoritesCountKnown=!connecting;startupRevision=-1;startupPollAt=0;startupVipNotified=false;
+    if(!connecting){cloudStatus=L"登录后，把收藏带到这里。";return;}
+    cloudStatus=L"正在连接本机接口…";
     auto tracks=Json::array();
     for(const auto& row:cloudQueue)if(row.value("id","").rfind("local:",0)!=0)tracks.push_back(playbackTrack(row));
     if(currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","").rfind("local:",0)!=0)tracks.push_back(playbackTrack(currentPlaybackTrack));
@@ -578,7 +615,7 @@ void cloudTick() {
                 auto state=data.value("status","");cloudNextPoll=GetTickCount64()+2000;
                 if(state=="connected") {
                     cloudPolling=false;cloudConnected=true;clearQr();
-                    cloudUser=cloudText(data["profile"],"name");cloudConnect();
+                    cloudUser=cloudText(data["profile"],"name");cloudConnect(data.contains("session")?data["session"]:cloud::readSession());
                 } else if(state=="expired") {cloudPolling=false;clearQr();cloudStatus=L"二维码已过期，请点击扫码登录重新生成。";}
                 else cloudStatus=state=="confirm"?L"已扫描，请在手机上确认登录。":L"等待扫码，请使用所选平台的手机应用。";
             } else if(op=="vip_auto") {
@@ -744,11 +781,14 @@ void accountLogout() {
 void accountLogin() {
     if(cloudBusy()) return;
     cloudPolling=false;clearQr();
-    if(!cloudInitialized) {cloudLoginAfterInit=true;cloudConnect();}
-    else {cloudStatus=L"正在生成登录二维码…";cloudRequest({{"op","qr"},{"platform",loginPlatform}});}
+    if(!cloudInitialized) {
+        const auto session=cloud::readSession();
+        if(hasCloudCredentials(session)) {cloudLoginAfterInit=true;cloudConnect(session);return;}
+    }
+    cloudStatus=L"正在生成登录二维码…";cloudRequest({{"op","qr"},{"platform",loginPlatform}});
 }
 void accountSync() {
-    if(!cloudBusy()) {if(startupRevision>=0)cloudConnect();else{cloudStatus=L"正在同步收藏歌单…";cloudRequest({{"op","sync"}});}}
+    if(!cloudBusy()) {if(startupRevision>=0)cloudConnect(cloud::readSession());else{cloudStatus=L"正在同步收藏歌单…";cloudRequest({{"op","sync"}});}}
 }
 } // namespace
 namespace musxi {
@@ -819,14 +859,15 @@ int runApplication(void* nativeInstance){
         [](const std::string&){return false;});
     if(hostHooks.connectCloud && !hostHooks.updateFixture && updates::buildInfo().release)
         appUpdates->setDownloader(std::make_unique<updates::Downloader>(cloud::dataDir()/L"update-downloads"));
+    const auto session=hostHooks.connectCloud?cloud::readSession():Json(nullptr);
     if(hostHooks.connectCloud) {
         loadLocalCatalog(cloud::dataDir()/L"local-music.json");
         restorePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
-        cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",cloud::readSession());
+        if(hasCloudCredentials(session))cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
     }
     if(hostHooks.ready)hostHooks.ready(hwnd);
     if(hostHooks.tick)SetTimer(hwnd,HostTick,10,nullptr);
-    if(hostHooks.connectCloud)cloudConnect();
+    if(hostHooks.connectCloud)cloudConnect(session);
     // CEF's nested message pump can consume WM_QUIT during a timer callback.
     // Window destruction must also stop the outer application message loop.
     MSG msg{};while(!applicationClosing && GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}

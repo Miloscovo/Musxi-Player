@@ -4,6 +4,13 @@ const {cacheAudio,closeAudioDownloads}=require('./netease.cjs');
 const PLATFORMS = ['kugou', 'netease', 'qq'];
 const NAMES = {kugou:'酷狗概念版',netease:'网易云音乐',qq:'QQ 音乐'};
 const platformOf = id => String(id).startsWith('netease:') ? 'netease' : String(id).startsWith('qq:') ? 'qq' : 'kugou';
+function hasCredentials(platform, session) {
+  if (platform === 'qq') return !!session?.credential && typeof session.credential === 'object' &&
+    !Array.isArray(session.credential) && Object.keys(session.credential).length > 0;
+  if (platform === 'netease') return typeof session?.cookie === 'string' && !!session.cookie;
+  const present = value => (typeof value === 'string' || typeof value === 'number') && !!value;
+  return session?.platform === 'lite' && present(session.cookie?.token) && present(session.cookie?.userid);
+}
 const trackKey = track => JSON.stringify([track.name,track.artist,track.album || ''].map(value=>String(value).trim().toLowerCase()));
 const FAVORITES='musxi:cloud-favorites';
 function mergeTracks(tracks,groups=new Map()) {
@@ -27,8 +34,10 @@ class MultiPlatform {
     const job={pending:true,revision:0,controllers:{},tasks:{},snapshots:{},verified:{},vipClaimed:false};this.startupJob=job;
     const tracks=(request.tracks || []).flatMap(row=>[row,...(row.sources || [])]);
     for(const platform of PLATFORMS) {
+      const verifying=hasCredentials(platform,saved?.[platform]);
+      this.accounts[platform]={connected:false,verifying,playlistsReady:false};
+      if(!verifying)continue;
       const controller=new AbortController();job.controllers[platform]=controller;
-      this.accounts[platform]={connected:false,verifying:true,playlistsReady:false};
       this.playlists[platform]=(request.cachedPlaylists || []).filter(row=>row.platform===platform);
       job.tasks[platform]=(async()=>{
         const signal=controller.signal;
@@ -137,7 +146,8 @@ class MultiPlatform {
     const epoch=this.readEpoch;
     const key=useCache?(request.op==='tracks'?JSON.stringify([platform,'tracks',request.id]):request.op==='search'?JSON.stringify([platform,'search',request.keywords,request.page]):null):null;
     const cached=key && this.readCache.get(key);
-    const result=cached && cached.expires>Date.now() && !request.refresh?structuredClone(cached.result):await this.adapters[platform].run(request);
+    const result=cached && cached.expires>Date.now() && !request.refresh?structuredClone(cached.result):await this.adapters[platform].run(
+      platform==='qq'?{profileDir:this.profileDir,...request}:request);
     request.signal?.throwIfAborted();
     if(key && epoch===this.readEpoch && (request.refresh || !cached || cached.expires<=Date.now())) {
       this.readCache.delete(key);this.readCache.set(key,{expires:Date.now()+30000,result:structuredClone(result)});
@@ -220,6 +230,7 @@ class MultiPlatform {
   }
   async run(request,background=false) {
     const op=request.op;
+    if(typeof request.profileDir==='string' && request.profileDir)this.profileDir=request.profileDir;
     if(op==='startup')return this.startStartup(request);
     if(op==='startup_state')return this.startupState(request.revision);
     if(!background && ['init','qr','poll','logout','sync'].includes(op) && this.startupJob) {
@@ -296,12 +307,12 @@ class MultiPlatform {
     if(op==='avatar') {
       await Promise.all(PLATFORMS.filter(p=>this.accounts[p]?.connected).map(async platform=>{
         const account=this.accounts[platform];
-        const avatar=this.adapters[platform].run(request);
+        const avatar=this.adapters[platform].run({profileDir:this.profileDir,...request});
         await Promise.all([(async()=>{
           // QQ's child accepts one command at a time; read its stored avatar URL before membership.
           if(platform==='qq')try {await avatar;} catch { /* Still check membership. */ }
           try {
-            const membership=await this.adapters[platform].run({op:'membership'});
+            const membership=await this.adapters[platform].run({op:'membership',profileDir:this.profileDir});
             account.membership=typeof membership.name==='string'?membership:{name:'会员状态暂不可用'};
           } catch {account.membership={name:'会员状态暂不可用'};}
         })(),(async()=>{

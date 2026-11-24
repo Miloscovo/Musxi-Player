@@ -41,6 +41,26 @@ int main() try {
     (void)playerService();
     auto invoke=[](const char* name,const Json& p=Json::object()) {return musxi::applicationLibrary(name,p.dump());};
     {
+        cloud::testProfile=true;
+        const Json guest={{"platform","multi"},{"accounts",{{"kugou",{{"platform","lite"},{"cookie",{{"guid","guest"}}}}},
+            {"netease",{{"cookie",""}}},{"qq",{{"credential",nullptr}}}}}};
+        Json dispatched;
+        cloudRequestOverride=[&](const Json& request){dispatched=request;return Json::object();};
+        cloudConnect(guest);
+        require(dispatched.is_null() && !cloudFuture.valid() && !cloudBridge.running(),"guest startup launched the online bridge");
+        require(!startupPending && !playlistsRefreshing && favoritesCountKnown && cloudAccounts.size()==3,"guest startup left account state loading");
+        require(invoke("library.search",{{"keywords","fixture"},{"page",1}}).code==0,"first guest search could not start the online bridge");
+        require(dispatched["op"]=="search" && dispatched["profileDir"]==cloud::dataDir().u8string(),"guest search used the wrong profile");
+        (void)cloudFuture.get();
+        auto saved=guest;saved["accounts"]["netease"]["cookie"]="fixture";
+        cloudConnect(saved);
+        require(dispatched["op"]=="startup" && cloudAccounts[1]["verifying"]==true
+            && cloudAccounts[0]["verifying"]==false && cloudAccounts[2]["verifying"]==false,"saved startup did not isolate account verification");
+        (void)cloudFuture.get();
+        cloudRequestOverride={};libraryOperationStatus="idle";
+        cloudConnect(guest);cloudAccounts.clear();cloud::testProfile=false;
+    }
+    {
         musxi::PlaylistSnapshots snapshots;
         const auto folder=fs::temp_directory_path()/(L"musxi-playlist-snapshot-"+std::to_wstring(GetCurrentProcessId()));
         fs::create_directories(folder);const auto file=folder/L"lists.json";

@@ -235,24 +235,33 @@ class Adapter:
 
 async def main():
     adapter=Adapter()
-    while True:
-        line=await asyncio.to_thread(sys.stdin.readline)
-        if not line: break
-        try:
-            if len(line)>16*1024*1024: raise PublicError('请求过大')
-            request=json.loads(line)
-            result=await asyncio.wait_for(adapter.run(request),timeout=13.5 if request.get('op')=='lyrics' else 80)
-            reply={'ok':True,'data':result}
-        except PublicError as error:
-            # Only our own validation errors are public. Pydantic errors may include credentials.
-            reply={'ok':False,'error':str(error),'reason':'invalid_data'}
-        except TimeoutError:
-            reply={'ok':False,'error':'QQ 请求超时','reason':'timeout'}
-        except OSError:
-            reply={'ok':False,'error':'QQ 网络请求失败','reason':'network'}
-        except Exception:
-            reply={'ok':False,'error':'QQ 接口请求失败，请检查网络或在官方客户端确认账号状态','reason':'platform_error'}
-        sys.stdout.write(json.dumps(reply,ensure_ascii=False)+'\n');sys.stdout.flush()
-    await adapter.client.close()
+    limit=16*1024*1024
+    try:
+        while True:
+            line=await asyncio.to_thread(sys.stdin.readline,limit+1)
+            if not line: break
+            too_large=len(line)>limit
+            try:
+                if too_large: raise PublicError('请求过大')
+                request=json.loads(line)
+                if not isinstance(request,dict) or not isinstance(request.get('op'),str):
+                    raise PublicError('QQ 请求格式无效')
+                result=await asyncio.wait_for(adapter.run(request),timeout=13.5 if request['op']=='lyrics' else 80)
+                reply={'ok':True,'data':result}
+            except PublicError as error:
+                reply={'ok':False,'error':str(error),'reason':'invalid_data'}
+            except json.JSONDecodeError:
+                reply={'ok':False,'error':'QQ 请求格式无效','reason':'invalid_data'}
+            except TimeoutError:
+                reply={'ok':False,'error':'QQ 请求超时','reason':'timeout'}
+            except OSError:
+                reply={'ok':False,'error':'QQ 网络请求失败','reason':'network'}
+            except Exception:
+                # SDK errors may include credentials or private responses.
+                reply={'ok':False,'error':'QQ 接口请求失败，请检查网络或在官方客户端确认账号状态','reason':'platform_error'}
+            sys.stdout.write(json.dumps(reply,ensure_ascii=False)+'\n');sys.stdout.flush()
+            if too_large: break
+    finally:
+        await adapter.client.close()
 
 if __name__=='__main__': asyncio.run(main())

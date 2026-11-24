@@ -75,6 +75,7 @@ class Bridge {
 public:
     ~Bridge() { stop(); }
     bool running() const { return process.load() != nullptr; }
+    bool exited() const { auto p=process.load();return p && WaitForSingleObject(p,0)==WAIT_OBJECT_0; }
     bool start(std::wstring& error,const wchar_t* serviceName=L"bridge.cjs") {
         if (running()) return true;
         stopping = false;

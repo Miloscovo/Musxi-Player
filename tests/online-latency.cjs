@@ -85,7 +85,10 @@ async function startupComparison() {
         throw Error('Unexpected startup request');
       }}]));return new MultiPlatform(adapters);
     };
-    const session={platform:'multi',accounts:Object.fromEntries(['kugou','netease','qq'].map(p=>[p,{profile:{id:p}}]))};
+    const session={platform:'multi',accounts:{
+      kugou:{platform:'lite',cookie:{token:'fixture',userid:'kugou'},profile:{id:'kugou'}},
+      netease:{cookie:'fixture',profile:{id:'netease'}},qq:{credential:{musicid:1},profile:{id:'qq'}}
+    }};
     let manager=create(),start=performance.now();
     await manager.run({op:'init',session});await manager.run({op:'vip_auto'});await manager.run({op:'sync'});await manager.run({op:'avatar'});
     previous.push(performance.now()-start);await manager.close();
