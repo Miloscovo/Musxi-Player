@@ -19,7 +19,7 @@ import { verifyUpdatesUI } from './updatesSmoke';
 import { verifyWallpaperUI } from './wallpaperSmoke';
 import { verifyDynamicWallpaperUI } from './dynamicWallpaperSmoke';
 import { shortcutActions } from './shortcuts';
-import { rememberTrackLoadingCount } from '../composables/playlistLoadingCounts';
+import { rememberTrackLoadingCount } from '../lib/playlistLoadingCounts';
 
 function SmokeLibraryView(props: Omit<ComponentProps<typeof LibraryView>, 'shortcuts' | 'overlay' | 'dynamicWallpaper'>) {
   const overlay = useFullscreenAppOverlay();
@@ -1035,8 +1035,9 @@ export async function verifyWebPage() {
     const settingsPage=document.querySelector('.settings-content');
     const rail=document.querySelector<HTMLElement>('.player-rail')!;
     const railBounds=rail.getBoundingClientRect();
+    const railSpansViewport=(width:number)=>Math.abs(width-window.innerWidth)<=1;
     if(rail.children.length || getComputedStyle(rail).backgroundColor!=='rgba(0, 0, 0, 0)'
-      || getComputedStyle(rail).cursor!=='n-resize' || railBounds.width!==window.innerWidth
+      || getComputedStyle(rail).cursor!=='n-resize' || !railSpansViewport(railBounds.width)
       || document.elementFromPoint(railBounds.width/4,railBounds.top+8)!==rail)
       throw new Error('Player collapse rail is visible, blocked or not across the dock edge');
     await verifyCompactWindowAnimation();
@@ -1049,7 +1050,7 @@ export async function verifyWebPage() {
       const player=document.querySelector('.player')!.getBoundingClientRect();
       const expand=document.querySelector('[aria-label="展开主界面"]')!.getBoundingClientRect();
       if(player.bottom>window.innerHeight+1 || expand.top<0 || Math.abs(player.top-16)>1
-        || expand.width!==window.innerWidth || getComputedStyle(rail).cursor!=='s-resize')
+        || !railSpansViewport(expand.width) || getComputedStyle(rail).cursor!=='s-resize')
         throw new Error('Compact player or expand control is clipped');
       if(!(await native.window.getState()).compact)throw new Error('Native window did not enter compact mode');
     };

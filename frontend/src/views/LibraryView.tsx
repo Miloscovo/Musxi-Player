@@ -5,19 +5,17 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type C
 import { animate } from 'motion/mini';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { useLibrary } from '../composables/useLibrary';
-import { isCurrentSong } from '../composables/songPlayback';
-import { canOpenPlaylist, readPlaylistLoadingCount, rememberPlaylistLoadingCounts, readTrackLoadingCount, rememberTrackLoadingCount } from '../composables/playlistLoadingCounts';
+import { readPlaylistLoadingCount, rememberPlaylistLoadingCounts, readTrackLoadingCount, rememberTrackLoadingCount } from '../lib/playlistLoadingCounts';
 import type { PlayerState } from '../native/types';
 import type { Theme } from '../native/window';
 import { safeImage, type Track } from '../native/library';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
-import PlayerControl from '../components/PlayerControl';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { SidebarProvider, Sidebar, SidebarRail } from '../components/ui/sidebar';
 import { Tooltip, TooltipTrigger, TooltipProvider, TooltipContent } from '../components/ui/tooltip';
-import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem,
-  ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from '../components/ui/context-menu';
+import LibraryPlaylistGrid from './LibraryPlaylistGrid';
+import LibraryTrackRow from './LibraryTrackRow';
 
 import AppearanceSettings from '../components/AppearanceSettings';
 import LiquidGlassSurface from '../components/LiquidGlassSurface';
@@ -168,7 +166,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     pageScroll.current?.querySelector('#fullscreen-app-overlay-shortcuts')?.scrollIntoView({ block: 'start' });
     jumpToFullscreenAppShortcuts.current = false;
   }, [view, settingsSection, navigationRevision]);
-  const playSource = view === 'recent' ? 'recent' : view === 'search' ? 'search' : isLocal ? 'local' : 'library';
   const virtualSongs = useVirtualizer({
     count: tracksVisible ? rows.length : 0,
     getScrollElement: () => songScroll.current,
@@ -261,7 +258,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     navigate(() => { setSearchRows([]); setView('search'); setShowTracks(true); }); await lib.search(query);
   }
   async function menu(id: string) { setMenuId(id); await lib.menu(id); }
-  const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
   const sidebar = <aside className="sidebar" aria-label="主导航">
       {liquidGlass && <LiquidGlassSurface/>}
@@ -379,87 +375,20 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
         wallpaper={wallpaper} wallpaperEnabled={wallpaperEnabled} onWallpaperEnabled={onWallpaperEnabled} playerTransparent={playerTransparent} onPlayerTransparent={onPlayerTransparent} liquidGlass={liquidGlass} onLiquidGlass={onLiquidGlass}
         dynamicWallpaperEnabled={dynamicWallpaper.settings.enabled} onDynamicWallpaper={() => navigate(() => {resetScroll();setView('extensions');setShowTracks(false);dynamicWallpaper.setManager(dynamicWallpaper.settings.enabled);})}/> : view === 'library' && !showTracks ? <>
         {!isLocal && <>
-          {playlistsLoading ? <div className="playlist-grid" role="status" aria-label="正在加载歌单列表">
-            {Array.from({ length: skeletonCount }, (_, index) => <div key={index} className="playlist playlist-skeleton" aria-hidden="true">
-              <i className="cover"/><div className="playlist-info"><i/><i/></div>
-            </div>)}
-          </div> : <><div className="playlist-grid">{librarySection === 'created' && state?.connected && <Button variant="ghost" className="playlist" disabled={busy || !canOpenPlaylist(state, 'musxi:cloud-favorites')} onClick={() => open('musxi:cloud-favorites')}><div className="cover placeholder" aria-hidden="true"><svg className="playlist-heart size-11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg></div><div className="playlist-info"><strong>云端收藏整合</strong><span>{state?.favoritesCountKnown === false ? '—' : `${state?.favoritesCount ?? (state?.playlistId === 'musxi:cloud-favorites' ? state.trackCount : 0)} 首`}</span></div></Button>}{visiblePlaylists.map(list => <Button variant="ghost" key={list.id} className="playlist" disabled={busy || !canOpenPlaylist(state, list.id)} title={canOpenPlaylist(state, list.id) ? undefined : '账号验证或歌单同步完成后可打开'} onClick={() => open(list.id)}><CoverImage url={list.cover} animateLoading/><div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${platformNames[list.platform]}`}</span></div></Button>)}</div>
-          {signedOut ? <div className="library-section-empty"><p>登录后查看你的音乐库。</p><Button onClick={() => {setAccountPlatform(null);setAccount(true);}}>扫码登录</Button></div>
-            : state?.connected && librarySection === 'saved' && !visiblePlaylists.length && <p className="library-section-empty">暂无收藏歌单。</p>}
-          </>}
+          <LibraryPlaylistGrid state={state} visiblePlaylists={visiblePlaylists} created={librarySection === 'created'}
+            busy={busy} signedOut={signedOut} playlistsLoading={playlistsLoading} skeletonCount={skeletonCount}
+            open={open} signIn={() => { setAccountPlatform(null); setAccount(true); }}/>
         </>}
       </> : view === 'search' && !state?.keywords && !showTracks ? <div className="discover-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><h2>发现好音乐</h2><p>在右上角搜索歌曲、歌手或专辑</p></div> : <>
         <div className="track-table" role="table" aria-label={view === 'recent' ? '最近播放' : view === 'library' ? state?.playlistName : '搜索结果'}>
           <div className="track-table-head track-row" role="row"><span role="columnheader" aria-label="序号"/><span aria-hidden="true"/><span role="columnheader">歌曲</span><span role="columnheader">歌手</span><span role="columnheader">专辑</span><span role="columnheader">时长</span><span aria-hidden="true"/></div>
           <div ref={songScroll} className={`song-scroll${scrollbarVisible ? ' scrollbar-visible' : ''}`} onScroll={checkLoadMore}>
           <div ref={songList} className="song-list" role="rowgroup" style={{ position: 'relative', height: virtualSongs.getTotalSize() }}>{virtualSongs.getVirtualItems().map(item => {
-            const index = item.index; const song = rows[index];
-            const songIsLocal=isLocal || (view==='recent' && song.id.startsWith('local:'));
-            const current = isCurrentSong(song, playback, state?.now);
-            const playing = current && !!playback?.playing;
-            const cannotPlay = pending || (!songIsLocal && !state?.connected);
-            const playSong = () => {
-              if (cannotPlay) return;
-              if (current) { if (!playback?.playing && !playback?.pending) onResume?.(); }
-              else void lib.play(playSource, song.id);
-            };
-            return <ContextMenu key={song.id} modal={false} onOpenChange={opened => {
-              if (opened && !songIsLocal) void menu(song.id);
-              else setMenuId(current => current === song.id ? '' : current);
-            }}><ContextMenuTrigger asChild><div ref={virtualSongs.measureElement} data-index={index} aria-rowindex={index + 2} className={`song track-row${current ? ' active' : ''}`} role="row"
-            style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${item.start - listOffset}px)` }}
-            tabIndex={0} onKeyDown={event => {
-              if (event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); playSong(); }
-            }}
-            onClick={event => {
-              if (event.defaultPrevented || event.button !== 0 || event.detail > 1
-                || (event.target as Element).closest('button,a,input,select,[role=menuitem]')) return;
-              playSong();
-            }}
-            >
-            <span className="track-index" role="cell" data-current={current || undefined} data-playing={playing || undefined}>
-              <span className="track-number">{index + 1}</span>
-              <PlayerControl variant="unstyled" className="track-index-play" disabled={cannotPlay} aria-label={`播放 ${song.name}`} onClick={event => { if (event.detail <= 1) playSong(); }}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
-              </PlayerControl>
-              {current && <span className="track-wave" role="img" aria-label={playing ? '正在播放' : '已暂停'}><i/><i/><i/><i/></span>}
-            </span><CoverImage url={song.cover} size={300} animateLoading/><strong className="track-name" role="cell"><span className="track-title">{song.name}</span>{view==='recent' && (songIsLocal || !song.platforms?.length) && <span className="song-platforms"><small className={`song-platform-tag ${song.platform || 'local'}`}>{songIsLocal?'本地':song.platform==='netease'?'网易云':song.platform==='qq'?'QQ':'酷狗'}</small></span>}{(view==='search' || view==='recent' || (view==='library' && state?.playlistId==='musxi:cloud-favorites')) && song.platforms ? <span className="song-platforms">{song.platforms.map(platform=><small key={platform} className={`song-platform-tag ${platform}`} title={`${platformNames[platform]}${view==='search'?'搜索结果':view==='recent'?'歌曲来源':'收藏歌曲'}`}>{platform==='netease'?'网易云':platform==='kugou'?'酷狗':'QQ'}</small>)}</span> : view==='search' && song.platform && <small className="song-platform">{platformNames[song.platform]}</small>}</strong>
-            <span className="track-artist" role="cell">{song.artist}</span><span className="track-album" role="cell">{song.album || '—'}</span><span className="track-duration" role="cell">{time(song.duration)}</span>
-            <div className="song-actions"><PlayerControl variant="unstyled" className="song-play" disabled={pending || (!songIsLocal && !state?.connected)} aria-label={`播放 ${song.name}`} onClick={playSong}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></PlayerControl><Button variant="unstyled" className="song-menu" disabled={busy} aria-label="歌曲操作" onClick={() => {if(!songIsLocal)void menu(song.id);}}>•••</Button></div>
-          </div></ContextMenuTrigger><ContextMenuContent aria-label="歌曲操作">
-            <ContextMenuItem disabled={pending || (!songIsLocal && !state?.connected)} onSelect={() => void lib.queueNext(playSource, song.id)}>下一首播放</ContextMenuItem>
-            {songIsLocal ? isLocal ? <ContextMenuItem disabled={busy} onSelect={() => void lib.removeLocalTrack(song.id,state!.playlistId)}>移除</ContextMenuItem>
-              : <ContextMenuItem onSelect={() => void lib.play(playSource, song.id)}>播放</ContextMenuItem> : menuId === song.id && state?.menu.id === song.id ? <>
-              {state.menu.providers ? <>
-                {[false,true].map(liked => {
-                  const providers=state.menu.providers!.filter(provider=>provider.liked===liked);
-                  return !!providers.length && <ContextMenuSub key={String(liked)}><ContextMenuSubTrigger disabled={busy}>{liked?'取消收藏':'收藏到我喜欢'}</ContextMenuSubTrigger>
-                    <ContextMenuSubContent aria-label={liked?'选择取消收藏的平台':'选择收藏平台'}>{providers.map(provider=>
-                      <ContextMenuItem key={provider.platform} disabled={busy || !provider.canFavorite} onSelect={()=>void lib.favorite(song.id,!liked,provider.platform)}>{platformNames[provider.platform]}</ContextMenuItem>
-                    )}</ContextMenuSubContent>
-                  </ContextMenuSub>;
-                })}
-                <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.providers.some(provider=>provider.playlists.length)}>添加到歌单</ContextMenuSubTrigger>
-                  <ContextMenuSubContent aria-label="选择歌单平台">{state.menu.providers.filter(provider=>provider.playlists.length).map(provider=>
-                    <ContextMenuSub key={provider.platform}><ContextMenuSubTrigger disabled={busy}>{platformNames[provider.platform]}</ContextMenuSubTrigger>
-                      <ContextMenuSubContent aria-label={`${platformNames[provider.platform]}歌单`}>{provider.playlists.map(list=>
-                        <ContextMenuItem key={list.id} disabled={busy} onSelect={()=>void lib.add(song.id,list.id,provider.platform)}>{list.name}</ContextMenuItem>
-                      )}</ContextMenuSubContent>
-                    </ContextMenuSub>
-                  )}</ContextMenuSubContent>
-                </ContextMenuSub>
-              </> : <><ContextMenuItem disabled={busy || !state.menu.canFavorite} onSelect={() => void lib.favorite(song.id, !state.menu.liked)}>
-                {state.menu.liked ? '取消收藏' : '收藏到我喜欢'}
-              </ContextMenuItem>
-              <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.playlists.length}>添加到歌单</ContextMenuSubTrigger>
-                <ContextMenuSubContent aria-label="选择歌单">{state.menu.playlists.map(list =>
-                  <ContextMenuItem key={list.id} disabled={busy} onSelect={() => void lib.add(song.id, list.id)}>{list.name}</ContextMenuItem>
-                )}</ContextMenuSubContent>
-              </ContextMenuSub>
-              </>}
-            </> : <ContextMenuItem disabled>{error || '正在读取歌曲信息…'}</ContextMenuItem>}
-            {view==='recent' && <ContextMenuItem onSelect={()=>void lib.recentRemove(song.id)}>移除记录</ContextMenuItem>}
-          </ContextMenuContent></ContextMenu>;
+            const song = rows[item.index];
+            return <LibraryTrackRow key={song.id} song={song} index={item.index} offset={item.start - listOffset}
+              measureElement={virtualSongs.measureElement} view={view} isLocal={isLocal} library={lib} playback={playback}
+              onResume={onResume} menuSelected={menuId === song.id} menu={menu}
+              closeMenu={id => setMenuId(current => current === id ? '' : current)}/>;
           })}</div>
           {!rows.length && (songsLoading ? <div className="track-loading" role="status" aria-label="正在加载歌曲列表">
             {Array.from({ length: trackSkeletonCount }, (_, index) => <div key={index} className="song track-row track-skeleton" aria-hidden="true">

@@ -41,6 +41,45 @@ bool installer(const std::string& name,const std::string& version) {
         (version=="0.1.0" && name=="MusxiPlayer-0.1-Setup-x64.exe");
 }
 }
+FetchResult detail::fetchReleasePages(const std::function<ReleasePage(int,std::size_t)>& fetch) {
+    constexpr int maxPages=5;
+    std::size_t remaining=1024*1024;
+    Json releases=Json::array();
+    // GitHub uses the numeric repository URL in Link even for named requests.
+    const std::wstring endpoint=L"https://api.github.com/(?:repos/Miloscovo/Musxi-Player|repositories/1370298133)/releases";
+    static const std::wregex relation(LR"link([ \t]*<([^<>]+)>[ \t]*;[ \t]*rel="(next|prev|first|last)"[ \t]*)link");
+    for(int page=1;page<=maxPages;++page) {
+        auto [result,link]=fetch(page,remaining);
+        if(!result.reason.empty())return result;
+        if(result.body.size()>remaining)return {{},"response_too_large",0};
+        remaining-=result.body.size();
+        auto rows=Json::parse(result.body,nullptr,false);
+        if(!rows.is_array() || rows.size()>100)return {{},"invalid_data",0};
+        for(auto& row:rows)releases.push_back(std::move(row));
+
+        bool next=false;
+        const auto nextPage=std::to_wstring(page+1);
+        const std::wregex nextUrl(endpoint+L"\\?(?:per_page=100&page="+nextPage+L"|page="+nextPage+L"&per_page=100)");
+        for(std::size_t start=0;!link.empty();) {
+            const auto end=link.find(L',',start);
+            const auto item=link.substr(start,end==link.npos?end:end-start);
+            std::wsmatch match;
+            if(!std::regex_match(item,match,relation))return {{},"release_list_incomplete",0};
+            if(match[2]==L"next") {
+                if(next || !std::regex_match(match[1].str(),nextUrl))return {{},"release_list_incomplete",0};
+                next=true;
+            }
+            if(end==link.npos)break;
+            start=end+1;
+        }
+        if(!next) {
+            auto body=releases.dump();
+            if(body.size()>1024*1024)return {{},"response_too_large",0};
+            return {std::move(body),{},0};
+        }
+    }
+    return {{},"release_list_incomplete",0};
+}
 std::optional<int> compareVersions(const std::string& left,const std::string& right) {
     auto a=parse(left),b=parse(right);if(!a || !b)return {};
     for(std::size_t i=0;i<3;++i)if(auto order=numberOrder(a->core[i],b->core[i]))return order;

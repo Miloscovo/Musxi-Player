@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "application.hpp"
+#include "playlist_snapshot.hpp"
 #include "../audio/ffmpeg_backend.hpp"
 #include "../audio/ffmpeg_decoder.hpp"
 #include "../audio/wasapi_player.hpp"
@@ -412,7 +413,7 @@ void coverTick() {
 }
 // Tests replace the service process; production leaves this empty.
 std::function<Json(const Json&)> cloudRequestOverride;
-#include "playlist_snapshot.inc"
+musxi::PlaylistSnapshots playlistSnapshots;
 void cloudRequest(Json request) {
     if(cloudBusy()) return;
     const auto requestOp=request.value("op","");
@@ -437,7 +438,7 @@ void cloudConnect() {
     if(cloudBusy()) return;
     cloudStatus=L"正在连接本机接口…";
     const auto session=cloud::readSession();
-    cloudPlaylists=loadPlaylistSnapshots(cloud::dataDir()/L"online-playlists.json",session);
+    cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
     cloudAccounts=Json::array();cloudConnected=false;
     for(const auto* platform:{"kugou","netease","qq"})cloudAccounts.push_back({{"platform",platform},{"name",platform},{"connected",false},{"user",""},{"error",""},{"verifying",true},{"playlistsReady",false}});
     startupPending=playlistsRefreshing=true;favoritesCountKnown=false;startupRevision=-1;startupPollAt=0;startupVipNotified=false;
@@ -533,7 +534,7 @@ void cloudTick() {
             if(data.contains("favoritesCountKnown"))favoritesCountKnown=data.at("favoritesCountKnown").get<bool>();
             if(data.contains("playlistsRefreshing"))playlistsRefreshing=data.at("playlistsRefreshing").get<bool>();
             if(data.contains("accounts")) {cloudAccounts=data["accounts"];cloudConnected=data.value("connected",false);}
-            if(data.contains("verifiedAccounts") && !savePlaylistSnapshots(cloud::dataDir()/L"online-playlists.json",data))notice(L"歌单已加载，但缓存暂时无法保存");
+            if(data.contains("verifiedAccounts") && !playlistSnapshots.save(cloud::dataDir()/L"online-playlists.json",data))notice(L"歌单已加载，但缓存暂时无法保存");
             if(!progressive && (op!="startup_state" || data.contains("playlists")) && data.contains("session") && (data["session"].value("platform","")=="multi" || (data["session"].contains("cookie") && data["session"]["cookie"].contains("token")))) {
                 if(!cloud::saveSession(data["session"])) notice(L"登录成功，但凭证未能加密保存，下次需要重新扫码");
             }
@@ -555,7 +556,7 @@ void cloudTick() {
                 }
                 cloudLoginAfterInit=false;
             } else if(op=="logout") {
-                savePlaylistSnapshots(cloud::dataDir()/L"online-playlists.json",{{"verifiedAccounts",{{data.value("platform",""),""}}}});
+                playlistSnapshots.save(cloud::dataDir()/L"online-playlists.json",{{"verifiedAccounts",{{data.value("platform",""),""}}}});
                 playlistLoading=false;playlistIncomplete=false;playlistLoadToken.clear();
                 cancelMatch();
                 cancelLyrics();
@@ -737,7 +738,7 @@ void accountLogout() {
     if(!localActive && opened) {closeAudio();cloudCurrent=-1;}
     searchTracks=Json::array();
     cloudPlaylists=Json::array();cloudTracks=Json::array();cloudQueue=Json::array();cloudUser.clear();cloudPlaylistId.clear();cloudFavoritesCount=0;
-    try {cloud::forgetSession();std::error_code ec;fs::remove(cloud::dataDir()/L"kugou-library.json",ec);fs::remove(cloud::dataDir()/L"online-playlists.json",ec);playlistSnapshots=Json::object();} catch(...) {}
+    try {cloud::forgetSession();std::error_code ec;fs::remove(cloud::dataDir()/L"kugou-library.json",ec);fs::remove(cloud::dataDir()/L"online-playlists.json",ec);playlistSnapshots.clear();} catch(...) {}
     cloudStatus=L"已退出账号并清除本机登录信息。";
 }
 void accountLogin() {
@@ -821,7 +822,7 @@ int runApplication(void* nativeInstance){
     if(hostHooks.connectCloud) {
         loadLocalCatalog(cloud::dataDir()/L"local-music.json");
         restorePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
-        cloudPlaylists=loadPlaylistSnapshots(cloud::dataDir()/L"online-playlists.json",cloud::readSession());
+        cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",cloud::readSession());
     }
     if(hostHooks.ready)hostHooks.ready(hwnd);
     if(hostHooks.tick)SetTimer(hwnd,HostTick,10,nullptr);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canOpenPlaylist, readPlaylistLoadingCount, rememberPlaylistLoadingCounts, readTrackLoadingCount, rememberTrackLoadingCount } from '../src/composables/playlistLoadingCounts.ts';
+import { canOpenPlaylist, readPlaylistLoadingCount, rememberPlaylistLoadingCounts, readTrackLoadingCount, rememberTrackLoadingCount } from '../src/lib/playlistLoadingCounts.ts';
 import type { LibraryState } from '../src/native/library.ts';
 
 test('startup cards become interactive per platform while cached and unverified platforms stay read-only',()=>{

@@ -58,6 +58,52 @@ std::string randomName() {
     constexpr char hex[]="0123456789abcdef";std::string result="job-";
     for(auto b:bytes){result+=hex[b>>4];result+=hex[b&15];}return result;
 }
+bool expiredFile(HANDLE file,const FILETIME& cutoff,bool directory) {
+    BY_HANDLE_FILE_INFORMATION info{};
+    return GetFileInformationByHandle(file,&info) && !(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) &&
+        bool(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)==directory && (directory || info.nNumberOfLinks==1) &&
+        CompareFileTime(&info.ftCreationTime,&cutoff)<0 && CompareFileTime(&info.ftLastWriteTime,&cutoff)<0;
+}
+void cleanExpiredInstallers(const std::filesystem::path& root) {
+    if(!plainDirectory(root))return;
+    constexpr DWORD directoryFlags=FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT;
+    Handle rootLock{CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+        OPEN_EXISTING,directoryFlags,nullptr)};
+    if(rootLock.value==INVALID_HANDLE_VALUE || !plainDirectory(root))return;
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER ticks{};
+    ticks.LowPart=now.dwLowDateTime;
+    ticks.HighPart=now.dwHighDateTime;
+    ticks.QuadPart-=7ULL*24*60*60*10000000;
+    const FILETIME cutoff{ticks.LowPart,ticks.HighPart};
+    std::error_code error;
+    const std::filesystem::directory_iterator end;
+    // shortcut: cap one startup scan, move it off the app thread if caches regularly exceed 128 entries.
+    int scanned=0;
+    for(std::filesystem::directory_iterator entry(root,error);!error && entry!=end && scanned<128;entry.increment(error),++scanned) {
+        const auto job=entry->path();
+        const auto name=job.filename().wstring();
+        if(name.size()!=36 || name.compare(0,4,L"job-")!=0 || name.find_first_not_of(L"0123456789abcdef",4)!=name.npos)
+            continue;
+        Handle directory{CreateFileW(job.c_str(),DELETE|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,
+            OPEN_EXISTING,directoryFlags,nullptr)};
+        if(!expiredFile(directory.value,cutoff,true))continue;
+        std::error_code contentsError;
+        std::filesystem::directory_iterator contents(job,contentsError);
+        if(contentsError || contents==end || contents->path().filename()!=L"installer.exe")continue;
+        contents.increment(contentsError);
+        if(contentsError || contents!=end)continue;
+        FILE_DISPOSITION_INFO remove{TRUE};
+        {
+            Handle installer{CreateFileW((job/L"installer.exe").c_str(),DELETE|FILE_READ_ATTRIBUTES,0,nullptr,
+                OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+            if(!expiredFile(installer.value,cutoff,false) ||
+               !SetFileInformationByHandle(installer.value,FileDispositionInfo,&remove,sizeof(remove)))continue;
+        }
+        SetFileInformationByHandle(directory.value,FileDispositionInfo,&remove,sizeof(remove));
+    }
+}
 }
 struct Downloader::File {
     Handle lock;
@@ -65,7 +111,9 @@ struct Downloader::File {
     std::filesystem::path path;
 };
 Downloader::Downloader(std::filesystem::path root,DownloadTransport transport,Launch launch,bool retainLaunched)
-    :root_(std::move(root)),transport_(std::move(transport)),launch_(std::move(launch)),retainLaunched_(retainLaunched){}
+    :root_(std::move(root)),transport_(std::move(transport)),launch_(std::move(launch)),retainLaunched_(retainLaunched) {
+    if(retainLaunched_)cleanExpiredInstallers(root_);
+}
 Downloader::~Downloader(){
     stop();if(!installing() || !retainLaunched_)clear();
     if(!retainLaunched_ && plainDirectory(root_))RemoveDirectoryW(root_.c_str());
@@ -134,6 +182,10 @@ Reply Downloader::install(const std::string& releaseId,const std::string& assetI
     // The verified read handle denies all writes/deletion until normal shutdown.
     // No path from the bridge reaches the launcher.
     if(!launch_(ready_->path))return {500,"installer_start_failed"};
+    if(retainLaunched_) {
+        std::error_code ignored;
+        std::filesystem::last_write_time(job_,std::filesystem::file_time_type::clock::now(),ignored);
+    }
     status_="installing";return {0,{},state()};
 }
 Downloader::Outcome Downloader::run(Release r) {

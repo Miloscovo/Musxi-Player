@@ -1,5 +1,14 @@
+#include "playlist_snapshot.hpp"
+#include "../cxx17_guard.hpp"
+#include <windows.h>
+#include <fstream>
+#include <set>
+
+namespace musxi {
+namespace fs=std::filesystem;
 // Only display metadata is persisted; session credentials stay in the protected store.
-Json playlistSnapshots=Json::object();
+namespace {
+using Json=nlohmann::json;
 Json snapshotRows(const Json& rows,const std::string& platform) {
     if(!rows.is_array() || rows.size()>10000)throw std::runtime_error("Invalid playlist cache");
     Json result=Json::array();std::set<std::string> ids;
@@ -20,8 +29,10 @@ Json snapshotRows(const Json& rows,const std::string& platform) {
     }
     return result;
 }
-Json loadPlaylistSnapshots(const fs::path& file,const Json& session) {
-    playlistSnapshots=Json::object();Json rows=Json::array();
+}
+
+Json PlaylistSnapshots::load(const fs::path& file,const Json& session) {
+    accounts_=Json::object();Json rows=Json::array();
     try {
         if(!fs::exists(file) || fs::file_size(file)>8*1024*1024)return rows;
         std::ifstream stream(file,std::ios::binary);Json saved;stream>>saved;
@@ -32,15 +43,15 @@ Json loadPlaylistSnapshots(const fs::path& file,const Json& session) {
             const auto owner=cached.at("accountId").get<std::string>();
             if(owner.empty() || owner.size()>256 || owner!=accounts.at(platform).at("profile").value("id",std::string{}))continue;
             auto lists=snapshotRows(cached.at("playlists"),platform);
-            playlistSnapshots[platform]={{"accountId",owner},{"syncedAt",cached.value("syncedAt","")},{"playlists",lists}};
+            accounts_[platform]={{"accountId",owner},{"syncedAt",cached.value("syncedAt","")},{"playlists",lists}};
             for(auto& row:lists)rows.push_back(std::move(row));
         }catch(...){}
     }catch(...){}
     return rows;
 }
-bool savePlaylistSnapshots(const fs::path& file,const Json& data) {
+bool PlaylistSnapshots::save(const fs::path& file,const Json& data) {
     try {
-        auto next=playlistSnapshots;
+        auto next=accounts_;
         const auto verified=data.value("verifiedAccounts",Json::object());
         const auto snapshots=data.value("playlistSnapshots",Json::object());
         for(const auto* platform:{"kugou","netease","qq"}) {
@@ -51,11 +62,12 @@ bool savePlaylistSnapshots(const fs::path& file,const Json& data) {
             if(owner.empty() || owner.size()>256 || !verified.contains(platform) || verified[platform]!=owner)throw std::runtime_error("Invalid playlist owner");
             next[platform]={{"accountId",owner},{"syncedAt",snapshot.value("syncedAt","")},{"playlists",snapshotRows(snapshot.at("playlists"),platform)}};
         }
-        if(next==playlistSnapshots)return true;
+        if(next==accounts_)return true;
         const auto bytes=Json{{"version",1},{"accounts",next}}.dump();if(bytes.size()>8*1024*1024)return false;
         auto temp=file;temp+=L".tmp";
         {std::ofstream stream(temp,std::ios::binary);stream<<bytes;stream.close();if(!stream)return false;}
         if(!MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return false;
-        playlistSnapshots=std::move(next);return true;
+        accounts_=std::move(next);return true;
     }catch(...){return false;}
+}
 }

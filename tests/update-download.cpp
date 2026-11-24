@@ -9,6 +9,16 @@
 using namespace musxi::updates;
 namespace fs=std::filesystem;
 void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+void age(const fs::path& path) {
+    SYSTEMTIME date{};date.wYear=2000;date.wMonth=1;date.wDay=1;
+    FILETIME old{};
+    require(SystemTimeToFileTime(&date,&old)!=0,"invalid test date");
+    const auto handle=CreateFileW(path.c_str(),FILE_WRITE_ATTRIBUTES,0,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+    require(handle!=INVALID_HANDLE_VALUE,"could not age fixture");
+    const auto changed=SetFileTime(handle,&old,nullptr,&old);
+    CloseHandle(handle);
+    require(changed!=0,"could not set fixture age");
+}
 Json finished(Downloader& d) {
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     for(;;){auto s=d.state();if(s["status"]!="preparing" && s["status"]!="downloading" && s["status"]!="verifying")return s;
@@ -113,6 +123,34 @@ int main(int argc,char** argv) {
             Downloader d(root,transport,launch);slow=true;d.start(r);d.stop();
             require(d.state()["canInstall"]==false,"shutdown allowed install");slow=false;
         }
+        const auto cached=[&](wchar_t id) {
+            const auto job=root/(L"job-"+std::wstring(32,id));
+            fs::create_directories(job);
+            std::ofstream(job/L"installer.exe")<<"cached";
+            age(job/L"installer.exe");age(job);
+            return job;
+        };
+        const auto stale=cached(L'a'), recent=cached(L'b'), unknown=cached(L'c'), occupied=cached(L'd'), linked=cached(L'e');
+        fs::last_write_time(recent,fs::file_time_type::clock::now());
+        std::ofstream(unknown/L"other")<<"keep";age(unknown);
+        fs::create_hard_link(linked/L"installer.exe",root/L"other.exe");
+        const auto inUse=CreateFileW((occupied/L"installer.exe").c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        require(inUse!=INVALID_HANDLE_VALUE,"could not hold installer open");
+        {Downloader d(root,transport,launch,false);}
+        const auto fixtureSkipped=fs::exists(stale);
+        {Downloader d(root,transport,launch);}
+        const auto keptOccupied=fs::exists(occupied/L"installer.exe");
+        CloseHandle(inUse);
+        require(fixtureSkipped && !fs::exists(stale),"production cleanup and fixture isolation");
+        require(keptOccupied,"deleted installer while in use");
+        for(const auto& job:{recent,unknown,linked})
+            require(fs::exists(job/L"installer.exe"),"deleted recent or unexpected cache contents");
+        {Downloader d(root,transport,launch);}
+        require(!fs::exists(occupied),"closed expired installer was not reclaimed");
+        for(const auto& job:{recent,unknown,linked}) {
+            fs::remove(job/L"installer.exe");fs::remove(job/L"other");fs::remove(job);
+        }
+        fs::remove(root/L"other.exe");
         fs::remove(root);
         std::cout<<"Download, verification, cancellation, retry, URL policy and locked installer handoff passed\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

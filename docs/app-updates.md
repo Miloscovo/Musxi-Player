@@ -163,7 +163,7 @@ ctest --test-dir build/app-updates/native -C Release --output-on-failure -R '^ce
 - 设置和有限长度缓存保存到当前 profile 的 `update-settings.json`，采用临时文件原子替换。缓存重新走 release/URL/安装包验证；不保存任何登录信息。损坏缓存不应提供任意 URL。
 - 网络与音乐平台队列分开。WinHTTP HTTPS 请求异步回调，工作线程等待带取消检查；12 秒总预算、各阶段 1.5 秒超时，取消等待检查粒度为 50ms。请求关闭后保留回调拥有的状态与缓冲区，避免退出期间访问已释放数据。
 - 使用系统代理；不自动发送 Windows 凭据，不发送音乐账户信息。禁用自动重定向与 cookies，不绕过 TLS 校验。
-- GitHub 非 200 状态不算“无更新”，限流按响应头退避并限制为最多 24 小时。单次响应最多 1 MiB，最多读取前 100 条；若出现分页 Link，保守返回 `release_list_incomplete`，不把不完整列表说成最新版。未来发布量增加时可扩展有界分页。
+- GitHub 非 200 状态按失败处理，限流按响应头退避并限制为最多 24 小时。发布列表最多读取 5 页，每页最多 100 条，整轮共用 12 秒和 1 MiB 响应预算。仅接受官方仓库指向连续下一页的 `rel="next"`。末页可以有 `prev`、`first` 或 `last` 链接。分页超限或 Link 无法验证时返回 `release_list_incomplete`，任一页失败时保留上次成功结果。
 - 先选择最高 SemVer release；若最高新版缺少适用安装包，返回 no_compatible_asset，不静默回退到较低版。GitHub prerelease 标记与版本后缀分别保存/比较，正式版高于同版本 prerelease；build metadata 不改变优先级。
 - 当前安装包白名单：`MusxiPlayer-Setup-<version>.exe`、`MusxiPlayer-Setup-<version>-x64.exe`；兼容 v0.1.0 的 `MusxiPlayer-0.1-Setup-x64.exe`。依照项目当前 Windows x64 发布约定，不推断未知资产架构。匹配项必须唯一、已 uploaded、有正数且小于 2 GiB 的 size，以及精确匹配官方仓库的 HTTPS 下载地址。
 - release 页面、下载 URL 均由已验证 tag/assetName 生成，打开时再次限制为官方仓库路径。安装器签名、实际下载文件哈希、安装成功与用户数据保留不属于本轮浏览器交接已经验证的能力。

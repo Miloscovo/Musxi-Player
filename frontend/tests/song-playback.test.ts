@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isCurrentSong } from '../src/composables/songPlayback.ts';
+import { isCurrentSong } from '../src/lib/songPlayback.ts';
 
 test('song playback indicators use IDs and only fall back for a matching aggregated source', () => {
   const song = { id: 'kugou:one', name: 'Song', artist: 'Artist' };

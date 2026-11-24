@@ -50,6 +50,42 @@ int main(int argc,char** argv) {
         for(const auto* bad:{"0.4","01.0.0","1.0.0-01","1.0.0/evil","1.0.0\n","","1.0.0-"})
             require(!compareVersions(bad,"0.1.0"),"invalid version accepted");
         const BuildInfo current{"0.4.0","commit",true};
+        const auto link=[](int page,const std::wstring& rel) {
+            return L"<https://api.github.com/repositories/1370298133/releases?per_page=100&page="+
+                std::to_wstring(page)+L">; rel=\""+rel+L"\"";
+        };
+        auto paged=detail::fetchReleasePages([&](int page,std::size_t remaining){
+            require(page==1 || page==2,"requested beyond the last page");
+            if(page==2)require(remaining<1024*1024,"response budget reset on second page");
+            return detail::ReleasePage{{Json::array({release(page==1?"0.5.0":"0.6.0",page)}).dump(),{},0},
+                page==1?link(2,L"next")+L", "+link(2,L"last"):link(1,L"prev")+L", "+link(1,L"first")};
+        });
+        require(paged.reason.empty() && selectRelease(Json::parse(paged.body),current).latest->version=="0.6.0",
+            "release on next page missed");
+        for(const auto& invalid:{link(1,L"next"),link(3,L"next"),link(2,L"next")+L", "+link(2,L"next"),
+            std::wstring(L"<https://api.github.com/repositories/42/releases?per_page=100&page=2>; rel=\"next\""),
+            std::wstring(L"<https://example.com/repos/Miloscovo/Musxi-Player/releases?per_page=100&page=2>; rel=\"next\"")}) {
+            paged=detail::fetchReleasePages([&](int page,std::size_t){
+                require(page==1,"followed invalid next link");
+                return detail::ReleasePage{{"[]",{},0},invalid};
+            });
+            require(paged.reason=="release_list_incomplete" && paged.body.empty(),"invalid Link accepted");
+        }
+        int pages=0;
+        paged=detail::fetchReleasePages([&](int page,std::size_t){
+            ++pages;return detail::ReleasePage{{"[]",{},0},link(page+1,L"next")};
+        });
+        require(pages==5 && paged.reason=="release_list_incomplete","pagination cap ignored");
+        paged=detail::fetchReleasePages([&](int page,std::size_t remaining){
+            return detail::ReleasePage{{page==1?"[]":std::string(remaining+1,' '),{},0},page==1?link(2,L"next"):L""};
+        });
+        require(paged.reason=="response_too_large" && paged.body.empty(),"combined response budget ignored");
+        for(const std::string reason:{"rate_limited","cancelled"}) {
+            paged=detail::fetchReleasePages([&](int page,std::size_t){
+                return page==1?detail::ReleasePage{{"[]",{},0},link(2,L"next")}:detail::ReleasePage{{{},reason,123},{}};
+            });
+            require(paged.reason==reason && paged.retryAfter==123 && paged.body.empty(),"partial list hid page failure");
+        }
         auto rows=Json::array({release("0.3.0"),release("0.5.0",20),release("0.4.0",30)});
         auto selected=selectRelease(rows,current);
         require(selected.result=="update_available" && selected.latest->id=="20" && selected.latest->prerelease,"release selection/pre policy");

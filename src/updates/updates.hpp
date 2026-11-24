@@ -31,6 +31,10 @@ struct InstallerManifest { std::string sha256; };
 // Binds a small official Release manifest to the already selected installer.
 InstallerManifest parseInstallerManifest(const std::string& body,const Release& release);
 struct FetchResult { std::string body,reason; std::int64_t retryAfter=0; };
+namespace detail {
+struct ReleasePage { FetchResult result; std::wstring link; };
+FetchResult fetchReleasePages(const std::function<ReleasePage(int,std::size_t)>& fetch);
+}
 FetchResult fetchReleases(const std::atomic_bool& cancelled);
 bool openBrowser(const std::string& url);
 struct Reply { int code=0; std::string reason; Json state=nullptr; };

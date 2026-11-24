@@ -10,9 +10,10 @@ export default function ShortcutSettings({ shortcuts: keys, overlayEnabled = fal
   const pending = useRef<KeyBinding | null>(null);
   const cancel = useRef(keys.cancel); cancel.current = keys.cancel;
   useEffect(() => () => { void cancel.current(); }, []);
+  // Focus updates can refresh settings between keydown and keyup.
+  useEffect(() => { pending.current = null; }, [keys.recording, keys.ready]);
   useEffect(() => {
     if (!keys.recording) return;
-    pending.current = null;
     function down(event: KeyboardEvent) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') { void keys.cancel(); return; }

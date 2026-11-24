@@ -65,56 +65,73 @@ FetchResult fetchReleases(const std::atomic_bool& cancelled) {
     if(!WinHttpSetTimeouts(session.get(),1500,1500,1500,1500))return failure();
     Handle connection(WinHttpConnect(session.get(),L"api.github.com",INTERNET_DEFAULT_HTTPS_PORT,0));
     if(!connection || expired())return failure();
-    Request operation;
-    if(!operation.prepare(WinHttpOpenRequest(connection.get(),L"GET",L"/repos/Miloscovo/Musxi-Player/releases?per_page=100",nullptr,
-        WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE)))return failure();
-    const auto request=operation.handle.get();
-    const auto wait=[&](BOOL initiated) {
-        if(!initiated && GetLastError()!=ERROR_IO_PENDING)return false;
-        while(!expired()) {
-            const auto result=WaitForSingleObject(operation.context->event,50);
-            if(result==WAIT_OBJECT_0) {
-                if(operation.context->error){SetLastError(operation.context->error);return false;}
-                return true;
-            }
-            if(result!=WAIT_TIMEOUT)return false;
-        }
-        return false;
-    };
-    DWORD disable=WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
-    if(!WinHttpSetOption(request,WINHTTP_OPTION_DISABLE_FEATURE,&disable,sizeof(disable)))return failure();
-    // An update check is public. Never automatically send Windows credentials.
-    DWORD auth=WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
-    if(!WinHttpSetOption(request,WINHTTP_OPTION_AUTOLOGON_POLICY,&auth,sizeof(auth)))return failure();
-    constexpr wchar_t headers[]=L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
-    if(expired() || !wait(WinHttpSendRequest(request,headers,static_cast<DWORD>(-1),WINHTTP_NO_REQUEST_DATA,0,0,
-        reinterpret_cast<DWORD_PTR>(operation.context))) || expired() || !wait(WinHttpReceiveResponse(request,nullptr)))return failure();
-    DWORD status=0,size=sizeof(status);
-    if(!WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX))return failure();
-    if(status==429 || (status==403 && header(request,L"X-RateLimit-Remaining")==L"0") ||
-        (status==403 && !header(request,L"Retry-After").empty())) {
-        auto retry=secondsNow()+3600;
-        try {
-            auto value=header(request,L"Retry-After");
-            if(!value.empty() && value.find_first_not_of(L"0123456789")==value.npos)retry=secondsNow()+std::min<std::int64_t>(86400,std::stoll(value));
-            else {value=header(request,L"X-RateLimit-Reset");if(!value.empty())retry=std::stoll(value);}
-        }catch(...){}
-        return {{},"rate_limited",retry};
-    }
-    if(status!=200)return {{},"http_error",0};
-    // Refuse a partial list: guessing from only the first page can offer a wrong version.
-    if(!header(request,L"Link").empty())return {{},"release_list_incomplete",0};
-    std::string body;
-    for(;;) {
+    const auto fetchPage=[&](int page,std::size_t remaining,std::wstring& link) -> FetchResult {
         if(expired())return failure();
-        if(!wait(WinHttpReadData(request,operation.context->buffer,sizeof(operation.context->buffer),nullptr)))return failure();
-        const auto read=operation.context->read;
-        if(!read)break;
-        if(body.size()+read>1024*1024)return {{},"response_too_large",0};
-        body.append(operation.context->buffer,read);
-    }
-    if(expired())return failure();
-    return {std::move(body),{},0};
+        const auto path=L"/repos/Miloscovo/Musxi-Player/releases?per_page=100&page="+std::to_wstring(page);
+        Request operation;
+        if(!operation.prepare(WinHttpOpenRequest(connection.get(),L"GET",path.c_str(),nullptr,
+            WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE)))return failure();
+        const auto request=operation.handle.get();
+        const auto wait=[&](BOOL initiated) {
+            if(!initiated && GetLastError()!=ERROR_IO_PENDING)return false;
+            while(!expired()) {
+                const auto result=WaitForSingleObject(operation.context->event,50);
+                if(result==WAIT_OBJECT_0) {
+                    if(operation.context->error){SetLastError(operation.context->error);return false;}
+                    return true;
+                }
+                if(result!=WAIT_TIMEOUT)return false;
+            }
+            return false;
+        };
+        DWORD disable=WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+        if(!WinHttpSetOption(request,WINHTTP_OPTION_DISABLE_FEATURE,&disable,sizeof(disable)))return failure();
+        // An update check is public. Never automatically send Windows credentials.
+        DWORD auth=WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+        if(!WinHttpSetOption(request,WINHTTP_OPTION_AUTOLOGON_POLICY,&auth,sizeof(auth)))return failure();
+        constexpr wchar_t headers[]=L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+        if(expired() || !wait(WinHttpSendRequest(request,headers,static_cast<DWORD>(-1),WINHTTP_NO_REQUEST_DATA,0,0,
+            reinterpret_cast<DWORD_PTR>(operation.context))) || expired() || !wait(WinHttpReceiveResponse(request,nullptr)))return failure();
+        DWORD status=0,size=sizeof(status);
+        if(!WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX))return failure();
+        if(status==429 || (status==403 && header(request,L"X-RateLimit-Remaining")==L"0") ||
+            (status==403 && !header(request,L"Retry-After").empty())) {
+            auto retry=secondsNow()+3600;
+            try {
+                auto value=header(request,L"Retry-After");
+                if(!value.empty() && value.find_first_not_of(L"0123456789")==value.npos)retry=secondsNow()+std::min<std::int64_t>(86400,std::stoll(value));
+                else {value=header(request,L"X-RateLimit-Reset");if(!value.empty())retry=std::stoll(value);}
+            }catch(...){}
+            return {{},"rate_limited",retry};
+        }
+        if(status!=200)return {{},"http_error",0};
+        wchar_t value[4096]{};
+        size=sizeof(value);
+        DWORD index=0;
+        if(WinHttpQueryHeaders(request,WINHTTP_QUERY_CUSTOM,L"Link",value,&size,&index)) {
+            link=value;
+            size=sizeof(value);
+            if(link.empty() || WinHttpQueryHeaders(request,WINHTTP_QUERY_CUSTOM,L"Link",value,&size,&index) ||
+               GetLastError()!=ERROR_WINHTTP_HEADER_NOT_FOUND)return {{},"release_list_incomplete",0};
+        }else if(GetLastError()!=ERROR_WINHTTP_HEADER_NOT_FOUND)return {{},"release_list_incomplete",0};
+        std::string body;
+        for(;;) {
+            if(expired())return failure();
+            if(!wait(WinHttpReadData(request,operation.context->buffer,sizeof(operation.context->buffer),nullptr)))return failure();
+            const auto read=operation.context->read;
+            if(!read)break;
+            if(read>remaining-body.size())return {{},"response_too_large",0};
+            body.append(operation.context->buffer,read);
+        }
+        if(expired())return failure();
+        return {std::move(body),{},0};
+    };
+    auto result=detail::fetchReleasePages([&](int page,std::size_t remaining) {
+        detail::ReleasePage response;
+        response.result=fetchPage(page,remaining,response.link);
+        return response;
+    });
+    return expired() && result.reason.empty()?failure():std::move(result);
 }
 bool openBrowser(const std::string& url) {
     // Defense in depth, including calls from future native callers.
