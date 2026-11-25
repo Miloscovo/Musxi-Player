@@ -199,7 +199,7 @@ public:
     void OnQueryCanceled(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,int64_t id) override {
         CEF_REQUIRE_UI_THREAD();subscriptions_.erase(id);desktopSubscriptions_.erase(id);overlaySubscriptions_.erase(id);
     }
-    bool OnQuery(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,int64_t id,
+    bool OnQuery(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,int64_t id,
                  const CefString& request,bool persistent,CefRefPtr<Callback> callback) override {
         CEF_REQUIRE_UI_THREAD();
         if(!frame->IsMain() || frame->GetURL().ToString()!=url_) {
@@ -215,6 +215,16 @@ public:
             }
             const auto command=q["command"].get<std::string>();
             const auto& params=q["params"];
+            if(command.rfind("extensions.",0)==0) {
+                if(tray_ || lyrics_ || overlay_ || !activeBrowser || !browser->IsSame(activeBrowser)) {
+                    callback->Failure(403,"Command unavailable outside the main window");return true;
+                }
+                if(persistent){callback->Failure(400,"Persistent command not allowed");return true;}
+                const auto reply=extensionsCommand(command,params.dump());
+                if(reply.code)callback->Failure(reply.code,reply.message);
+                else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                return true;
+            }
             if(lyrics_ && command.rfind("fullscreenAppOverlay.",0)==0){callback->Failure(403,"Command unavailable in desktop lyrics");return true;}
             if(command=="fullscreenAppOverlay.reportTrackHeight" && (!overlay_ || url_.find("fullscreenAppOverlay=track")==std::string::npos)) {
                 callback->Failure(403,"Only the track widget can report its height");return true;

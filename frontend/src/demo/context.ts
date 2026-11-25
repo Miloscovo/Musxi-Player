@@ -7,6 +7,7 @@ import { createDemoTranslation } from './translation.ts';
 import { createDemoUpdates, type DemoUpdateScenario } from './updates.ts';
 import { emptyShortcuts, parseShortcuts } from '../native/shortcuts.ts';
 import type { WallpaperImage } from '../native/wallpaper.ts';
+import { wallpaperExtensionId } from '../native/extensions.ts';
 
 export function isDemoMode(host: CefTransport = globalThis as CefTransport, search = globalThis.location?.search || '') {
   const query = new URLSearchParams(search);
@@ -21,6 +22,17 @@ export function createDemoTransport(): CefTransport {
   let shortcutSettings = emptyShortcuts(), lastVolume = 50;
   let savedWallpaper:WallpaperImage|null=null, candidateWallpaper:WallpaperImage|null=null, wallpaperNumber=0;
   let dynamicWallpaper = { enabled:false, selected:'', directories:[] as string[], fps:60, quality:'standard' };
+  let extensionRevision = 0;
+  const setWallpaperEnabled = (enabled: boolean) => {
+    if (enabled !== dynamicWallpaper.enabled) extensionRevision++;
+    return dynamicWallpaper = { ...dynamicWallpaper, enabled };
+  };
+  const extensionSnapshot = () => ({
+    revision: extensionRevision,
+    extensions: [{ id: wallpaperExtensionId, name: 'Wallpaper 动态壁纸', version: '0.7.1', point: 'Wallpaper',
+      source: 'builtin', permissions: ['读取壁纸资源目录'], canDisable: true, enabled: dynamicWallpaper.enabled,
+      state: dynamicWallpaper.enabled ? 'idle' : 'disabled' }],
+  });
   const desktopListeners = new Map<number, (text: string) => void>();
   const desktop = { enabled: false, visible: false, locked: false, dual: true, panel: false, hover: false, fontSize: 30, color: 'theme' };
   const songs = demoSongs();
@@ -96,7 +108,13 @@ export function createDemoTransport(): CefTransport {
   }
   function run(command: string, p: Record<string, any>): unknown {
     if(command==='dynamicWallpaper.getState')return dynamicWallpaper;
-    if(command==='dynamicWallpaper.setEnabled')return dynamicWallpaper={...dynamicWallpaper,enabled:p.enabled};
+    if(command==='dynamicWallpaper.setEnabled')return setWallpaperEnabled(p.enabled);
+    if(command==='extensions.list')return extensionSnapshot();
+    if(command==='extensions.setEnabled') {
+      if(p.id!==wallpaperExtensionId || typeof p.enabled!=='boolean')fail('无效扩展操作或参数',400);
+      setWallpaperEnabled(p.enabled);
+      return extensionSnapshot();
+    }
     if(command==='dynamicWallpaper.setPlayback')return dynamicWallpaper={...dynamicWallpaper,fps:p.fps,quality:p.quality};
     if(command==='dynamicWallpaper.scan')return {items:[],directories:dynamicWallpaper.directories};
     if(command==='dynamicWallpaper.addDirectory')fail('请在 Windows 播放器中添加本地壁纸目录');

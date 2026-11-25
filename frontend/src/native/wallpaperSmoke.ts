@@ -16,6 +16,13 @@ async function appearancePage() {
   document.querySelector<HTMLButtonElement>('.settings-nav')!.click();await waitFor(()=>!!document.querySelector('.settings-sections'));
   document.querySelector<HTMLButtonElement>('.settings-sections button')!.click();await waitFor(()=>!!document.querySelector('[aria-labelledby=wallpaper-label]'));
 }
+async function resetWallpaper() {
+  const reset = () => button('.wallpaper-actions','恢复默认');
+  await waitFor(() => !!reset() && !reset().matches(':disabled'), 'Wallpaper reset unavailable');
+  reset().click();
+  await waitFor(() => toggle('wallpaper-label').getAttribute('aria-checked')==='false'
+    && !document.querySelector('.wallpaper-thumbnail img'), 'Wallpaper reset did not finish');
+}
 async function level(value:number) {
   const input=document.querySelector<HTMLInputElement>('#appearance-transparency')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,String(value));input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -36,7 +43,7 @@ export async function verifyWallpaperUI() {
       throw new Error('Wallpaper selection must remain available without transparency');
     if(!toggle('player-transparency-label').disabled || toggle('player-transparency-label').getAttribute('aria-checked')!=='true'
       || getComputedStyle(document.documentElement).getPropertyValue('--player-background-opacity').trim()!=='1')throw new Error('Dock transparency was not suspended with its preference retained');
-    button('.wallpaper-actions','恢复默认').click();await waitFor(()=>toggle('wallpaper-label').getAttribute('aria-checked')==='false' && !document.querySelector('.wallpaper-thumbnail img'));
+    await resetWallpaper();
     await setToggle('wallpaper-label',true);await waitFor(()=>toggle('transparency-label').getAttribute('aria-checked')==='true');
     await setToggle('wallpaper-label',false);await waitFor(()=>toggle('transparency-label').getAttribute('aria-checked')==='false');
     await nextChoice('png');button('.wallpaper-actions','选择图片').click();await waitFor(()=>!!document.querySelector('.wallpaper-thumbnail img'));
@@ -97,7 +104,7 @@ export async function verifyWallpaperUI() {
   } finally {
     if(document.querySelector('.wallpaper-preview-bar'))button('.wallpaper-preview-bar','取消预览').click();
     await appearancePage();await setToggle('transparency-label',true);await setToggle('wallpaper-label',true);
-    button('.wallpaper-actions','恢复默认').click();await waitFor(()=>toggle('wallpaper-label').getAttribute('aria-checked')==='false' && !document.querySelector('.wallpaper-thumbnail img'));
+    await resetWallpaper();
     const mode={light:'浅色',dark:'深色',system:'跟随系统'}[savedMode]||'浅色';button('[aria-labelledby=appearance-mode-label]',mode).click();
     const tone={green:'绿色',blue:'蓝色',pink:'粉色',red:'红色'}[savedTone]||'绿色';button('.appearance-tone',tone).click();
     await level(savedLevel);await setToggle('player-transparency-label',savedPlayer);await setToggle('transparency-label',savedTransparent);

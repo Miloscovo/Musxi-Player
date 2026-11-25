@@ -1,18 +1,53 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import wallpaperIcon from '../assets/wallpaper-engine.png?inline';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
+import { native } from '../native/client';
+import { wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions';
 
 export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWallpaperController }) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState('');
   const [playbackOpen, setPlaybackOpen] = useState(false);
+  const latest = useRef(wp.extensionChange);
+  const lastChange = useRef(wp.extensionChange);
+  const [snapshot, setSnapshot] = useState(wp.extensionChange);
+  const [readError, setReadError] = useState(false), [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const pending = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function apply(value: ExtensionSnapshot) {
+      if (value.revision >= (latest.current?.revision ?? -1)) {
+        latest.current = value;
+        setSnapshot(value);
+      }
+      const state = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId)?.state;
+      if (state === 'starting' || state === 'stopping') timer = setTimeout(read, 500);
+    }
+    async function read() {
+      setReadError(false);
+      try {
+        const value = await native.extensions.list({ signal: pending.signal });
+        if (!pending.signal.aborted) apply(value);
+      } catch {
+        if (!pending.signal.aborted) setReadError(true);
+      }
+    }
+    if (wp.extensionChange && lastChange.current !== wp.extensionChange) {
+      lastChange.current = wp.extensionChange;
+      setReadError(false);
+      apply(wp.extensionChange);
+    } else void read();
+    return () => { pending.abort(); clearTimeout(timer); };
+  }, [wp.extensionChange, attempt]);
+  const entry = snapshot?.extensions.find(item => item.id === wallpaperExtensionId);
+  const transitioning = entry?.state === 'starting' || entry?.state === 'stopping';
   const chosen = wp.items.find(item => item.id === selected) ?? wp.items.find(item => item.selected);
   const items = wp.items.filter(item => item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const error = wp.error && <div className="wallpaper-error"><p role="alert">{wp.error}</p>
     {wp.canRetry && <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.retry()}>重试</Button>}</div>;
   const toggle = <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={wp.settings.enabled}
-    aria-label="Wallpaper 动态壁纸" disabled={!wp.loaded || wp.busy} onClick={() => void wp.setEnabled(!wp.settings.enabled)}><span/></Button>;
+    aria-label="Wallpaper 动态壁纸" disabled={!wp.loaded || wp.busy || transitioning} onClick={() => void wp.setEnabled(!wp.settings.enabled)}><span/></Button>;
   return <section className="extensions-content wallpaper-extension" aria-label="扩展">
     {wp.manager && wp.settings.enabled ? <>
       <div className="wallpaper-manager-heading"><Button variant="unstyled" className="back-button" aria-label="返回扩展" onClick={() => wp.setManager(false)}>
@@ -64,10 +99,15 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
         <Button disabled={!chosen || wp.busy} onClick={() => chosen && void wp.startPreview(chosen)}>预览效果</Button></div>
     </> : <div className="wallpaper-extension-card">
       <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>
-      <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p></div>{toggle}
-      <p className="wallpaper-extension-status" role="status">{!wp.loaded ? '正在读取设置…' : wp.busy ? '正在读取资源…' : !wp.settings.enabled ? '未启用' : wp.preview ? wp.preview.ready ? '正在预览壁纸' : '正在加载壁纸…' : wp.current?.ready ? '已启用 · 已应用壁纸' : '已启用 · 等待选择壁纸'}</p>
+      <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p>
+        {entry && <p>{['内置', ...entry.permissions].join(' · ')}</p>}</div>{toggle}
+      <p className="wallpaper-extension-status" role="status">{entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json'
+        : entry?.state === 'stopping' ? '正在释放壁纸资源…' : entry?.state === 'starting' ? '正在启动壁纸…'
+        : !wp.loaded ? '正在读取设置…' : wp.busy ? '正在读取资源…' : !wp.settings.enabled ? '未启用' : wp.preview ? wp.preview.ready ? '正在预览壁纸' : '正在加载壁纸…' : wp.current?.ready ? '已启用 · 已应用壁纸' : '已启用 · 等待选择壁纸'}</p>
       <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>
     </div>}
+    {readError && <div className="wallpaper-error"><p role="alert">无法读取扩展状态</p>
+      <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试</Button></div>}
     {!(wp.manager && wp.settings.enabled) && error}
   </section>;
 }

@@ -596,7 +596,6 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     std::error_code ec;std::filesystem::create_directories(data,ec);if(ec)return 2;
     if(!preview && !updateFixture){loadDesktopSettings(data);loadFullscreenAppOverlaySettings(data);loadMainWindow(data);}
     initShortcuts(data);
-    musxi::cef_adapter::initWallpaper(data,smoke);
     CefString(&settings.root_cache_path)=(data/(updateFixture?L"cef-update-fixture-cache":smoke?L"cef-smoke-cache":L"cef-cache")).wstring();
     CefString(&settings.log_file)=(data/L"cef.log").wstring();
     settings.log_severity=LOGSEVERITY_WARNING;
@@ -604,13 +603,23 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     // A singleton redirect/early exit is not a successful IPC smoke test.
     if(!CefInitialize(CefMainArgs(instance),settings,app,sandbox))
         return smoke?4:CefGetExitCode();
-    musxi::cef_adapter::initDynamicWallpaper(smoke?data/L"dynamic-wallpaper-smoke":data,directory/L"ui-vue/wallpaper",smoke);
+    auto wallpaperProfile=data;
+    if(smoke) {
+        const auto temp=std::filesystem::temp_directory_path(ec);
+        const auto root=ec?std::filesystem::path{}:std::filesystem::canonical(temp,ec);
+        wallpaperProfile=root/(L"musxi-extensions-smoke-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+        if(ec || !std::filesystem::create_directory(wallpaperProfile,ec)){CefShutdown();return 2;}
+    }
+    musxi::cef_adapter::initWallpaper(wallpaperProfile,smoke);
+    musxi::cef_adapter::initDynamicWallpaper(wallpaperProfile,directory/L"ui-vue/wallpaper",smoke);
     musxi::HostHooks hooks{ready,tick,canClose,!smoke && !preview && !updateFixture,testApp,updateFixture};
     musxi::setHostHooks(hooks);
     const int result=musxi::runApplication(instance);
     musxi::setHostHooks({});
     const bool ok=!createFailed && (!smoke || musxi::cef_adapter::smokePassed());
     CefShutdown();
+    if(smoke && std::filesystem::canonical(wallpaperProfile,ec)==wallpaperProfile && !ec)
+        std::filesystem::remove_all(wallpaperProfile,ec);
     surface.clear();
     if(testWindow)DestroyWindow(testWindow);
     return ok?result:3;

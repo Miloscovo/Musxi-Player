@@ -1,6 +1,8 @@
 import { native } from './client';
 import { request, type CefTransport } from './transport';
 import { wallpaperOrigin } from './dynamicWallpaper';
+import { wallpaperExtensionId } from './extensions';
+import { NativeError } from './types';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import AppearanceSettings from '../components/AppearanceSettings';
@@ -135,16 +137,41 @@ async function verifyWallpaperRecovery() {
 }
 export async function verifyDynamicWallpaperUI() {
   const host = window as unknown as CefTransport;
+  const deny = async (call: Promise<unknown>, code: number) => {
+    try { await call; } catch (error) { if (error instanceof NativeError && error.code === code) return; throw error; }
+    throw new Error('Extension command unexpectedly succeeded');
+  };
+  const initial = await native.extensions.list();
+  const wallpaperEntry = async () => (await native.extensions.list()).extensions.find(entry => entry.id === wallpaperExtensionId);
+  for (const id of ['musxi.netease', 'musxi.qq', 'musxi.kugou']) {
+    const source = initial.extensions.find(entry => entry.id === id);
+    if (!source?.enabled || source.canDisable) throw new Error('Music source must be enabled and immutable');
+    await deny(native.extensions.setEnabled(id, false), 403);
+    await deny(native.extensions.setEnabled(id, true), 403);
+  }
+  await deny(native.extensions.setEnabled('musxi.unknown', false), 404);
+  await deny(request(host, 'extensions.setEnabled', { id: wallpaperExtensionId, enabled: 'true' }), 400);
+  await new Promise<void>((resolve,reject) => host.cefQuery!({
+    request: JSON.stringify({ version: 1, command: 'extensions.list', params: {} }), persistent: true,
+    onSuccess: () => reject(new Error('Persistent extensions command accepted')),
+    onFailure: (code,message) => code === 400 ? resolve() : reject(new Error(message)),
+  }));
+  if ((await native.extensions.list()).revision !== initial.revision || (await wallpaperEntry())?.state !== 'disabled')
+    throw new Error('Rejected commands changed extension state');
   if ((await native.dynamicWallpaper.getState()).enabled || document.querySelector('.dynamic-wallpaper-layer')) throw new Error('Wallpaper engine started while disabled');
   await request(host, 'dynamicWallpaper.testFixtures', {});
   document.querySelector<HTMLButtonElement>('[aria-label="扩展"]')!.click();
   await waitFor(() => !!document.querySelector('.wallpaper-extension-card [role=switch]:not(:disabled)'), 'Wallpaper switch missing');
+  const extensionPage = document.querySelector('.wallpaper-extension')!;
+  if (extensionPage.querySelectorAll('[role=switch]').length !== 1 || /网易云音乐|QQ 音乐|酷狗概念版/.test(extensionPage.textContent ?? ''))
+    throw new Error('The page must only show the wallpaper extension');
   const toggle = () => document.querySelector<HTMLButtonElement>('.wallpaper-extension [role=switch]')!;
   toggle().click();
   await waitFor(() => !button('.wallpaper-extension', '管理壁纸')?.disabled, 'Wallpaper discovery did not finish');
   button('.wallpaper-extension', '管理壁纸').click();
   const project = (title: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.wallpaper-project')).find(item => item.querySelector('strong')?.textContent === title);
   await waitFor(() => !!project('Musxi Scene Smoke') && !!project('Musxi Video Smoke'), 'Scene/video fixtures were not discovered');
+  const oldThumbnail = project('Musxi Scene Smoke')!.querySelector<HTMLImageElement>('img')!.src;
   if(document.querySelector('.library-content>header') || document.querySelector('.wallpaper-extension [role=switch]')
     || !document.querySelector('.wallpaper-manager-heading .back-button[aria-label="返回扩展"]'))throw new Error('Wallpaper manager retained extension heading or toggle, or lost its back arrow');
   if(document.querySelector('[aria-label="壁纸类型"]') || Array.from(document.querySelectorAll('.wallpaper-project>span')).some(item=>item.hasAttribute('title') || !/^(Scene|Video)( · 已应用)?$/.test(item.textContent ?? '')))
@@ -182,6 +209,7 @@ export async function verifyDynamicWallpaperUI() {
     await waitFor(() => project('Musxi Scene Smoke')?.getAttribute('aria-pressed') === 'true' && !button('.wallpaper-extension', '预览效果').disabled, 'Scene selection did not settle');
     button('.wallpaper-extension', '预览效果').click();
     await waitFor(() => !!document.querySelector('.has-dynamic-wallpaper'), 'Scene never produced a first frame');
+    if ((await wallpaperEntry())?.state !== 'running') throw new Error('Wallpaper session missing from the extension snapshot');
     await waitFor(() => scriptIsolated, 'SceneScript did not run safely outside the player bridge');
     const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const context=canvas.getContext('2d')!;
     context.fillStyle=getComputedStyle(document.querySelector('.library-content')!).backgroundColor;context.fillRect(0,0,1,1);
@@ -215,6 +243,13 @@ export async function verifyDynamicWallpaperUI() {
     await waitFor(() => !!document.querySelector('.wallpaper-extension-card [role=switch]') && !!document.querySelector('.extensions-title'), 'Back arrow did not restore the extension card');
     toggle().click();
     await waitFor(() => !document.querySelector('.dynamic-wallpaper-layer') && toggle().getAttribute('aria-checked') === 'false', 'Disabling left a renderer mounted');
+    if ((await wallpaperEntry())?.state !== 'disabled') throw new Error('Wallpaper did not report disabled after resource release');
+    await new Promise<void>((resolve,reject) => {
+      const image = new Image();
+      image.onerror = () => resolve();
+      image.onload = () => reject(new Error('Disabled wallpaper still serves the old thumbnail'));
+      image.src = oldThumbnail + '&probe=disabled';
+    });
     if (!(await native.dynamicWallpaper.getState()).selected) throw new Error('Disabling erased the saved choice');
     toggle().click();
     await waitFor(() => !!document.querySelector('.has-dynamic-wallpaper') && !toggle().disabled, 'Re-enabling did not restore the saved wallpaper');

@@ -1,10 +1,18 @@
 import { native } from './client';
 import { request, type CefTransport } from './transport';
+import { NativeError } from './types';
+import { wallpaperExtensionId } from './extensions';
 
 // Runs in the desktop lyrics page of a --cef-desktop-smoke host and reports
 // its DOM to native; the main page then reads the report plus window styles.
 export function reportDesktopPage() {
   const host = window as unknown as CefTransport;
+  let extensionsDenied = false;
+  void Promise.all([
+    native.extensions.list(),
+    native.extensions.setEnabled(wallpaperExtensionId, false),
+  ].map(call => call.then(() => false, error => error instanceof NativeError && error.code === 403)))
+    .then(result => { extensionsDenied = result.every(Boolean); });
   // Exercise the native minimum width even when the smoke host starts wider.
   const root = document.querySelector<HTMLElement>('.fullscreen-app-overlay');
   const controlsFit = () => {
@@ -25,6 +33,7 @@ export function reportDesktopPage() {
     size: document.querySelector<HTMLElement>('.overlay-lyrics-list')?.style.getPropertyValue('--overlay-lyric-size') ?? '',
     tone: document.documentElement.dataset.tone ?? '',
     controlsFit: controlsFit(),
+    extensionsDenied,
   }).catch(() => {});
   send(); const timer = setInterval(send, 100);
   return () => clearInterval(timer);
@@ -44,6 +53,7 @@ export async function verifyDesktopWindow() {
   const stop = native.desktopLyrics.subscribe(() => {}, () => {});
   await native.desktopLyrics.setVisible(true);
   const view = await wait(value => value.painted && value.page?.text === '尚未播放歌曲', 'idle text');
+  await wait(value => value.page?.extensionsDenied, 'extensions commands denied outside the main window');
   if (!view.noActivate || !view.toolWindow || !view.topmost || !view.transparent) throw new Error('Desktop window styles/alpha incorrect');
   if ((await native.fullscreenAppOverlay.getState()).editing) throw new Error('Lyrics unexpectedly entered manual editing');
   await native.desktopLyrics.setLocked(false);

@@ -600,7 +600,11 @@ class Adapter {
 async function main() {
   const send = process.stdout.write.bind(process.stdout);
   let adapter;
-  try { adapter = new (require('./multi-platform.cjs').MultiPlatform)({kugou:new Adapter(liveCaller()),netease:require('./netease.cjs').liveNetease(),qq:new (require('./qq.cjs').QQAdapter)()}); }
+  try {
+    const {MultiPlatform} = require('./multi-platform.cjs');
+    const {platforms, createAdapter} = require('./music-providers.cjs');
+    adapter = new MultiPlatform(Object.fromEntries(platforms.map(platform => [platform, createAdapter(platform)])));
+  }
   catch { send(JSON.stringify({ ok: false, error: '接口依赖未安装，请运行 setup-cloud.ps1' }) + '\n'); process.exitCode = 1; return; }
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   try { for await (const line of lines) {
@@ -611,5 +615,5 @@ async function main() {
     } catch (error) { send(JSON.stringify({ ok: false, error: error.message || '同步失败' }) + '\n'); }
   } } finally { await adapter.close(); }
 }
-if (require.main === module) main().catch(() => { process.exitCode = 1; });
 module.exports = { Adapter, playlist, track, liveCaller };
+if (require.main === module) main().catch(() => { process.exitCode = 1; });

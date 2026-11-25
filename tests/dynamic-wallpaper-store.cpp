@@ -1,9 +1,37 @@
 #include "../src/cef/dynamic_wallpaper_store.hpp"
 #include "../src/cef/wallpaper_store.hpp"
+#include "../src/cef/extension_preferences.hpp"
 #include <windows.h>
 #include <stdexcept>
 using namespace musxi::wallpaper;
 void check(bool value) {if(!value)throw std::runtime_error("dynamic wallpaper check failed");}
+void checkExtensionPreferences(const fs::path& root) {
+    using namespace musxi::cef_adapter;
+    const auto extensions=root/L"extensions.json",wallpaper=root/L"dynamic-wallpaper.json";
+    Json legacy={{"enabled",true},{"selected","fixture"},{"fps",30}};
+    saveExtensionJson(wallpaper,legacy);
+    fs::create_directory(root/L"extensions.json.tmp");
+    bool writeFailed=false;
+    try {loadExtensionPreferences(extensions,wallpaper,legacy);}
+    catch(const std::runtime_error&) {writeFailed=true;}
+    check(writeFailed && legacy["enabled"]==true && readProject(wallpaper)==legacy && !fs::exists(extensions));
+    fs::remove(root/L"extensions.json.tmp");
+    auto prefs=loadExtensionPreferences(extensions,wallpaper,legacy);
+    check(prefs["enabled"][WallpaperExtensionId]==true && !legacy.contains("enabled"));
+    check(readProject(wallpaper)==legacy && legacy["selected"]=="fixture" && legacy["fps"]==30);
+    prefs["enabled"][WallpaperExtensionId]=false;
+    saveExtensionJson(extensions,prefs);
+    legacy["enabled"]=true;
+    check(loadExtensionPreferences(extensions,wallpaper,legacy)==prefs && !legacy.contains("enabled"));
+    for(const std::string bytes:{"{",R"({"schemaVersion":2,"enabled":{}})",R"({"schemaVersion":1,"enabled":{"musxi.webwallgl":"false"}})"}) {
+        std::ofstream(extensions,std::ios::binary|std::ios::trunc)<<bytes;
+        bool rejected=false;
+        try {loadExtensionPreferences(extensions,wallpaper,legacy);}
+        catch(const std::runtime_error&) {rejected=true;}
+        std::ifstream input(extensions,std::ios::binary);
+        check(rejected && std::string(std::istreambuf_iterator<char>(input),{})==bytes);
+    }
+}
 int main(int argc,char** argv) {
     check(argc==2);const auto fixtures=fs::u8path(argv[1]);
     for(const auto* name:{"scene/preview.gif","video/preview.webp","animated.png"}) {
@@ -15,6 +43,7 @@ int main(int argc,char** argv) {
     bool invalid=false;try{thumbnailCopy(fixtures/"broken/preview.png");}catch(const std::exception&){invalid=true;}check(invalid);
     const auto root=fs::temp_directory_path()/(L"musxi-wallpaper-test-"+std::to_wstring(GetCurrentProcessId()));
     fs::create_directories(root/L"库/scene");fs::create_directories(root/L"库/video");fs::create_directories(root/L"库/web");fs::create_directories(root/L"库/broken");
+    checkExtensionPreferences(root);
     std::ofstream(root/L"库/scene/project.json")<<R"({"title":"Scene","type":"scene","file":"scene.json","preview":"preview.gif"})";
     std::ofstream(root/L"库/scene/scene.pkg")<<"fixture";
     std::ofstream(root/L"库/scene/preview.gif")<<"fixture";
@@ -53,5 +82,8 @@ int main(int argc,char** argv) {
     check(!failed);cache.clear();
     try{cache.get(cached,[](const fs::path&)->Image{throw std::runtime_error("bad image");});}catch(...){failed=true;}
     check(failed);cache.get(cached,decode);check(decodes==39);
+    cache.clear();
+    cache.get(cached,decode,[]{return false;});
+    cache.get(cached,decode);check(decodes==41);
     fs::remove_all(root);
 }

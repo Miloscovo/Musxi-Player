@@ -1,8 +1,8 @@
 'use strict';
 const fs=require('node:fs/promises');
 const {cacheAudio,closeAudioDownloads}=require('./netease.cjs');
-const PLATFORMS = ['kugou', 'netease', 'qq'];
-const NAMES = {kugou:'酷狗概念版',netease:'网易云音乐',qq:'QQ 音乐'};
+const {providers, platforms: PLATFORMS}=require('./music-providers.cjs');
+const NAMES = Object.fromEntries(PLATFORMS.map(platform => [platform, providers[platform].name]));
 const platformOf = id => String(id).startsWith('netease:') ? 'netease' : String(id).startsWith('qq:') ? 'qq' : 'kugou';
 function hasCredentials(platform, session) {
   if (platform === 'qq') return !!session?.credential && typeof session.credential === 'object' &&

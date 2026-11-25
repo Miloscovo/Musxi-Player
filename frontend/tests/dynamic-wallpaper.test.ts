@@ -2,6 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDynamicState, parseWallpaperListing, parseWallpaperSession, createDynamicWallpaperClient, wallpaperOrigin } from '../src/native/dynamicWallpaper.ts';
 import { createDemoTransport } from '../src/demo/context.ts';
+import { createExtensionsClient, wallpaperExtensionId } from '../src/native/extensions.ts';
+
+test('the unified extension commands and the wallpaper client share one enabled preference', async () => {
+  const host = createDemoTransport();
+  const extensions = createExtensionsClient(host), wallpaper = createDynamicWallpaperClient(host);
+  const initial = await extensions.list();
+  assert.equal(initial.extensions[0].enabled, false);
+  const changed = await extensions.setEnabled(wallpaperExtensionId, true);
+  assert.ok(changed.revision > initial.revision);
+  assert.equal(changed.extensions[0].state, 'idle');
+  assert.equal((await wallpaper.getState()).enabled, true);
+  assert.deepEqual(await extensions.setEnabled(wallpaperExtensionId, true), changed);
+  await wallpaper.setEnabled(false);
+  assert.equal((await extensions.list()).extensions[0].state, 'disabled');
+});
 test('dynamic wallpaper is opt-in and enabling does not scan or open a renderer', async () => {
   const client = createDynamicWallpaperClient(createDemoTransport());
   assert.deepEqual(await client.getState(), { enabled: false, selected: '', directories: [], fps:60, quality:'standard' });

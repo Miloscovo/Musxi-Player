@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { native } from '../native/client';
 import type { DynamicWallpaperState, WallpaperProject, WallpaperSession, WallpaperPlayback, WallpaperScanReport } from '../native/dynamicWallpaper';
+import { wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions';
 export interface RunningWallpaper extends WallpaperSession { project: WallpaperProject; ready: boolean; warning: boolean }
 export function useDynamicWallpaper(compact = false) {
   const [settings, setSettings] = useState<DynamicWallpaperState>({ enabled: false, selected: '', directories: [], fps: 60, quality: 'standard' });
@@ -10,6 +11,7 @@ export function useDynamicWallpaper(compact = false) {
   const [retryTarget, setRetryTarget] = useState<{ project: WallpaperProject; restoring: boolean } | null>(null);
   const [current, setCurrent] = useState<RunningWallpaper | null>(null), [preview, setPreview] = useState<RunningWallpaper | null>(null);
   const [manager, setManager] = useState(false), [visible, setVisible] = useState(!document.hidden);
+  const [extensionChange, setExtensionChange] = useState<ExtensionSnapshot | null>(null);
   const active = useRef(true), generation = useRef(0), locked = useRef(false);
   const sleeping = useRef(false);
   const values = useRef({ current, preview, settings }); values.current = { current, preview, settings };
@@ -89,13 +91,17 @@ export function useDynamicWallpaper(compact = false) {
     }
   }
   return {
-    settings, loaded, busy, error, items, reports, current, preview, visible, manager, setManager, status, cancel, suspended,
+    settings, loaded, busy, error, items, reports, current, preview, visible, manager, setManager, status, cancel, suspended, extensionChange,
     canRetry: !!retryTarget || !!settings.selected && !current,
     retry: () => operation(async () => { if(retryTarget)await open(retryTarget.project,retryTarget.restoring);else await scan(!values.current.current); }),
     showing: !!(preview?.ready || current?.ready),
     setEnabled: (enabled: boolean) => operation(async () => {
-      const next = await native.dynamicWallpaper.setEnabled(enabled); generation.current++; setSettings(next);
-      if (!enabled) { sleeping.current=false;setPreview(null); setCurrent(null); setItems([]); setReports([]); setManager(false); setSuspended(false); setRetryTarget(null); }
+      const snapshot = await native.extensions.setEnabled(wallpaperExtensionId, enabled);
+      const wallpaper = snapshot.extensions.find(entry => entry.id === wallpaperExtensionId);
+      if (!wallpaper) throw new Error('缺少动态壁纸扩展状态');
+      generation.current++;setExtensionChange(snapshot);
+      setSettings(previous => ({ ...previous, enabled: wallpaper.enabled }));
+      if (!wallpaper.enabled) { sleeping.current=false;setPreview(null); setCurrent(null); setItems([]); setReports([]); setManager(false); setSuspended(false); setRetryTarget(null); }
     }),
     setPlayback: (playback: WallpaperPlayback) => operation(async () => { setSettings(await native.dynamicWallpaper.setPlayback(playback)); }),
     refresh: () => operation(() => scan(!values.current.current && !values.current.preview)),

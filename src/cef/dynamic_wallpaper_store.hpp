@@ -102,7 +102,7 @@ class ThumbnailCache {
     std::mutex mutex_;std::list<Entry> entries_;size_t bytes_=0;
 public:
     void clear(){std::lock_guard lock(mutex_);entries_.clear();bytes_=0;}
-    template<class Loader> Image get(const fs::path& path,Loader load) {
+    template<class Loader,class IsCurrent=bool(*)()> Image get(const fs::path& path,Loader load,IsCurrent isCurrent=[]{return true;}) {
         const auto modified=fs::last_write_time(path);const auto size=fs::file_size(path);
         {
         std::lock_guard lock(mutex_);
@@ -114,7 +114,7 @@ public:
         auto image=load(path);
         if(fs::last_write_time(path)!=modified || fs::file_size(path)!=size)return image;
         std::lock_guard lock(mutex_);
-        if(image.bytes.size()<=32*1024*1024) {
+        if(isCurrent() && image.bytes.size()<=32*1024*1024) {
             while(!entries_.empty() && (entries_.size()>=128 || bytes_+image.bytes.size()>32*1024*1024)) {bytes_-=entries_.back().image.bytes.size();entries_.pop_back();}
             bytes_+=image.bytes.size();entries_.push_front({path,modified,size,image});
         }

@@ -1,6 +1,28 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {MultiPlatform}=require('./multi-platform.cjs');
+const {providers,platforms,createAdapter}=require('./music-providers.cjs');
+const {Adapter}=require('./bridge.cjs');
+const {NeteaseAdapter}=require('./netease.cjs');
+const {QQAdapter}=require('./qq.cjs');
+
+test('built-in provider IDs map to the intended adapters with independent instances',()=>{
+  assert.deepEqual(platforms,['kugou','netease','qq']);
+  const adapters={kugou:Adapter,netease:NeteaseAdapter,qq:QQAdapter};
+  for(const platform of platforms) {
+    assert.equal(providers[platform].id,'musxi.'+platform);
+    assert.equal(providers[platform].platform,platform);
+    assert.equal(providers[platform].canDisable,false);
+    assert.ok(providers[platform].capabilities.includes('resolveAudio'));
+    const first=createAdapter(platform);
+    const second=createAdapter(platform);
+    assert.ok(first instanceof adapters[platform]);
+    assert.ok(second instanceof adapters[platform]);
+    assert.notEqual(first,second);
+  }
+  assert.throws(()=>createAdapter('constructor'),/未知音乐平台/);
+});
+
 function fixture(){const calls=[];const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(r){calls.push([platform,r]);if(r.op==='init')return {connected:!!r.session,profile:{name:platform},session:r.session};if(r.op==='sync')return {playlists:[{id:platform==='kugou'?'1':platform+':1'}]};if(r.op==='search')return {tracks:[{id:platform+':song',name:platform,artist:'Artist',album:'Album'}],total:1,hasMore:false};if(r.op==='vip_auto')return {session:{cookie:{token:'private'}},outcome:'skipped'};return {status:'connected',profile:{name:platform},session:{platform}};}}]));return {calls,adapters,manager:new MultiPlatform(adapters)};}
 
 test('startup exposes cached cards read-only and a ready platform before slow login, VIP and favorite reads finish',async()=>{
