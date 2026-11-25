@@ -93,16 +93,18 @@ int main() try {
     require(invoke("library.getPlaybackSettings",{{"extra",true}}).code==400,"extra playback settings parameters accepted");
     require(invoke("library.setPlaybackSettings",{{"defaultQuality","invalid"},{"outputDevice",""}}).code==400,"invalid default quality accepted");
     require(invoke("library.setPlaybackSettings",{{"defaultQuality","128"},{"outputDevice",42}}).code==400,"non-string output device accepted");
+    require(invoke("library.setReplayGain",{{"enabled","true"}}).code==400,"non-boolean ReplayGain accepted");
     const auto settingsFile=fs::temp_directory_path()/L"musxi-playback-settings-test"/L"settings.json";
-    require(savePlaybackSettings(settingsFile,"flac","saved-output"),"settings save failed");
+    require(invoke("library.setExclusiveMode",{{"enabled",1}}).code==400,"non-boolean exclusive mode accepted");
+    require(savePlaybackSettings(settingsFile,"flac","saved-output",true,true),"settings save failed");
     loadPlaybackSettings(settingsFile);
-    require(defaultAudioQuality=="flac" && preferredOutputDevice=="saved-output","settings did not restore after restart");
+    require(defaultAudioQuality=="flac" && preferredOutputDevice=="saved-output" && playbackReplayGain && playbackExclusive,"settings did not restore after restart");
     {std::ofstream file(settingsFile);file<<"{\"defaultQuality\":\"invalid\",\"outputDevice\":\"bad\"}";}
     loadPlaybackSettings(settingsFile);
     require(defaultAudioQuality=="flac" && preferredOutputDevice=="saved-output","invalid settings replaced valid preferences");
-    require(savePlaybackSettings(settingsFile,"best","saved-output"),"highest quality settings save failed");
+    {std::ofstream file(settingsFile);file<<R"({"defaultQuality":"best","outputDevice":"saved-output"})";}
     loadPlaybackSettings(settingsFile);
-    require(defaultAudioQuality=="best","highest quality setting lost after restart");
+    require(defaultAudioQuality=="best" && !playbackReplayGain && !playbackExclusive,"legacy playback settings did not default new options off");
     for(const auto quality:{"netease:hires","netease:jyeffect","kugou:high"})require(validAudioQuality(quality),"advanced quality rejected");
     require(!validAudioQuality("qq:nac") && !validDefaultQuality("qq:master"),"unsupported quality accepted");
     fs::remove(settingsFile);defaultAudioQuality="128";preferredOutputDevice.clear();

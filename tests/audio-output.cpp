@@ -1,6 +1,9 @@
 #include "../src/audio/wasapi_player.hpp"
+#include "../src/audio/ffmpeg_backend.hpp"
 #include <chrono>
 #include <algorithm>
+#include <atomic>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <thread>
@@ -18,10 +21,70 @@ template<class F> musxi::OutputSnapshot waitFor(musxi::WasapiPlayer& player,F co
     }while(std::chrono::steady_clock::now()<deadline);
     throw std::runtime_error("Output test timed out");
 }
+void checkExclusive(const std::filesystem::path& folder,const std::wstring& deviceName) {
+    std::wstring deviceId;
+    if(!deviceName.empty()) {
+        const auto devices=musxi::audioOutputDevices();
+        const auto target=std::find_if(devices.begin(),devices.end(),[&](const auto& row){return row.name.find(deviceName)!=std::wstring::npos;});
+        require(target!=devices.end(),"Requested endpoint was not found");
+        deviceId=target->id;
+        std::wcout<<L"Exclusive test endpoint: "<<target->name<<L'\n';
+    }
+    std::atomic_bool audible=false;
+    musxi::WasapiPlayer player([&](const float* samples,std::size_t count) {
+        if(std::any_of(samples,samples+count,[](float sample){return sample!=0.f;}))audible=true;
+    });
+    const auto first=(folder/"source.wav").wstring(),second=(folder/"gapless.wav").wstring();
+    player.setVolume(0);player.load(first,deviceId,true);player.play();
+    const auto initial=waitFor(player,[](auto s){return s.positionMs>=150;});
+    require(initial.format.sampleRate==44100 && !audible,"Exclusive output resampled or ignored mute");
+    musxi::WasapiPlayer competing;
+    competing.load(first,initial.outputDeviceId,true);
+    const auto deadline=std::chrono::steady_clock::now()+3s;
+    while(competing.snapshot().phase!=OutputPhase::Failed && std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(10ms);
+    require(competing.snapshot().phase==OutputPhase::Failed && !competing.snapshot().error.empty(),"Busy exclusive device was silently shared");
+    player.pause();player.seek(400);player.setVolume(5);
+    player.prepareNext(first,21);player.play();
+    const auto transitioned=waitFor(player,[](auto s){return s.transitionToken==21;});
+    require(transitioned.underruns==0 && audible,"Same-rate exclusive transition or software volume failed");
+    player.seek(2900);player.prepareNext(second,22);
+    const auto ended=waitFor(player,[](auto s){return s.phase==OutputPhase::Ended;});
+    require(ended.transitionToken!=22 && ended.format.sampleRate==44100,"Different-rate next source was converted to the old rate");
+    competing.load(second,initial.outputDeviceId,true);competing.setVolume(5);competing.play();
+    const auto switched=waitFor(competing,[](auto s){return s.phase==OutputPhase::Ended;});
+    require(switched.format.sampleRate==48000,"Exclusive output did not negotiate 48 kHz after release");
+    player.load(first,L"missing-output-device",true);
+    const auto missingDeadline=std::chrono::steady_clock::now()+2s;
+    while(player.snapshot().phase!=OutputPhase::Failed && std::chrono::steady_clock::now()<missingDeadline)std::this_thread::sleep_for(10ms);
+    require(player.snapshot().phase==OutputPhase::Failed,"Missing exclusive device silently used default");
+    player.load(first,L"",false);player.play();waitFor(player,[](auto s){return s.positionMs>=50;});player.unload();
+    auto backend=musxi::makeFfmpegAudioBackend();
+    backend->setOutputDevicePreference(initial.outputDeviceId);backend->setVolume(0);backend->load(first);backend->play();
+    const auto waitBackend=[&](auto predicate) {
+        const auto until=std::chrono::steady_clock::now()+4s;
+        do {
+            const auto state=backend->snapshot();require(state.phase!="failed",state.error.c_str());
+            if(predicate(state))return;
+            std::this_thread::sleep_for(10ms);
+        }while(std::chrono::steady_clock::now()<until);
+        throw std::runtime_error("Output mode switch timed out");
+    };
+    waitBackend([](auto state){return state.playing && state.positionMs>=400;});
+    backend->setExclusiveMode(true);
+    waitBackend([](auto state){return state.playing && state.positionMs>=450;});
+    backend->pause();waitBackend([](auto state){return !state.pending && state.phase=="paused";});
+    const auto paused=backend->snapshot().positionMs;
+    backend->setExclusiveMode(false);
+    waitBackend([&](auto state){return !state.pending && state.phase=="paused" &&
+        std::abs(static_cast<std::int64_t>(state.positionMs)-paused)<=1;});
+    backend->unload();
+    std::cout<<"PASS WASAPI exclusive 44.1/48 kHz, mute, pause, seek, transitions, busy endpoint and explicit return to Shared\n";
+}
 int main(int argc,char** argv) {
     try {
-        require(argc==2,"Usage: audio-output <audio-fixtures directory>; audible at 10% stream volume");
+        require(argc==2 || ((argc==3 || argc==4) && std::strcmp(argv[2],"--exclusive")==0),"Usage: audio-output <audio-fixtures directory> [--exclusive [device-name-substring]]");
         const std::filesystem::path folder=argv[1];
+        if(argc>=3){checkExclusive(folder,argc==4?std::filesystem::u8path(argv[3]).wstring():L"");return 0;}
         musxi::WasapiPlayer player;player.setVolume(10);
         player.load((folder/"source.wav").wstring());
         const auto initial=waitFor(player,[](auto s){return s.durationMs>0 && s.bufferedFrames==s.capacityFrames;});

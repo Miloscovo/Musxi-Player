@@ -37,6 +37,8 @@ public:
     virtual AudioResult stop()=0;
     virtual AudioResult seek(std::uint32_t positionMs)=0;
     virtual AudioResult setVolume(int percent)=0;
+    virtual void setReplayGain(bool) {}
+    virtual void setExclusiveMode(bool) {}
     virtual AudioResult unload()=0;
     virtual AudioResult prepareNext(const std::wstring&,std::uint64_t) {return {AudioError::NotReady,0};}
     virtual AudioResult cancelNext() {return {};}

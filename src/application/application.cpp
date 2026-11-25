@@ -126,6 +126,8 @@ std::unique_ptr<musxi::IAudioBackend>& audioBackendStorage() {
         loadPlaybackSettings(cloud::dataDir()/L"playback-settings.json");
         backend=musxi::makeFfmpegAudioBackend();
         backend->setOutputDevicePreference(cloud::toWide(preferredOutputDevice));
+        backend->setReplayGain(playbackReplayGain);
+        backend->setExclusiveMode(playbackExclusive);
     }
     return backend;
 }
@@ -352,6 +354,9 @@ void pollAudio() {
             if(!cloudQueue.empty() && cloudBusy())cloudAutoNext=true;
             else advancePlayback();
         } else {
+            if(audio.error.rfind("WASAPI 独占模式：",0)==0) {
+                cancelUnplayableSkip();notice(cloud::toWide(audio.error));continue;
+            }
             const bool skipFailed=audio.phase=="failed" && audio.requestedPlaying &&
                 libraryPlayGeneration==cloudGeneration && audioTrackId==libraryPlayTrackId &&
                 scheduleFailedTrackSkip(audioTrackId,0);
@@ -795,6 +800,21 @@ namespace musxi {
 void setHostHooks(HostHooks hooks){hostHooks=hooks;}
 PlayerState applicationPlayerState(){return playerService().state();}
 bool applicationHasQueuedTracks(){return !cloudQueue.empty();}
+SystemMediaTrack applicationSystemMediaTrack(const std::string& trackId) {
+    if(!opened || trackId!=audioTrackId)return {};
+    const auto album=currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==trackId
+        ?cloud::toWide(currentPlaybackTrack.value("album","")):std::wstring{};
+    return {cloudNowTitle,cloudNowArtist,album,cloudNowCover};
+}
+std::string applicationSystemMediaCover(const std::string& url) {
+    if(!opened || url.empty() || url!=cloudNowCover)return {};
+    for(const auto size:{300,1200}) {
+        const auto cached=coverCache.find({url,size});
+        if(cached!=coverCache.end() && !cached->second->data.empty())return cached->second->data;
+    }
+    webWantedCovers[{url,300}]=GetTickCount64()+30000;
+    return {};
+}
 PlayerResult applicationPlayerCommand(PlayerCommand command,std::uint32_t value){return playerService().invoke(command,value);}
 void setApplicationPlayerEvents(PlayerService::Events sink){playerService().setEventSink(std::move(sink));}
 #include "library_adapter.inc"

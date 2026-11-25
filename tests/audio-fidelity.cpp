@@ -1,5 +1,6 @@
 #include "../src/audio/ffmpeg_decoder.hpp"
 #include "../src/audio/pcm_output.hpp"
+#include "../src/audio/pcm_dsp.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,23 @@
 namespace {
 constexpr double Pi=3.14159265358979323846;
 void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
+void dsp() {
+    require(musxi::replayGainFactor(6.,0.8)==1.25f,"ReplayGain declared peak cap");
+    require(musxi::replayGainFactor(6.,0.)==1.f,"ReplayGain boost with missing peak");
+    const auto gain=musxi::replayGainFactor(-6.,0.);
+    require(std::abs(gain-0.501187f)<1e-6f,"ReplayGain attenuation with missing peak");
+    musxi::PcmEqualizer filter;filter.prepare(48000,2);
+    const float input[]{0.5f,0.f,0.f,0.f};float output[4]{};
+    filter.process(output,input,4,1,0);
+    require(std::equal(std::begin(input),std::end(input),output),"EQ bypass altered PCM");
+    filter.process(output,input,4,gain,0);
+    require(output[0]==input[0]*gain,"ReplayGain PCM scaling");
+    const auto eq=musxi::packEqualizer({0,6,0});filter.update(eq);
+    filter.process(output,input,2,1,eq);filter.process(output+2,input+2,2,1,eq);
+    require(output[0]>input[0] && output[2]!=0.f && output[1]==0.f && output[3]==0.f,"EQ state continuity and channel isolation");
+    filter.reset();filter.process(output,input+2,2,1,eq);
+    require(output[0]==0.f && output[1]==0.f,"EQ reset after seek");
+}
 void word(std::ostream& out,std::uint32_t value,int bytes) {
     for(int i=0;i<bytes;++i)out.put(static_cast<char>(value>>(i*8)));
 }
@@ -205,7 +223,7 @@ int main(int argc,char** argv) {
     try {
         require(argc==2,"fixture directory required");
         const std::filesystem::path folder=argv[1];std::filesystem::create_directories(folder);
-        exact(folder);quantization();src(folder);
+        dsp();exact(folder);quantization();src(folder);
         return 0;
     } catch(const std::exception& e) {std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

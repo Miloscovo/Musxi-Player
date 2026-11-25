@@ -28,11 +28,11 @@ target_include_directories(cef_bridge PRIVATE "${CEF_ROOT}")
 target_link_libraries(cef_bridge PRIVATE music_application libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32)
 
 # CEF is the application host; Core and Application remain C++17 targets.
-add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp)
+add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp)
 musxi_standard(cef_host 20)
 SET_LIBRARY_TARGET_PROPERTIES(cef_host)
 target_include_directories(cef_host PRIVATE "${CEF_ROOT}")
-target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi)
+target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi windowsapp shcore crypt32)
 if(MUSXI_ENABLE_FFMPEG)
   target_compile_definitions(cef_host PRIVATE MUSXI_ENABLE_FFMPEG)
   add_custom_command(TARGET cef_host POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -76,6 +76,11 @@ if(MUSXI_BUILD_VUE_UI)
 endif()
 add_dependencies(cef_host cef_ui_assets)
 if(BUILD_TESTING)
+  add_executable(system-media-test "${PROJECT_SOURCE_DIR}/tests/system-media.cpp" system_media.cpp)
+  musxi_standard(system-media-test 20)
+  target_link_libraries(system-media-test PRIVATE windowsapp shcore shlwapi crypt32)
+  add_test(NAME system-media COMMAND system-media-test)
+  set_tests_properties(system-media PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
   add_test(NAME application-icon COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
     -File "${PROJECT_SOURCE_DIR}/tests/application-icon.ps1"
     -BootstrapPath "${CEF_BINARY_DIR}/bootstrap.exe" -IconPath "${MUSXI_APPLICATION_ICON}"

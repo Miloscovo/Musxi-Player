@@ -1,5 +1,6 @@
 #pragma once
 #include "ffmpeg_decoder.hpp"
+#include "pcm_dsp.hpp"
 #include <memory>
 #include <functional>
 
@@ -37,12 +38,14 @@ public:
     ~WasapiPlayer();
     WasapiPlayer(const WasapiPlayer&)=delete;
     WasapiPlayer& operator=(const WasapiPlayer&)=delete;
-    void load(const std::wstring& path,const std::wstring& outputDevice=L"");
+    void load(const std::wstring& path,const std::wstring& outputDevice=L"",bool exclusive=false);
     void play();
     void pause();
     void stop();
     void seek(std::int64_t milliseconds);
     void setVolume(int percent);
+    void setReplayGain(bool enabled) noexcept;
+    void setEqualizer(EqualizerGains gains) noexcept;
     void unload();
     void prepareNext(const std::wstring& path,std::uint64_t token);
     void cancelNext();

@@ -100,6 +100,14 @@ int main(int argc,char** argv) {
         const auto tags=musxi::FfmpegDecoder::songTags((folder/"lyrics.flac").wstring());
         require(tags.title=="Tagged Song Live" && tags.artist=="Tagged Artist" && tags.album=="Tagged Album","matching tags not read");
         require(musxi::FfmpegDecoder::songTags((folder/"source.wav").wstring()).title.empty(),"untagged audio invented title");
+        decoder.open((folder/"replaygain.flac").wstring());
+        require(decoder.info().replayGain==1.25f,"FLAC ReplayGain did not cap at declared peak");
+        decoder.open((folder/"replaygain.mp3").wstring());
+        require(std::abs(decoder.info().replayGain-0.501187f)<1e-6f,"MP3 ReplayGain attenuation tag not read");
+        decoder.open((folder/"bad-replaygain.flac").wstring());
+        require(decoder.info().replayGain==1.f,"Malformed ReplayGain tag was applied");
+        decoder.open((folder/"source.flac").wstring());
+        require(decoder.info().replayGain==1.f,"ReplayGain carried over to an untagged source");
         for(const auto* ext:{"flac","mp3","m4a"})
             require(musxi::FfmpegDecoder::embeddedLyrics((folder/(std::string("lyrics.")+ext)).wstring())=="[00:00.50]Tagged line",std::string("embedded lyrics: ")+ext);
         decoder.close();decoder.close();

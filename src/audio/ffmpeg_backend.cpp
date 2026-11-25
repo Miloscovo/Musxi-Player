@@ -15,7 +15,7 @@ class FfmpegBackend final:public IAudioBackend {
         std::uint64_t nextToken=0,nextRevision=0;
         std::uint64_t revision=0,source=0,seek=0,intent=0;
         std::uint32_t position=0;
-        bool play=false;
+        bool play=false,exclusive=false;
         int volume=75;
     } desired_;
     mutable std::mutex mutex_;
@@ -33,6 +33,13 @@ class FfmpegBackend final:public IAudioBackend {
         if(cancel)player_.requestDecodeCancel();
         wake_.notify_one();
     }
+    void restartOutput() {
+        if(desired_.path.empty())return;
+        clearNext();
+        if(state_.phase!="loading" && state_.phase!="seeking")desired_.position=state_.positionMs;
+        ++desired_.source;++desired_.seek;++desired_.intent;
+        state_.phase="seeking";events_.clear();changed(true);
+    }
     void run() {
         std::uint64_t source=0,seek=0,preparedSeek=0,intent=0,revision=0,nextRevision=0;
         int volume=-1;
@@ -44,13 +51,13 @@ class FfmpegBackend final:public IAudioBackend {
                 if(request.source!=source || request.seek!=preparedSeek)inflightPath_=request.path;}
             try {
                 if(request.source!=source || request.seek!=preparedSeek) {
-                    if(request.path.empty())player_.unload();else player_.load(request.path,request.device);
+                    if(request.path.empty())player_.unload();else player_.load(request.path,request.device,request.exclusive);
                     {std::lock_guard<std::mutex> lock(mutex_);activePath_=request.path;inflightPath_.clear();}
                     source=request.source;preparedSeek=request.seek;seek=0;intent=0;
                 }
                 if(request.volume!=volume){player_.setVolume(request.volume);volume=request.volume;}
                 auto output=player_.snapshot();
-                if(!request.path.empty()) {
+                if(!request.path.empty() && output.phase!=OutputPhase::Failed) {
                     if(request.seek!=seek && output.metadataReady) {
                         player_.seek(request.position);seek=request.seek;output=player_.snapshot();
                     }
@@ -78,7 +85,8 @@ class FfmpegBackend final:public IAudioBackend {
                 preparedPath_=request.nextPath;
                 const auto previous=state_.phase;
                 state_.opened=!request.path.empty();state_.playing=output.phase==OutputPhase::Playing;
-                state_.positionMs=static_cast<std::uint32_t>(std::clamp<std::int64_t>(output.positionMs,0,UINT32_MAX));
+                state_.positionMs=request.seek!=seek?request.position:
+                    static_cast<std::uint32_t>(std::clamp<std::int64_t>(output.positionMs,0,UINT32_MAX));
                 state_.durationMs=static_cast<std::uint32_t>(std::clamp<std::int64_t>(output.durationMs,0,UINT32_MAX));
                 state_.volumePercent=output.volumePercent;state_.requestedPlaying=request.play;
                 const bool failed=output.phase==OutputPhase::Failed;
@@ -91,7 +99,7 @@ class FfmpegBackend final:public IAudioBackend {
                 if(state_.phase=="ended" && previous!="ended")events_.push_back({AudioEventKind::Ended,state_.generation,{}});
             } catch(const std::exception& e) {
                 bool released=false;
-                try{player_.unload();released=true;}catch(...){}
+                try{if(player_.snapshot().phase!=OutputPhase::Failed)player_.unload();released=true;}catch(...){}
                 std::lock_guard<std::mutex> lock(mutex_);
                 // Mark the request handled; another explicit command may retry it.
                 source=request.source;preparedSeek=seek=request.seek;intent=request.intent;
@@ -122,14 +130,13 @@ public:
         preferredDevice_=id;
         if(desired_.device==id)return {};
         desired_.device=id;
-        if(!desired_.path.empty()) {
-            clearNext();
-            // Keep an outstanding seek target; otherwise resume at the current clock.
-            if(state_.phase!="loading" && state_.phase!="seeking")desired_.position=state_.positionMs;
-            ++desired_.source;++desired_.seek;++desired_.intent;
-            state_.phase="seeking";events_.clear();changed(true);
-        }
+        restartOutput();
         return {};
+    }
+    void setExclusiveMode(bool enabled) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(desired_.exclusive==enabled)return;
+        desired_.exclusive=enabled;restartOutput();
     }
     AudioResult resume() override {
         std::lock_guard<std::mutex> lock(mutex_);if(desired_.path.empty())return {AudioError::NotReady,0};
@@ -152,6 +159,7 @@ public:
         if(value<0 || value>100)return {AudioError::InvalidArgument,0};
         std::lock_guard<std::mutex> lock(mutex_);desired_.volume=value;changed();return {};
     }
+    void setReplayGain(bool enabled) override {player_.setReplayGain(enabled);}
     AudioResult unload() override {
         std::lock_guard<std::mutex> lock(mutex_);clearNext();desired_.path.clear();++desired_.source;++desired_.intent;desired_.seek=0;desired_.play=false;
         state_.transitionToken=0;

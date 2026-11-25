@@ -8,11 +8,13 @@ export const audioQualities = ['128','320','flac','netease:hires','netease:jyeff
 export type AudioQuality = typeof audioQualities[number];
 export type CoverSize = 300 | 1200;
 export type DefaultAudioQuality = '128' | '320' | 'flac' | 'best';
-export interface PlaybackSettings { defaultQuality: DefaultAudioQuality; outputDevice: string; devices: { id: string; name: string }[] }
+export interface PlaybackSettings { defaultQuality: DefaultAudioQuality; outputDevice: string; devices: { id: string; name: string }[]; replayGain?: boolean; exclusiveMode?: boolean }
 export function parsePlaybackSettings(value: unknown): PlaybackSettings {
   const v = object(value);
   if (!['128','320','flac','best'].includes(v.defaultQuality as string) || typeof v.outputDevice !== 'string' || v.outputDevice.length > 1024
-    || !Array.isArray(v.devices) || v.devices.length > 256) throw new NativeError(502, 'Invalid playback settings');
+    || !Array.isArray(v.devices) || v.devices.length > 256
+    || (v.replayGain !== undefined && typeof v.replayGain !== 'boolean')
+    || (v.exclusiveMode !== undefined && typeof v.exclusiveMode !== 'boolean')) throw new NativeError(502, 'Invalid playback settings');
   const ids = new Set<string>();
   for (const device of v.devices) {
     const row = object(device);
@@ -189,6 +191,12 @@ export function createLibraryClient(host: CefTransport) {
     async getPlaybackSettings(signal?: AbortSignal) { return parsePlaybackSettings(await request(host, 'library.getPlaybackSettings', {}, { signal })); },
     async setPlaybackSettings(settings: Pick<PlaybackSettings, 'defaultQuality' | 'outputDevice'>, signal?: AbortSignal) {
       return parsePlaybackSettings(await request(host, 'library.setPlaybackSettings', settings, { signal }));
+    },
+    async setReplayGain(enabled: boolean) {
+      return parsePlaybackSettings(await request(host, 'library.setReplayGain', { enabled }));
+    },
+    async setExclusiveMode(enabled: boolean) {
+      return parsePlaybackSettings(await request(host, 'library.setExclusiveMode', { enabled }));
     },
     async getState(page = 1, signal?: AbortSignal) { return parseLibraryState(await request(host, 'library.getState', { page }, { signal })); },
     async image(url: string, signal?: AbortSignal, size: CoverSize = 1200) {

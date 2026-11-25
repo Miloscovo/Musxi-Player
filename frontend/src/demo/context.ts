@@ -27,7 +27,7 @@ export function createDemoTransport(): CefTransport {
   const lists = new Map(library.playlists.map(list => [list.id, demoPlaylistSongs(list.id)]));
   const platformLikes = new Map<MusicPlatform,Set<string>>();
   const listeners = new Map<number, (reply: string) => void>();
-  let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }] };
+  let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }], replayGain: false, exclusiveMode: false };
   let requestId = 0, operationId = 0;
   let localId = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -150,6 +150,16 @@ export function createDemoTransport(): CefTransport {
       return player;
     }
     if (command === 'library.getPlaybackSettings') return playbackSettings;
+    if (command === 'library.setReplayGain') {
+      if (typeof p.enabled !== 'boolean') fail('无效响度均衡设置', 400);
+      playbackSettings = { ...playbackSettings, replayGain: p.enabled as boolean };
+      return playbackSettings;
+    }
+    if (command === 'library.setExclusiveMode') {
+      if (typeof p.enabled !== 'boolean') fail('无效独占模式设置', 400);
+      playbackSettings = { ...playbackSettings, exclusiveMode: p.enabled as boolean };
+      return playbackSettings;
+    }
     if (command === 'library.setPlaybackSettings') {
       if (!['128','320','flac','best'].includes(p.defaultQuality as string) || (p.outputDevice !== '' && p.outputDevice !== 'demo-output')) fail('无效播放设置', 400);
       playbackSettings = { ...playbackSettings, defaultQuality: String(p.defaultQuality), outputDevice: String(p.outputDevice) };

@@ -1,4 +1,5 @@
 #include "ffmpeg_decoder.hpp"
+#include "pcm_dsp.hpp"
 #include "../cxx17_guard.hpp"
 extern "C" {
 #include <libavformat/avformat.h>
@@ -6,6 +7,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
 #include <libavutil/intreadwrite.h>
+#include <libavutil/replaygain.h>
 #include <libswresample/swresample.h>
 }
 #include <algorithm>
@@ -14,6 +16,8 @@ extern "C" {
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -27,6 +31,36 @@ namespace {
 }
 void check(int result,const char* operation) {if(result<0)fail(operation,result);}
 constexpr int MaxConvertedFrames=262144;
+const char* replayGainTag(const AVFormatContext* format,const AVStream* stream,const char* key) {
+    auto tag=av_dict_get(stream->metadata,key,nullptr,0);
+    if(!tag)tag=av_dict_get(format->metadata,key,nullptr,0);
+    return tag?tag->value:nullptr;
+}
+double readReplayGainTag(const char* text,const char* unit,double fallback) {
+    if(!text || std::strlen(text)>64)return fallback;
+    std::istringstream input(text);input.imbue(std::locale::classic());
+    double value=0;
+    if(!(input>>value) || !std::isfinite(value))return fallback;
+    input>>std::ws;
+    if(unit && !input.eof()) {
+        std::string suffix;input>>suffix;
+        if(suffix!=unit)return fallback;
+        input>>std::ws;
+    }
+    return input.eof()?value:fallback;
+}
+float trackReplayGain(const AVFormatContext* format,const AVStream* stream) {
+    if(const auto gain=replayGainTag(format,stream,"REPLAYGAIN_TRACK_GAIN")) {
+        const auto db=readReplayGainTag(gain,"dB",std::numeric_limits<double>::quiet_NaN());
+        const auto peak=readReplayGainTag(replayGainTag(format,stream,"REPLAYGAIN_TRACK_PEAK"),nullptr,0.);
+        return replayGainFactor(db,peak);
+    }
+    const auto parameters=stream->codecpar;
+    const auto* side=av_packet_side_data_get(parameters->coded_side_data,parameters->nb_coded_side_data,AV_PKT_DATA_REPLAYGAIN);
+    if(!side || side->size<sizeof(AVReplayGain))return 1;
+    AVReplayGain gain{};std::memcpy(&gain,side->data,sizeof(gain));
+    return gain.track_gain==INT32_MIN?1:replayGainFactor(gain.track_gain/100000.,gain.track_peak/100000.);
+}
 }
 struct FfmpegDecoder::Impl {
     const std::atomic_bool* cancelled=nullptr;
@@ -103,6 +137,18 @@ struct FfmpegDecoder::Impl {
         if(_fseeki64(f,offset,whence))return AVERROR(EIO);
         return _ftelli64(f);
     }
+    void setOutputFormat(PcmFormat output) {
+        if(resampler)fail("Cannot change active decoded PCM format",AVERROR(EINVAL));
+        if(output.sampleRate<8000 || output.sampleRate>192000 || output.channels<1 || output.channels>8)
+            fail("Invalid PCM format",AVERROR(EINVAL));
+        av_channel_layout_uninit(&outputLayout);
+        if(output.channelMask)check(av_channel_layout_from_mask(&outputLayout,output.channelMask),"Channel mask");
+        else av_channel_layout_default(&outputLayout,output.channels);
+        if(outputLayout.nb_channels!=output.channels || !av_channel_layout_check(&outputLayout))
+            fail("Channel count/mask mismatch",AVERROR(EINVAL));
+        info.output=output;
+        if(outputLayout.order==AV_CHANNEL_ORDER_NATIVE)info.output.channelMask=outputLayout.u.mask;
+    }
     void initialize(const std::wstring& localPath,PcmFormat output) {
         checkCancelled();
         path=localPath;
@@ -114,16 +160,9 @@ struct FfmpegDecoder::Impl {
            (avutil_version()>>16)!=LIBAVUTIL_VERSION_MAJOR ||
            (swresample_version()>>16)!=LIBSWRESAMPLE_VERSION_MAJOR)
             fail("FFmpeg runtime/header major version mismatch",AVERROR(EINVAL));
-        if(output.sampleRate<8000 || output.sampleRate>192000 || output.channels<1 || output.channels>8)
-            fail("Invalid PCM format",AVERROR(EINVAL));
+        setOutputFormat(output);
         if(path.empty() || path.find(L'\0')!=std::wstring::npos || !std::filesystem::is_regular_file(path))
             fail("Expected a local audio file",AVERROR(ENOENT));
-        if(output.channelMask)check(av_channel_layout_from_mask(&outputLayout,output.channelMask),"Channel mask");
-        else av_channel_layout_default(&outputLayout,output.channels);
-        if(outputLayout.nb_channels!=output.channels || !av_channel_layout_check(&outputLayout))
-            fail("Channel count/mask mismatch",AVERROR(EINVAL));
-        info.output=output;
-        if(outputLayout.order==AV_CHANNEL_ORDER_NATIVE)info.output.channelMask=outputLayout.u.mask;
         if(downloadSize>0)file=_wfsopen(path.c_str(),L"rb",_SH_DENYNO);
         else _wfopen_s(&file,path.c_str(),L"rb");
         if(!file)fail("Open file",AVERROR(errno));
@@ -143,6 +182,7 @@ struct FfmpegDecoder::Impl {
         check(avformat_find_stream_info(format,nullptr),"Read stream info");
         stream=av_find_best_stream(format,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);check(stream,"Find audio stream");
         const auto st=format->streams[stream];
+        info.replayGain=trackReplayGain(format,st);
         const auto decoder=avcodec_find_decoder(st->codecpar->codec_id);
         if(!decoder)fail("Unsupported decoder",AVERROR_DECODER_NOT_FOUND);
         codec=avcodec_alloc_context3(decoder);if(!codec)fail("Allocate decoder",AVERROR(ENOMEM));
@@ -150,6 +190,9 @@ struct FfmpegDecoder::Impl {
         codec->pkt_timebase=st->time_base;codec->thread_count=1;
         check(avcodec_open2(codec,decoder,nullptr),"Open decoder");
         info.sourceSampleRate=codec->sample_rate;info.sourceChannels=codec->ch_layout.nb_channels;
+        if(codec->ch_layout.order==AV_CHANNEL_ORDER_NATIVE)info.sourceChannelMask=codec->ch_layout.u.mask;
+        else if(info.sourceChannels==1 || info.sourceChannels==2)
+            info.sourceChannelMask=info.sourceChannels==1?AV_CH_LAYOUT_MONO:AV_CH_LAYOUT_STEREO;
         if(codec->codec_id==AV_CODEC_ID_FLAC && std::strcmp(format->iformat->name,"flac")==0 &&
            codec->extradata_size==34 && st->time_base.num==1 && st->time_base.den==codec->sample_rate)
             flacSamples=static_cast<std::int64_t>(AV_RB64(codec->extradata+10)&((1ULL<<36)-1));
@@ -256,6 +299,10 @@ std::string FfmpegDecoder::embeddedLyrics(const std::wstring& path,const std::at
 }
 const DecodedAudioInfo& FfmpegDecoder::info() const {
     if(!impl_)fail("No audio file",AVERROR(EINVAL));return impl_->info;
+}
+void FfmpegDecoder::setOutputFormat(PcmFormat output) {
+    if(!impl_)fail("No audio file",AVERROR(EINVAL));
+    impl_->setOutputFormat(output);
 }
 LocalSongTags FfmpegDecoder::songTags(const std::wstring& path,const std::atomic_bool* cancelled) {
     Impl s;s.cancelled=cancelled;s.initialize(path,{});

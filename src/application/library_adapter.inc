@@ -55,11 +55,32 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             cancelGapless();
             const auto result=audioBackend().setOutputDevicePreference(cloud::toWide(device));
             if(!result)return {503,"输出设备设置暂不可用",{}};
-            if(!savePlaybackSettings(cloud::dataDir()/L"playback-settings.json",quality,device)) {
+            if(!savePlaybackSettings(cloud::dataDir()/L"playback-settings.json",quality,device,playbackReplayGain,playbackExclusive)) {
                 audioBackend().setOutputDevicePreference(cloud::toWide(preferredOutputDevice));return {500,"播放设置保存失败",{}};
             }
             defaultAudioQuality=quality;preferredOutputDevice=device;
             auto settings=before;settings["defaultQuality"]=quality;settings["outputDevice"]=device;return reply(settings);
+        }
+        if(name=="library.setReplayGain") {
+            if(p.size()!=1 || !p.contains("enabled") || !p["enabled"].is_boolean())return {400,"无效响度均衡设置",{}};
+            auto& backend=audioBackend();
+            const auto enabled=p["enabled"].get<bool>();
+            if(!savePlaybackSettings(cloud::dataDir()/L"playback-settings.json",defaultAudioQuality,preferredOutputDevice,enabled,playbackExclusive))
+                return {500,"响度均衡设置保存失败",{}};
+            playbackReplayGain=enabled;backend.setReplayGain(enabled);
+            return reply(playbackSettingsSnapshot());
+        }
+        if(name=="library.setExclusiveMode") {
+            if(p.size()!=1 || !p.contains("enabled") || !p["enabled"].is_boolean())return {400,"无效独占模式设置",{}};
+            auto& backend=audioBackend();
+            const auto enabled=p["enabled"].get<bool>();
+            if(enabled!=playbackExclusive) {
+                if(!savePlaybackSettings(cloud::dataDir()/L"playback-settings.json",defaultAudioQuality,preferredOutputDevice,playbackReplayGain,enabled))
+                    return {500,"独占模式设置保存失败",{}};
+                cancelGapless();cancelUnplayableSkip();
+                playbackExclusive=enabled;backend.setExclusiveMode(enabled);
+            }
+            return reply(playbackSettingsSnapshot());
         }
         if(name=="library.setPlaybackOrder") {
             if(p.size()!=1)return {400,"无效播放顺序参数",{}};

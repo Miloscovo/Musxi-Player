@@ -43,6 +43,19 @@ int main(int argc,char** argv) {
             require(p.takeEvents().size()==1,"Final end event missing");
             p.unload();std::cout<<"PASS "<<extension<<" -> 96k mono: exact PCM concatenation, continuous device, clock boundary\n";
         }
+        {
+            const auto a=folder/"gapless.wav",b=folder/"replaygain.flac";
+            p.load(a.wstring());const auto info=wait(p,[](auto s){return s.metadataReady && s.bufferedFrames;});
+            auto expected=decode(a,info.format),tail=decode(b,info.format);
+            for(auto sample:tail)expected.push_back(sample*1.25f);
+            {std::lock_guard<std::mutex> lock(mutex);submitted.clear();}
+            p.setReplayGain(true);p.prepareNext(b.wstring(),15);std::this_thread::sleep_for(80ms);p.play();
+            const auto crossed=wait(p,[](auto s){return s.transitionToken==15;});
+            require(crossed.generation==info.generation && crossed.underruns==0,"ReplayGain reset or starved the endpoint");
+            wait(p,[](auto s){return s.phase==musxi::OutputPhase::Ended;});
+            {std::lock_guard<std::mutex> lock(mutex);require(submitted==expected,"ReplayGain used the wrong track at the PCM boundary");}
+            p.setReplayGain(false);p.unload();
+        }
         p.load((folder/"gapless.wav").wstring());wait(p,[](auto s){return s.metadataReady;});
         p.prepareNext((folder/"missing.wav").wstring(),12);p.play();wait(p,[](auto s){return s.phase==musxi::OutputPhase::Ended;});
         require(p.snapshot().transitionToken==0,"Failed next source interrupted current source");

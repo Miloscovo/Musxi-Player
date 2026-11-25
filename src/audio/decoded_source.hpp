@@ -14,17 +14,30 @@ struct DecodedSource {
     std::thread worker;
     std::vector<float> pcm;
     std::size_t head=0,count=0;
-    bool ready=false,eof=false;
+    bool ready=false,eof=false,formatKnown=false;
     std::string error;
     std::int64_t errorCode=0,duration=-1;
     int exactIntegerBits=0;
+    float replayGain=1;
+    PcmFormat nativeFormat{0,0,0},outputFormat;
     const std::wstring path;
-    DecodedSource(std::wstring file,PcmFormat format,std::int64_t ms=0):pcm(static_cast<std::size_t>(format.sampleRate/2)*format.channels),path(std::move(file)) {
+    DecodedSource(std::wstring file,PcmFormat format,std::int64_t ms=0):pcm(static_cast<std::size_t>(format.sampleRate/2)*format.channels),outputFormat(format),path(std::move(file)) {
         worker=std::thread([this,format,ms]{
             try {
-                FfmpegDecoder decoder(&cancelled);decoder.open(path,format);
+                FfmpegDecoder decoder(&cancelled);decoder.open(path,format.sampleRate?format:PcmFormat{});
+                const auto& info=decoder.info();
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    nativeFormat={info.sourceSampleRate,info.sourceChannels,info.sourceChannelMask};
+                    formatKnown=true;
+                    if(!format.sampleRate) {
+                        space.wait(lock,[this]{return cancelled || outputFormat.sampleRate;});
+                        if(cancelled)return;
+                        decoder.setOutputFormat(outputFormat);
+                    }
+                }
                 if(ms)decoder.seek(ms);
-                {std::lock_guard<std::mutex> lock(mutex);duration=decoder.info().durationMs;ready=true;}
+                {std::lock_guard<std::mutex> lock(mutex);duration=decoder.info().durationMs;replayGain=decoder.info().replayGain;ready=true;}
                 while(!cancelled) {
                     auto block=decoder.read(4096);
                     if(block.endOfStream){std::lock_guard<std::mutex> lock(mutex);eof=true;break;}
@@ -45,7 +58,12 @@ struct DecodedSource {
             }
         });
     }
-    void cancel() noexcept {cancelled=true;space.notify_all();}
+    // Called under mutex while the decoder is waiting for endpoint negotiation.
+    void configure(PcmFormat format) {
+        pcm.resize(static_cast<std::size_t>(format.sampleRate/2)*format.channels);
+        outputFormat=format;space.notify_one();
+    }
+    void cancel() noexcept {{std::lock_guard<std::mutex> lock(mutex);cancelled=true;}space.notify_all();}
     ~DecodedSource(){cancel();if(worker.joinable())worker.join();}
 };
 }

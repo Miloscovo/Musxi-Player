@@ -86,7 +86,8 @@ export default function App() {
   const seekInput = useRef<HTMLInputElement>(null); const volumeInput = useRef<HTMLInputElement>(null);
   const wantsPlay = state?.phase === 'failed' ? false : (state?.requestedPlaying ?? state?.playing ?? false);
   const status = state?.phase === 'failed' ?
-    (/default output|output device/i.test(state.error || '') ? '输出设备已变化，重新播放将使用当前设备' : '播放失败，请重试') :
+    (state.error?.startsWith('WASAPI 独占模式：') ? state.error :
+      /default output|output device/i.test(state.error || '') ? '输出设备已变化，重新播放将使用当前设备' : '播放失败，请重试') :
     state?.pending ? (state.phase === 'seeking' ? '正在跳转…' : '正在加载…') :
     !state ? '正在连接播放器' : !state.opened ? '等待一首好歌' : state.playing ? '正在播放' : '已暂停';
   const times = playbackTimes(!!state?.opened, state?.durationMs ?? 0, seekDraft ?? state?.positionMs ?? 0);

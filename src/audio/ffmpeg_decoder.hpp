@@ -16,9 +16,11 @@ struct PcmFormat {
 struct DecodedAudioInfo {
     std::int64_t durationMs=-1; // Unknown is distinct from an empty stream.
     int sourceSampleRate=0,sourceChannels=0;
+    std::uint64_t sourceChannelMask=0;
     // Zero for floating/unknown sources or after SRC/channel mixing.
     int exactIntegerBits=0;
     PcmFormat output;
+    float replayGain=1;
 };
 struct LocalSongTags { std::string title,artist,album; };
 struct PcmBlock {
@@ -43,6 +45,8 @@ public:
     void open(const std::wstring& localPath,PcmFormat output={});
     void close() noexcept;
     const DecodedAudioInfo& info() const;
+    // Select endpoint PCM after opening, before the first read or seek.
+    void setOutputFormat(PcmFormat output);
     PcmBlock read(std::uint32_t maxFrames=4096);
     void seek(std::int64_t positionMs);
     // Raw container/stream lyrics tag (LYRICS, lyrics-xxx, UNSYNCEDLYRICS); empty when absent.

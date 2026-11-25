@@ -14,4 +14,14 @@ test('playback settings validate replies and demo changes survive page navigatio
  assert.deepEqual(await client.library.getPlaybackSettings(),saved);
  await assert.rejects(client.library.setPlaybackSettings({defaultQuality:'128',outputDevice:'bad'}));
  assert.deepEqual(await client.library.getPlaybackSettings(),saved);
+ assert.equal(saved.replayGain,false);
+ assert.equal((await client.library.setReplayGain(true)).replayGain,true);
+ assert.equal((await client.library.setPlaybackSettings({defaultQuality:'flac',outputDevice:''})).replayGain,true);
+ assert.equal((await client.library.setReplayGain(false)).replayGain,false);
+ assert.throws(()=>parsePlaybackSettings({...settings,replayGain:'on'}));
+ assert.equal(saved.exclusiveMode,false);
+ assert.equal((await client.library.setExclusiveMode(true)).exclusiveMode,true);
+ assert.equal((await client.library.setReplayGain(true)).exclusiveMode,true);
+ assert.equal((await client.library.setExclusiveMode(false)).exclusiveMode,false);
+ assert.throws(()=>parsePlaybackSettings({...settings,exclusiveMode:'on'}));
 });

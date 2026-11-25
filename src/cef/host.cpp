@@ -30,6 +30,7 @@
 #include "window_animation.hpp"
 #include "window_frame_rate.hpp"
 #include "dynamic_wallpaper.hpp"
+#include "system_media.hpp"
 
 namespace {
 std::wstring pagePath;
@@ -303,7 +304,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(LOWORD(lp)==WM_LBUTTONDBLCLK || LOWORD(lp)==NIN_KEYSELECT)showFromTray(hwnd);
         if(LOWORD(lp)==WM_CONTEXTMENU || LOWORD(lp)==WM_RBUTTONUP)trayMenu(hwnd);
         return 0;
-    case WM_DESTROY: clearTaskbar();shortcutRegistry.clear();removeTray(hwnd);return 0;
+    case WM_DESTROY: musxi::cef_adapter::stopSystemMedia();clearTaskbar();shortcutRegistry.clear();removeTray(hwnd);return 0;
     case WM_HOTKEY: {
         const auto index=static_cast<int>(wp)-0x5100;
         if(index>=0 && index<static_cast<int>(musxi::shortcuts::actions.size()) && shortcutRegistry.registered[index]) {
@@ -395,6 +396,9 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_ERASEBKGND: {if(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)return 1;RECT r;GetClientRect(hwnd,&r);auto brush=CreateSolidBrush(frameColor);FillRect(reinterpret_cast<HDC>(wp),&r,brush);DeleteObject(brush);return 1;}
     case WM_APP+43: frameColor=wp?RGB(16,18,20):RGB(255,255,255);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case musxi::cef_adapter::SystemMediaMessage:
+        if(!hostClosing)musxi::cef_adapter::handleSystemMedia(wp,lp);
+        return 0;
     case WM_NCCALCSIZE: return 0;
     case WM_NCPAINT: return 0;
     case WM_NCHITTEST: return compactTransitionRunning?HTCLIENT:hostHitTest(hwnd,lp);
@@ -517,6 +521,7 @@ void ready(void* window) {
         if(!smoke) {
             ShowWindow(testWindow,mainMaximized?SW_SHOWMAXIMIZED:SW_SHOW);
             addTray(testWindow);
+            musxi::cef_adapter::startSystemMedia(testWindow);
         }
     }
     startTick=GetTickCount64();
@@ -524,6 +529,7 @@ void ready(void* window) {
 }
 void tick() {
     if(testWindow)updateTaskbar(testWindow);
+    if(!hostClosing)musxi::cef_adapter::updateSystemMedia();
     if(testWindow){refreshShortcutSuspension();sampleFullscreenAppOverlayPointer();refreshFullscreenAppOverlayOrder();refreshWindowCompatibility();}
     CefDoMessageLoopWork();
     if(smoke && GetTickCount64()-startTick>90000)PostMessageW(nativeWindow,WM_CLOSE,0,0);

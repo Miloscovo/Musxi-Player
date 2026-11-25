@@ -69,11 +69,16 @@ struct WasapiPlayer::Impl {
     std::wstring boundaryPath;
     std::int64_t boundaryDuration=-1;
     PcmWriter pcmWriter;
+    PcmEqualizer equalizer;
+    std::vector<float> dspBuffer;
+    std::atomic_bool replayGain{false};
+    std::atomic<std::uint32_t> equalizerGains{0};
+    static_assert(decltype(equalizerGains)::is_always_lock_free);
     std::function<void(const float*,std::size_t)> probe;
     OutputSnapshot state;
     std::vector<OutputEvent> events;
     std::wstring path,deviceId,preferredDevice;
-    bool usingDefault=true;
+    bool usingDefault=true,exclusive=false;
     ComPtr<IMMDeviceEnumerator> enumerator;
     ComPtr<IMMDevice> device;
     ComPtr<IAudioClient> client;
@@ -96,7 +101,7 @@ struct WasapiPlayer::Impl {
             initialized.set_value();
             while(!quitting) {
                 HANDLE handles[]={wake.value,audioReady.value};
-                const auto wait=WaitForMultipleObjects(2,handles,FALSE,50);
+                const auto wait=WaitForMultipleObjects(2,handles,FALSE,exclusive && wanted?10:50);
                 std::function<void()> work;
                 {std::lock_guard<std::mutex> lock(commandMutex);work=std::move(command);command={};}
                 if(work)work();
@@ -104,7 +109,7 @@ struct WasapiPlayer::Impl {
                 try {
                     if(wait==WAIT_FAILED)throw OutputError("Wait for audio",HRESULT_FROM_WIN32(GetLastError()));
                     tick();
-                } catch(const OutputError& e){failed(e.what(),e.code);}
+                } catch(const OutputError& e){failed(outputErrorText(e),e.code);}
                   catch(const std::exception& e){failed(e.what(),0);}
             }
             release();CoUninitialize();
@@ -134,8 +139,17 @@ struct WasapiPlayer::Impl {
         if(state.phase!=OutputPhase::Failed)events.push_back({false,state.generation,message,code});
         state.phase=OutputPhase::Failed;state.error=message;state.errorCode=code;
     }
+    std::string outputErrorText(const OutputError& error) const {
+        if(!exclusive)return error.what();
+        const char* reason=error.what();
+        if(error.code==AUDCLNT_E_DEVICE_IN_USE)reason="音频设备正在被占用，请关闭占用程序后重试";
+        else if(error.code==AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED)reason="Windows 禁用了此设备的独占模式";
+        else if(error.code==AUDCLNT_E_DEVICE_INVALIDATED || error.code==AUDCLNT_E_ENDPOINT_CREATE_FAILED)
+            reason="音频设备已断开或不可用";
+        return std::string("WASAPI 独占模式：")+reason;
+    }
     void guarded(std::function<void()> action) {
-        call([this,action]{try{action();}catch(const OutputError& e){failed(e.what(),e.code);throw;}
+        call([this,action]{try{action();}catch(const OutputError& e){auto message=outputErrorText(e);failed(message,e.code);throw OutputError(message.c_str(),e.code);}
             catch(const std::exception& e){failed(e.what(),0);throw;}});
     }
     std::wstring currentDevice() {
@@ -144,17 +158,38 @@ struct WasapiPlayer::Impl {
         CoMemory id;check(current->GetId(reinterpret_cast<LPWSTR*>(&id.value)),"Get output device ID");
         return static_cast<wchar_t*>(id.value);
     }
-    void openDevice() {
+    void openDevice(PcmFormat sourceFormat={}) {
         check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&enumerator)),"Create device enumerator");
         usingDefault=true;
         if(!preferredDevice.empty() && SUCCEEDED(enumerator->GetDevice(preferredDevice.c_str(),&device))) {
             DWORD status=0;
             usingDefault=FAILED(device->GetState(&status)) || status!=DEVICE_STATE_ACTIVE;
         }
+        if(exclusive && usingDefault && !preferredDevice.empty())
+            throw OutputError("所选独占音频设备已断开或不可用",AUDCLNT_E_DEVICE_INVALIDATED);
         if(usingDefault) {device.Reset();check(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&device),"No default output device");}
         CoMemory id;check(device->GetId(reinterpret_cast<LPWSTR*>(&id.value)),"Get device ID");deviceId=static_cast<wchar_t*>(id.value);
         state.outputDeviceId=deviceId;
         check(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"Activate WASAPI");
+        if(exclusive)openExclusive(sourceFormat);else openShared();
+        check(client->GetBufferSize(&endpointFrames),"Get endpoint buffer size");
+        if(exclusive && endpointFrames>static_cast<UINT32>(state.format.sampleRate/2))
+            throw OutputError("独占音频设备缓冲区超出支持范围",AUDCLNT_E_BUFFER_SIZE_ERROR);
+        equalizer.prepare(state.format.sampleRate,state.format.channels);
+        dspBuffer.resize(static_cast<std::size_t>(endpointFrames)*state.format.channels);
+        REFERENCE_TIME latency=2500000;
+        REFERENCE_TIME reportedLatency=0;
+        if(SUCCEEDED(client->GetStreamLatency(&reportedLatency)) && reportedLatency>=0)latency=reportedLatency;
+        drainGrace=std::chrono::milliseconds(latency/10000+(endpointFrames*1000ULL+state.format.sampleRate-1)/state.format.sampleRate+50);
+        check(client->GetService(IID_PPV_ARGS(&render)),"Get render client");
+        check(client->GetService(IID_PPV_ARGS(&clock)),"Get audio clock");
+        if(!exclusive)check(client->GetService(IID_PPV_ARGS(&volume)),"Get stream volume");
+        check(clock->GetFrequency(&frequency),"Get clock frequency");
+        if(!frequency)throw OutputError("Invalid audio clock frequency",E_FAIL);
+        applyVolume();deviceCheck=std::chrono::steady_clock::now();
+        state.capacityFrames=state.format.sampleRate/2;
+    }
+    void openShared() {
         CoMemory mix;check(client->GetMixFormat(reinterpret_cast<WAVEFORMATEX**>(&mix.value)),"Get device format");
         auto f=static_cast<WAVEFORMATEX*>(mix.value);
         bits=validBits=f->wBitsPerSample;floatDevice=f->wFormatTag==WAVE_FORMAT_IEEE_FLOAT;
@@ -196,18 +231,46 @@ struct WasapiPlayer::Impl {
         }
         check(initialized,"Initialize shared WASAPI");
         check(client->SetEventHandle(audioReady.value),"Set audio event");
-        check(client->GetBufferSize(&endpointFrames),"Get endpoint buffer size");
-        REFERENCE_TIME latency=2500000;
-        REFERENCE_TIME reportedLatency=0;
-        if(SUCCEEDED(client->GetStreamLatency(&reportedLatency)) && reportedLatency>=0)latency=reportedLatency;
-        drainGrace=std::chrono::milliseconds(latency/10000+(endpointFrames*1000ULL+f->nSamplesPerSec-1)/f->nSamplesPerSec+50);
-        check(client->GetService(IID_PPV_ARGS(&render)),"Get render client");
-        check(client->GetService(IID_PPV_ARGS(&clock)),"Get audio clock");
-        check(client->GetService(IID_PPV_ARGS(&volume)),"Get stream volume");
-        check(clock->GetFrequency(&frequency),"Get clock frequency");
-        if(!frequency)throw OutputError("Invalid audio clock frequency",E_FAIL);
-        applyVolume();deviceCheck=std::chrono::steady_clock::now();
-        state.capacityFrames=f->nSamplesPerSec/2; // 500 ms maximum decoded PCM.
+    }
+    void openExclusive(PcmFormat sourceFormat) {
+        const auto rate=sourceFormat.sampleRate;
+        const auto channels=sourceFormat.channels;
+        if(rate<8000 || rate>192000 || channels<1 || channels>8 || sourceFormat.channelMask>UINT32_MAX)
+            throw OutputError("不支持此音源格式",AUDCLNT_E_UNSUPPORTED_FORMAT);
+        constexpr DWORD masks[]{0,4,3,7,0x107,0x37,0x3f,0x70f,0x63f};
+        struct Encoding {WORD bits,validBits;bool floating,legacy=false;};
+        constexpr Encoding encodings[]{{32,32,true},{32,24,false},{24,24,false},{32,32,false},{16,16,false},{16,16,false,true}};
+        const int candidates[]{channels,channels==1?2:0};
+        // shortcut: 100 ms timer-driven buffering, use matched event packets if low latency is needed.
+        constexpr REFERENCE_TIME bufferTime=1000000;
+        for(const int count:candidates) {
+            if(!count)break;
+            for(const auto encoding:encodings) {
+                if(encoding.legacy && count>2)continue;
+                WAVEFORMATEXTENSIBLE format{};
+                auto& f=format.Format;
+                f.wFormatTag=encoding.legacy?WAVE_FORMAT_PCM:WAVE_FORMAT_EXTENSIBLE;
+                f.cbSize=encoding.legacy?0:22;f.nSamplesPerSec=rate;
+                f.nChannels=static_cast<WORD>(count);f.wBitsPerSample=encoding.bits;
+                f.nBlockAlign=static_cast<WORD>(count*(encoding.bits/8));f.nAvgBytesPerSec=rate*f.nBlockAlign;
+                format.dwChannelMask=count==channels && sourceFormat.channelMask?static_cast<DWORD>(sourceFormat.channelMask):masks[count];
+                format.Samples.wValidBitsPerSample=encoding.validBits;
+                format.SubFormat=encoding.floating?KSDATAFORMAT_SUBTYPE_IEEE_FLOAT:KSDATAFORMAT_SUBTYPE_PCM;
+                auto result=client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,&f,nullptr);
+                if(result==AUDCLNT_E_UNSUPPORTED_FORMAT || result==S_FALSE)continue;
+                check(result,"无法查询独占设备格式");
+                result=client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE,0,bufferTime,0,&f,nullptr);
+                if(result==AUDCLNT_E_UNSUPPORTED_FORMAT) {
+                    client.Reset();
+                    check(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"重新打开独占音频设备失败");
+                    continue;
+                }
+                check(result,"无法打开独占音频流");
+                state.format={rate,count,format.dwChannelMask};bits=encoding.bits;validBits=encoding.validBits;floatDevice=encoding.floating;
+                return;
+            }
+        }
+        throw OutputError("音频设备不支持此曲目的采样率或声道格式，请切换设备或关闭 WASAPI 独占模式",AUDCLNT_E_UNSUPPORTED_FORMAT);
     }
     void applyVolume() {
         if(volume){std::vector<float> levels(state.format.channels,state.volumePercent/100.f);
@@ -215,14 +278,17 @@ struct WasapiPlayer::Impl {
     }
     void startDecode(std::int64_t ms) {
         drain.reset();cancelDecode();state.metadataReady=false;pcmWriter={};
+        equalizer.reset();
         std::lock_guard<std::mutex> lock(sourceMutex);
-        source=std::make_shared<DecodedSource>(path,state.format,ms);
+        source=std::make_shared<DecodedSource>(path,exclusive && !client?PcmFormat{0,0,0}:state.format,ms);
     }
     bool connectNext() {
         if(!next || boundaryToken)return false;
         std::unique_lock<std::mutex> lock(next->mutex,std::try_to_lock);
         if(!lock.owns_lock() || !next->ready || !next->error.empty() ||
            (!next->eof && next->count/static_cast<std::size_t>(state.format.channels)<std::max<UINT32>(endpointFrames,state.format.sampleRate/20)))return false;
+        if(exclusive && (next->nativeFormat.sampleRate!=source->nativeFormat.sampleRate ||
+            next->nativeFormat.channels!=source->nativeFormat.channels || next->nativeFormat.channelMask!=source->nativeFormat.channelMask))return false;
         boundaryFrame=submitted;boundaryToken=nextToken;boundaryPath=next->path;boundaryDuration=next->duration;
         lock.unlock();
         {std::lock_guard<std::mutex> owner(sourceMutex);source=std::move(next);nextToken=0;}
@@ -238,7 +304,8 @@ struct WasapiPlayer::Impl {
         release();path=file;wanted=false;submitted=baseFrame=trackStart=0;
         const auto generation=state.generation+1;const auto gain=state.volumePercent;
         state={};state.generation=generation;state.volumePercent=gain;events.clear();
-        openDevice();state.phase=OutputPhase::Ready;startDecode(0);
+        if(!exclusive)openDevice();
+        state.phase=OutputPhase::Ready;startDecode(0);
     }
     void position() {
         if(!clock)return;
@@ -259,6 +326,16 @@ struct WasapiPlayer::Impl {
         starvedSince=std::chrono::steady_clock::now();
     }
     void tick() {
+        if(exclusive && !client && source) {
+            std::unique_lock<std::mutex> lock(source->mutex,std::try_to_lock);
+            if(!lock.owns_lock())return;
+            if(!source->error.empty()) {
+                const auto error=source->error;const auto code=source->errorCode;
+                lock.unlock();failed(error,code);return;
+            }
+            if(!source->formatKnown || source->cancelled)return;
+            openDevice(source->nativeFormat);source->configure(state.format);
+        }
         if(!client)return;
         const auto now=std::chrono::steady_clock::now();
         if(now-deviceCheck>std::chrono::milliseconds(250)) {
@@ -290,6 +367,7 @@ struct WasapiPlayer::Impl {
                     if(running)check(client->Stop(),"Stop completed stream");running=false;wanted=false;
                     state.positionMs=static_cast<std::int64_t>((baseFrame+submitted-trackStart)*1000/state.format.sampleRate);
                     state.phase=OutputPhase::Ended;events.push_back({true,state.generation,{},0});
+                    if(exclusive)release();
                 }
                 return;
             }
@@ -313,12 +391,21 @@ struct WasapiPlayer::Impl {
             if(!frames){if(!running && padding){check(client->Start(),"Resume buffered output");running=true;state.phase=OutputPhase::Playing;}return;}
             BYTE* data=nullptr;check(render->GetBuffer(frames,&data),"Acquire output buffer");
             const auto samples=static_cast<std::size_t>(frames)*state.format.channels;
-            const bool dither=!current->exactIntegerBits || current->exactIntegerBits>validBits;
             const auto first=std::min(samples,current->pcm.size()-current->head);
-            if(probe){probe(current->pcm.data()+current->head,first);if(first<samples)probe(current->pcm.data(),samples-first);}
-            pcmWriter.write(data,current->pcm.data()+current->head,first,floatDevice,bits,validBits,dither);
-            if(first<samples)pcmWriter.write(data+first*(bits/8),current->pcm.data(),samples-first,floatDevice,bits,validBits,dither);
-            check(render->ReleaseBuffer(frames,0),"Submit output buffer");
+            const auto eq=equalizerGains.load(std::memory_order_relaxed);
+            const auto gain=(replayGain.load(std::memory_order_relaxed)?current->replayGain:1.f)*(exclusive?state.volumePercent/100.f:1.f);
+            const auto muted=exclusive && state.volumePercent==0;
+            equalizer.update(eq);
+            const auto write=[&](BYTE* target,const float* input,std::size_t count) {
+                const bool processed=eq || gain!=1.f;
+                if(processed){equalizer.process(dspBuffer.data(),input,count,gain,eq);input=dspBuffer.data();}
+                if(probe)probe(input,count);
+                pcmWriter.write(target,input,count,floatDevice,bits,validBits,
+                    !muted && (processed || !current->exactIntegerBits || current->exactIntegerBits>validBits));
+            };
+            write(data,current->pcm.data()+current->head,first);
+            if(first<samples)write(data+first*(bits/8),current->pcm.data(),samples-first);
+            check(render->ReleaseBuffer(frames,muted?AUDCLNT_BUFFERFLAGS_SILENT:0),"Submit output buffer");
             current->head=(current->head+samples)%current->pcm.size();current->count-=samples;submitted+=frames;padding+=frames;current->space.notify_one();
             lock.unlock();
             if(!running){check(client->Start(),"Start output");running=true;state.phase=OutputPhase::Playing;}
@@ -332,19 +419,22 @@ void WasapiPlayer::requestDecodeCancel() noexcept {
     std::lock_guard<std::mutex> lock(impl_->sourceMutex);
     if(impl_->source)impl_->source->cancel();if(impl_->next)impl_->next->cancel();
 }
-void WasapiPlayer::load(const std::wstring& path,const std::wstring& outputDevice){impl_->guarded([&]{impl_->preferredDevice=outputDevice;impl_->loadFile(path);});}
+void WasapiPlayer::load(const std::wstring& path,const std::wstring& outputDevice,bool exclusive){impl_->guarded([&]{impl_->preferredDevice=outputDevice;impl_->exclusive=exclusive;impl_->loadFile(path);});}
 void WasapiPlayer::play(){impl_->guarded([&]{auto& s=*impl_;
     if(s.path.empty())throw std::logic_error("No loaded track");
-    if(!s.client)s.loadFile(s.path);
+    if(!s.client && !s.source)s.loadFile(s.path);
     if(s.state.phase==OutputPhase::Ended)s.resetTo(0);
     s.wanted=true;s.starvedSince=std::chrono::steady_clock::now();
     if(!s.running)s.state.phase=OutputPhase::Buffering;
 });}
-void WasapiPlayer::pause(){impl_->guarded([&]{auto& s=*impl_;if(!s.client)return;
+void WasapiPlayer::pause(){impl_->guarded([&]{auto& s=*impl_;if(!s.client){s.wanted=false;if(s.source)s.state.phase=OutputPhase::Paused;return;}
     if(s.state.phase==OutputPhase::Ended)return;
     if(s.running)check(s.client->Stop(),"Pause output");s.drain.reset();s.running=false;s.wanted=false;s.position();s.state.phase=OutputPhase::Paused;
 });}
-void WasapiPlayer::stop(){impl_->guarded([&]{auto& s=*impl_;if(!s.client)return;s.wanted=false;s.resetTo(0);s.state.phase=OutputPhase::Ready;});}
+void WasapiPlayer::stop(){impl_->guarded([&]{auto& s=*impl_;s.wanted=false;
+    if(s.client)s.resetTo(0);
+    if(s.source)s.state.phase=OutputPhase::Ready;
+});}
 void WasapiPlayer::seek(std::int64_t ms){if(ms<0 || ms>INT64_MAX/192000)throw std::invalid_argument("Seek outside supported range");impl_->guarded([&]{auto& s=*impl_;
     if(!s.client)throw std::logic_error("No output stream");
     s.position();
@@ -363,10 +453,12 @@ void WasapiPlayer::prepareNext(const std::wstring& path,std::uint64_t token) {
 void WasapiPlayer::cancelNext(){impl_->guarded([&]{impl_->cancelPrepared();});}
 void WasapiPlayer::setVolume(int percent){if(percent<0 || percent>100)throw std::invalid_argument("Volume outside 0..100");
     impl_->guarded([&]{impl_->state.volumePercent=percent;impl_->applyVolume();});}
+void WasapiPlayer::setReplayGain(bool enabled) noexcept {impl_->replayGain.store(enabled,std::memory_order_relaxed);}
+void WasapiPlayer::setEqualizer(EqualizerGains gains) noexcept {impl_->equalizerGains.store(packEqualizer(gains),std::memory_order_relaxed);}
 void WasapiPlayer::unload(){impl_->guarded([&]{auto& s=*impl_;s.release();s.path.clear();s.wanted=false;
     const auto gain=s.state.volumePercent;const auto generation=s.state.generation+1;s.state={};s.state.volumePercent=gain;s.state.generation=generation;s.events.clear();});}
 OutputSnapshot WasapiPlayer::snapshot(){OutputSnapshot value;impl_->call([&]{
-    try{impl_->position();}catch(const OutputError& e){impl_->failed(e.what(),e.code);}
+    try{impl_->position();}catch(const OutputError& e){impl_->failed(impl_->outputErrorText(e),e.code);}
     value=impl_->state;value.sourcePath=impl_->path;
 });return value;}
 std::vector<OutputEvent> WasapiPlayer::takeEvents(){std::vector<OutputEvent> value;impl_->call([&]{value.swap(impl_->events);});return value;}
