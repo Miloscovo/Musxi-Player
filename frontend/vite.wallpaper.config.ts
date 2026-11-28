@@ -10,7 +10,7 @@ export default defineConfig({
     },
   }],
   build: {
-    target: 'chrome120', outDir: 'dist/wallpaper', emptyOutDir: false,
+    target: 'chrome120', outDir: '../build/webwallgl-renderer', emptyOutDir: true,
     lib: { entry: 'src/wallpaper/renderer.ts', name: 'MusxiWallpaper', formats: ['iife'], fileName: () => 'renderer.js', cssFileName: 'renderer' },
   },
 });

@@ -95,6 +95,23 @@ export function useDynamicWallpaper(compact = false) {
     canRetry: !!retryTarget || !!settings.selected && !current,
     retry: () => operation(async () => { if(retryTarget)await open(retryTarget.project,retryTarget.restoring);else await scan(!values.current.current); }),
     showing: !!(preview?.ready || current?.ready),
+    packageAction: (action: 'download' | 'remove') => operation(async () => {
+      const next = await native.extensions.webwallgl(action);
+      if (action === 'remove') {
+        generation.current++;
+        setPreview(null); setCurrent(null); setManager(false); setItems([]); setReports([]);
+      }
+      setSettings(next);
+      setExtensionChange(await native.extensions.list());
+    }),
+    rendererChecked: async (loaded: boolean) => {
+      try {
+        const next = await native.extensions.webwallgl(loaded ? 'loaded' : 'failed');
+        if (!active.current) return;
+        setSettings(next);
+        setExtensionChange(await native.extensions.list());
+      } catch (error) { failure(error); }
+    },
     setEnabled: (enabled: boolean) => operation(async () => {
       const snapshot = await native.extensions.setEnabled(wallpaperExtensionId, enabled);
       const wallpaper = snapshot.extensions.find(entry => entry.id === wallpaperExtensionId);

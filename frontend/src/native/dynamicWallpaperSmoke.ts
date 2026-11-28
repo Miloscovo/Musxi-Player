@@ -10,7 +10,7 @@ import LyricsView from '../views/LyricsView';
 import { lyricsBackgroundKey } from '../composables/lyricsBackground';
 import { playerStyleKey } from '../composables/playerStyle';
 import { useDynamicWallpaper, type DynamicWallpaperController } from '../composables/useDynamicWallpaper';
-import DynamicWallpaperLayer from '../components/DynamicWallpaperLayer';
+import DynamicWallpaperLayer, { WallpaperRendererCheck } from '../components/DynamicWallpaperLayer';
 async function waitFor(check: () => boolean, message: string, timeout = 15000) {
   const until = Date.now() + timeout;
   while (!check()) { if (Date.now() > until) throw new Error(message); await new Promise(resolve => setTimeout(resolve, 20)); }
@@ -137,6 +137,22 @@ async function verifyWallpaperRecovery() {
 }
 export async function verifyDynamicWallpaperUI() {
   const host = window as unknown as CefTransport;
+  if ((await native.extensions.packages.list()).length !== 0)
+    throw new Error('CEF smoke unexpectedly reused installed packages');
+  const check = await request(host, 'dynamicWallpaper.testRendererCheck', {}) as { rendererCheck: string };
+  const probe = document.createElement('div');
+  document.body.append(probe);
+  const root = createRoot(probe);
+  try {
+    const loaded = await new Promise<boolean>(resolve => {
+      root.render(createElement(WallpaperRendererCheck, { url: check.rendererCheck, onCheck: resolve }));
+    });
+    if (!loaded) throw new Error('Installed renderer handshake failed');
+  } finally {
+    root.unmount();
+    probe.remove();
+    await request(host, 'dynamicWallpaper.finishRendererCheck', {});
+  }
   const deny = async (call: Promise<unknown>, code: number) => {
     try { await call; } catch (error) { if (error instanceof NativeError && error.code === code) return; throw error; }
     throw new Error('Extension command unexpectedly succeeded');

@@ -1,10 +1,12 @@
 #include "dynamic_wallpaper.hpp"
 #include "dynamic_wallpaper_store.hpp"
 #include "extension_preferences.hpp"
+#include "extension_packages.hpp"
 #include "wallpaper_store.hpp"
 #include "include/cef_scheme.h"
 #include "include/cef_parser.h"
 #include <windows.h>
+#include <bcrypt.h>
 #include <shobjidl.h>
 #include <mutex>
 #include <atomic>
@@ -13,7 +15,12 @@ namespace musxi::cef_adapter {
 namespace {
 using namespace musxi::wallpaper;
 std::mutex guard;
+std::mutex packageOperations;
 fs::path configPath,extensionPath,assetPath;
+std::map<std::string,std::vector<unsigned char>> installedAssets;
+std::string installedVersion,pendingVersion,packageMessage;
+unsigned healthGeneration=0;
+bool checkingRenderer=false;
 Json config={{"selected",""},{"directories",Json::array()},{"fps",60},{"quality","standard"}};
 bool enabled=false,preferencesFailed=false;
 uint64_t extensionRevision=0;
@@ -32,6 +39,35 @@ void save(const Json& next) {
     saveExtensionJson(configPath,next);
     config=next;
 }
+void selectPackage(const Json& package) {
+    if(package.is_null())return;
+    const auto directory=fs::u8path(package.at("path").get<std::string>());
+    std::map<std::string,std::vector<unsigned char>> assets;
+    for(const auto& [name,expected]:package.at("hashes").items()){
+        const auto path=containedFile(directory,name);
+        std::ifstream input(path,std::ios::binary|std::ios::ate);
+        const auto size=input.tellg();
+        if(size<=0 || size>16*1024*1024)throw std::runtime_error("invalid_wallpaper_asset");
+        auto& bytes=assets[name];
+        bytes.resize(static_cast<size_t>(size));
+        input.seekg(0);
+        if(!input.read(reinterpret_cast<char*>(bytes.data()),size))throw std::runtime_error("invalid_wallpaper_asset");
+        BCRYPT_ALG_HANDLE algorithm=nullptr;
+        if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)
+            throw std::runtime_error("wallpaper_hash_unavailable");
+        unsigned char digest[32]{};
+        const auto status=BCryptHash(algorithm,nullptr,0,bytes.data(),static_cast<ULONG>(bytes.size()),digest,sizeof(digest));
+        BCryptCloseAlgorithmProvider(algorithm,0);
+        std::string hex;
+        for(const auto byte:digest){hex+="0123456789abcdef"[byte>>4];hex+="0123456789abcdef"[byte&15];}
+        if(status<0 || expected!=hex)throw std::runtime_error("invalid_wallpaper_asset");
+    }
+    installedAssets=std::move(assets);
+    installedVersion=package.at("version").get<std::string>();
+    checkingRenderer=true;
+    ++healthGeneration;
+    if(package.value("rolledBack",false))packageMessage="扩展已回退到 "+installedVersion;
+}
 Json extensionSnapshot() {
     Json entries=Json::array();
     for(const auto& [id,name]:musicSources) {
@@ -39,15 +75,20 @@ Json extensionSnapshot() {
             {"source","builtin"},{"permissions",{"该平台的网络访问","该平台的账号会话"}},
             {"canDisable",false},{"enabled",true},{"state","idle"}});
     }
-    Json wallpaper={{"id",WallpaperExtensionId},{"name","Wallpaper 动态壁纸"},{"version",MUSXI_VERSION},{"point","Wallpaper"},
-        {"source","builtin"},{"permissions",{"读取壁纸资源目录"}},{"canDisable",true},{"enabled",enabled},
-        {"state",preferencesFailed?"failed":!enabled?"disabled":sessions.empty()?"idle":"running"}};
+    Json wallpaper={{"id",WallpaperExtensionId},{"name","Wallpaper 动态壁纸"},{"version",testing?MUSXI_VERSION:installedVersion},{"point","Wallpaper"},
+        {"source",testing?"builtin":"official"},{"permissions",{"读取壁纸资源目录"}},{"canDisable",true},{"enabled",enabled && !checkingRenderer},
+        {"state",preferencesFailed?"failed":checkingRenderer?"starting":!enabled?"disabled":sessions.empty()?"idle":"running"}};
+    if(!testing) {
+        wallpaper["installed"]=!installedVersion.empty();
+        wallpaper["pendingVersion"]=pendingVersion;
+        wallpaper["packageMessage"]=packageMessage;
+    }
     if(preferencesFailed)wallpaper["reason"]={{"code","extension_preferences_unavailable"},{"retryable",true}};
     entries.push_back(std::move(wallpaper));
     return {{"revision",extensionRevision},{"extensions",entries}};
 }
-void switchWallpaper(bool next) {
-    if(enabled==next && !preferencesFailed)return;
+void switchWallpaper(bool next,bool persist=false) {
+    if(enabled==next && !preferencesFailed && !persist)return;
     auto legacy=readProject(configPath);
     auto prefs=loadExtensionPreferences(extensionPath,configPath,legacy);
     if(prefs["enabled"].value(WallpaperExtensionId,false)!=next || !prefs["enabled"].contains(WallpaperExtensionId)) {
@@ -77,7 +118,12 @@ std::vector<fs::path> roots() {
     result.erase(std::remove_if(result.begin(),result.end(),[&](const fs::path& path){std::error_code ec;auto key=fs::weakly_canonical(path,ec);return !seen.insert(ec?path:key).second;}),result.end());
     return result;
 }
-Json state() {auto result=config;result["enabled"]=enabled;return result;}
+Json state() {
+    auto result=config;
+    result["enabled"]=enabled && !checkingRenderer;
+    if(checkingRenderer)result["rendererCheck"]=std::string(WallpaperOrigin)+"/health/player.html?v="+std::to_string(healthGeneration);
+    return result;
+}
 Json listing() {
     Json items=Json::array();
     for(const auto& p:projects)items.push_back({{"id",p.id},{"title",p.title},{"type",p.type},
@@ -160,11 +206,18 @@ class Factory final:public CefSchemeHandlerFactory {
         std::unique_lock lock(guard);fs::path path;
         const auto url=request->GetURL().ToString();
         if(url.rfind(std::string(WallpaperOrigin)+"/",0)!=0)return new Resource(fs::path{});
-        if(!enabled)return new Resource(fs::path{});
         const auto generation=wallpaperGeneration.load();
         auto relative=url.substr(std::string(WallpaperOrigin).size()+1);relative=relative.substr(0,relative.find('?'));
-        if(relative=="renderer.js" || relative=="renderer.css")path=containedFile(assetPath,relative);
-        else if(relative.rfind("thumbnail/",0)==0) {
+        const auto serve=[&](const std::string& name)->CefRefPtr<CefResourceHandler>{
+            if(testing && !checkingRenderer)return new Resource(containedFile(assetPath,name),generation);
+            const auto found=installedAssets.find(name);
+            if(found==installedAssets.end())return new Resource(fs::path{});
+            return new Resource(Image{{},mime(fs::u8path(name)),0,0,found->second},generation);
+        };
+        if(checkingRenderer && relative=="health/player.html")return serve("player.html");
+        if((enabled || checkingRenderer) && (relative=="renderer.js" || relative=="renderer.css"))return serve(relative);
+        if(!enabled)return new Resource(fs::path{});
+        if(relative.rfind("thumbnail/",0)==0) {
             const auto id=relative.substr(10);for(const auto& p:projects)if(p.id==id)path=containedFile(p.directory,p.preview);
             lock.unlock();
             if(!path.empty())try{
@@ -176,7 +229,7 @@ class Factory final:public CefSchemeHandlerFactory {
             const auto slash=relative.find('/');const auto found=sessions.find(relative.substr(0,slash));
             if(found!=sessions.end() && slash!=std::string::npos) {
                 const auto name=relative.substr(slash+1);
-                if(name=="player.html")path=containedFile(assetPath,"player.html");
+                if(name=="player.html")return serve("player.html");
                 else if(name.rfind("assets/",0)==0)path=containedFile(found->second.directory,CefURIDecode(name.substr(7),false,static_cast<cef_uri_unescape_rule_t>(UU_SPACES|UU_URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS|UU_PATH_SEPARATORS)).ToString());
             }
         }
@@ -196,7 +249,18 @@ void initDynamicWallpaper(const fs::path& profile,const fs::path& assets,bool sm
     testing=smoke;fs::create_directories(profile);
     configPath=profile/L"dynamic-wallpaper.json";extensionPath=profile/L"extensions.json";assetPath=assets;
     auto saved=readProject(configPath);
-    try {enabled=loadExtensionPreferences(extensionPath,configPath,saved)["enabled"].value(WallpaperExtensionId,false);}
+    try {
+        if(!testing) {
+            try {selectPackage(Json::parse(officialWallpaperPackage("select")));}
+            catch(const std::exception&){packageMessage="无法验证已安装的动态壁纸扩展";}
+        }
+        auto prefs=loadExtensionPreferences(extensionPath,configPath,saved);
+        if(!testing && installedVersion.empty() && prefs["enabled"].value(WallpaperExtensionId,false)) {
+            prefs["enabled"][WallpaperExtensionId]=false;
+            saveExtensionJson(extensionPath,prefs);
+        }
+        enabled=(testing || !installedVersion.empty()) && prefs["enabled"].value(WallpaperExtensionId,false);
+    }
     catch(const std::exception&) {preferencesFailed=true;}
     if(saved.is_object() && saved.contains("selected") && saved.at("selected").is_string()
         && saved.contains("directories") && saved.at("directories").is_array()
@@ -219,9 +283,58 @@ musxi::LibraryReply extensionsCommand(const std::string& command,const std::stri
         }
         return {404,"未知扩展",{}};
     }
+    if(data["enabled"]==true && !testing && (installedVersion.empty() || checkingRenderer))return {409,"请先安装并验证动态壁纸扩展",{}};
     try {switchWallpaper(data["enabled"].get<bool>());}
     catch(const std::exception&) {return {500,"无法保存扩展偏好，请检查 extensions.json",{}};}
     return {0,{},extensionSnapshot().dump()};
+}
+musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
+    std::lock_guard operationLock(packageOperations);
+    if(testing)return {403,"测试档案禁止联网安装扩展",{}};
+    if(command=="extensions.webwallgl.loaded" || command=="extensions.webwallgl.failed") {
+        std::lock_guard lock(guard);
+        if(checkingRenderer && command=="extensions.webwallgl.failed") {
+            try{selectPackage(Json::parse(officialWallpaperPackage("rollback")));++wallpaperGeneration;sessions.clear();}
+            catch(const std::exception&){
+                try{switchWallpaper(false,true);officialWallpaperPackage("remove");}
+                catch(const std::exception&){}
+                checkingRenderer=false;enabled=false;installedVersion.clear();installedAssets.clear();sessions.clear();
+                packageMessage="动态壁纸扩展启动失败，请重新安装";++wallpaperGeneration;
+            }
+        }else checkingRenderer=false;
+        ++extensionRevision;
+        return {0,{},state().dump()};
+    }
+    try {
+        if(command=="extensions.webwallgl.download"){
+            const auto result=Json::parse(officialWallpaperPackage("download"));
+            std::lock_guard lock(guard);
+            if(installedVersion.empty()){
+                switchWallpaper(false,true);
+                selectPackage(Json::parse(officialWallpaperPackage("select")));
+            }else if(result.value("updated",false))pendingVersion=result.at("version").get<std::string>();
+            packageMessage=!pendingVersion.empty()?"重启播放器后应用更新":result.value("updated",false)?"安装完成":"已是最新版本";
+            ++extensionRevision;
+            return {0,{},state().dump()};
+        }
+        if(command=="extensions.webwallgl.remove"){
+            std::lock_guard lock(guard);
+            switchWallpaper(false);
+            officialWallpaperPackage("remove");
+            checkingRenderer=false;installedVersion.clear();pendingVersion.clear();installedAssets.clear();packageMessage.clear();
+            ++wallpaperGeneration;++extensionRevision;
+            return {0,{},state().dump()};
+        }
+    }catch(const std::exception& error){
+        const std::string_view reason=error.what();
+        if(reason=="wallpaper_signing_unavailable")return {503,"此构建尚未配置官方扩展签名公钥",{}};
+        if(reason=="wallpaper_network_unavailable" || reason=="extension_child_timeout")
+            return {503,"连接 GitHub Releases 超时或中断，请重试",{}};
+        if(reason=="wallpaper_release_unavailable")return {503,"GitHub Releases 上暂时找不到可下载的扩展包",{}};
+        if(reason=="requires_newer_host")return {409,"该版本的动态壁纸扩展需要更新播放器",{}};
+        return {500,"无法处理动态壁纸扩展，请检查网络或重试",{}};
+    }
+    return {404,"未知动态壁纸扩展操作",{}};
 }
 musxi::LibraryReply dynamicWallpaperCommand(const std::string& command,const std::string& params,void* owner) {
     try {
@@ -229,14 +342,29 @@ musxi::LibraryReply dynamicWallpaperCommand(const std::string& command,const std
         if(command=="dynamicWallpaper.addDirectory" && data.empty())directory=chooseDirectory(static_cast<HWND>(owner));
         std::unique_lock lock(guard);
         if(command=="dynamicWallpaper.getState" && data.empty())return {0,{},state().dump()};
+        if(testing && command=="dynamicWallpaper.testRendererCheck" && data.empty()) {
+            for(const auto* name:{"player.html","renderer.js","renderer.css"}){
+                std::ifstream input(containedFile(assetPath,name),std::ios::binary);
+                if(!input)return {500,"Missing renderer fixture",{}};
+                installedAssets[name].assign(std::istreambuf_iterator<char>(input),{});
+            }
+            checkingRenderer=true;
+            return {0,{},state().dump()};
+        }
+        if(testing && command=="dynamicWallpaper.finishRendererCheck" && data.empty()) {
+            checkingRenderer=false;
+            installedAssets.clear();
+            return {0,{},state().dump()};
+        }
         if(testing && command=="dynamicWallpaper.testFixtures" && data.empty()) {
-            auto next=config;next["directories"]=Json::array({utf8(assetPath.parent_path().parent_path()/L"dynamic-wallpaper-fixtures")});save(next);return {0,{},state().dump()};
+            auto next=config;next["directories"]=Json::array({utf8(assetPath.parent_path()/L"dynamic-wallpaper-fixtures")});save(next);return {0,{},state().dump()};
         }
         if(command=="dynamicWallpaper.setEnabled" && data.size()==1 && data.contains("enabled") && data.at("enabled").is_boolean()) {
+            if(data["enabled"]==true && !testing && (installedVersion.empty() || checkingRenderer))return {409,"请先安装并验证动态壁纸扩展",{}};
             switchWallpaper(data.at("enabled").get<bool>());
             return {0,{},state().dump()};
         }
-        if(!enabled)return {409,"请先启用动态壁纸扩展",{}};
+        if(!enabled || checkingRenderer)return {409,"请先启用动态壁纸扩展",{}};
         if(command=="dynamicWallpaper.setPlayback" && data.size()==2 && data.contains("fps") && data.at("fps").is_number_integer()
             && (data.at("fps")==30 || data.at("fps")==60) && data.contains("quality") && data.at("quality").is_string()
             && (data.at("quality")=="standard" || data.at("quality")=="high")) {

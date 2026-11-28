@@ -2,7 +2,7 @@ import { request, type CefTransport } from './transport.ts';
 import { NativeError } from './types.ts';
 export const wallpaperOrigin = 'https://wallpaper.musxi.invalid';
 export interface WallpaperPlayback { fps: 30 | 60; quality: 'standard' | 'high' }
-export interface DynamicWallpaperState extends WallpaperPlayback { enabled: boolean; selected: string; directories: string[] }
+export interface DynamicWallpaperState extends WallpaperPlayback { enabled: boolean; selected: string; directories: string[]; rendererCheck?: string }
 export interface WallpaperProject { id: string; title: string; type: 'scene' | 'video'; preview: string; selected: boolean; source?: string }
 export interface WallpaperSession { url: string; type: 'scene' | 'video'; file: string }
 export interface WallpaperScanReport { directory: string; count: number; invalid: number; unsupported: number; missing: number; error: string }
@@ -11,6 +11,9 @@ export function parseDynamicState(value: unknown): DynamicWallpaperState {
   const state = value as DynamicWallpaperState;
   if (!state || typeof state.enabled !== 'boolean' || typeof state.selected !== 'string' || !Array.isArray(state.directories)
     || !state.directories.every(value => typeof value === 'string')) throw new NativeError(502, '无效动态壁纸设置');
+  if (state.rendererCheck !== undefined && (typeof state.rendererCheck !== 'string'
+    || !/^https:\/\/wallpaper\.musxi\.invalid\/health\/player\.html\?v=\d+$/.test(state.rendererCheck)))
+    throw new NativeError(502, '无效壁纸渲染器检查地址');
   if (state.fps !== undefined && state.fps !== 30 && state.fps !== 60
     || state.quality !== undefined && state.quality !== 'standard' && state.quality !== 'high') throw new NativeError(502, '无效壁纸播放设置');
   return { ...state, fps: state.fps ?? 60, quality: state.quality ?? 'standard' };

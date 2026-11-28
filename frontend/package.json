@@ -8,7 +8,8 @@
     "dev": "vite",
     "ui:add": "npx shadcn@4.21.1 add",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build && vite build --config vite.wallpaper.config.ts",
+    "build": "npm run typecheck && vite build",
+    "build:wallpaper": "vite build --config vite.wallpaper.config.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "devDependencies": {

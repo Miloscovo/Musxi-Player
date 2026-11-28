@@ -14,6 +14,7 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_task.h"
 #include "dynamic_wallpaper.hpp"
+#include "extension_packages.hpp"
 
 namespace musxi::cef_adapter {
 namespace {
@@ -173,7 +174,12 @@ public:
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame> f,
                         CefRefPtr<CefRequest> request,bool,bool) override {
         CEF_REQUIRE_UI_THREAD();router_->OnBeforeBrowse(b,f);
-        if(!f->IsMain())return tray_ || lyrics_ || overlay_ || !wallpaperFrameUrl(request->GetURL().ToString());
+        if(!f->IsMain()) {
+            const auto url=request->GetURL().ToString();
+            const auto health=std::string(WallpaperOrigin)+"/health/player.html?v=";
+            return tray_ || lyrics_ || overlay_ || !(wallpaperFrameUrl(url)
+                || (url.starts_with(health) && url.size()>health.size() && url.find_first_not_of("0123456789",health.size())==std::string::npos));
+        }
         return request->GetURL().ToString()!=url_;
     }
     bool OnOpenURLFromTab(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,
@@ -220,6 +226,28 @@ public:
                     callback->Failure(403,"Command unavailable outside the main window");return true;
                 }
                 if(persistent){callback->Failure(400,"Persistent command not allowed");return true;}
+                if(command.rfind("extensions.webwallgl.",0)==0 && params.empty()){
+                    CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,callback]{
+                        const auto reply=wallpaperPackageCommand(command);
+                        CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
+                            if(reply.code)callback->Failure(reply.code,reply.message);
+                            else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                        }));
+                    }));
+                    return true;
+                }
+                if(command.rfind("extensions.packages.",0)==0){
+                    const auto selected=command=="extensions.packages.prepare" && params.empty()
+                        ?chooseExtensionPackage(testWindow_?testWindow_:window_):std::filesystem::path{};
+                    CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,params,selected,callback]{
+                        const auto reply=extensionPackageCommand(command,params.dump(),selected);
+                        CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
+                            if(reply.code)callback->Failure(reply.code,reply.message);
+                            else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                        }));
+                    }));
+                    return true;
+                }
                 const auto reply=extensionsCommand(command,params.dump());
                 if(reply.code)callback->Failure(reply.code,reply.message);
                 else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());

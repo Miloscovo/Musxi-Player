@@ -30,6 +30,7 @@
 #include "window_animation.hpp"
 #include "window_frame_rate.hpp"
 #include "dynamic_wallpaper.hpp"
+#include "extension_packages.hpp"
 #include "system_media.hpp"
 
 namespace {
@@ -611,7 +612,8 @@ int run(HINSTANCE instance,int show,void* sandbox) {
         if(ec || !std::filesystem::create_directory(wallpaperProfile,ec)){CefShutdown();return 2;}
     }
     musxi::cef_adapter::initWallpaper(wallpaperProfile,smoke);
-    musxi::cef_adapter::initDynamicWallpaper(wallpaperProfile,directory/L"ui-vue/wallpaper",smoke);
+    musxi::cef_adapter::initExtensionPackages(wallpaperProfile,directory);
+    musxi::cef_adapter::initDynamicWallpaper(wallpaperProfile,directory/L"webwallgl-smoke",smoke);
     musxi::HostHooks hooks{ready,tick,canClose,!smoke && !preview && !updateFixture,testApp,updateFixture};
     musxi::setHostHooks(hooks);
     const int result=musxi::runApplication(instance);

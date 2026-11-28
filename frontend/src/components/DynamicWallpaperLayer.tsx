@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { wallpaperOrigin } from '../native/dynamicWallpaper';
 import type { RunningWallpaper, DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import type { WallpaperPlayback } from '../native/dynamicWallpaper';
@@ -31,4 +31,25 @@ export default function DynamicWallpaperLayer({ wallpaper, compact }: { wallpape
     {[wallpaper.current, wallpaper.preview].filter((value): value is RunningWallpaper => !!value).map(value =>
       <WallpaperFrame key={value.url} value={value} playback={wallpaper.settings} running={running && (value === wallpaper.preview || !wallpaper.preview)} onStatus={wallpaper.status} />)}
   </div>;
+}
+
+export function WallpaperRendererCheck({ url, onCheck }: { url: string; onCheck: (loaded: boolean) => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const callback = useRef(onCheck);
+  callback.current = onCheck;
+  useLayoutEffect(() => {
+    function finish(loaded: boolean) {
+      window.removeEventListener('message', message);
+      clearTimeout(timeout);
+      callback.current(loaded);
+    }
+    function message(event: MessageEvent) {
+      if (event.origin === wallpaperOrigin && event.source === frame.current?.contentWindow
+        && event.data?.channel === 'musxi-wallpaper' && event.data.status === 'loaded') finish(true);
+    }
+    const timeout = setTimeout(() => finish(false), 15000);
+    window.addEventListener('message', message);
+    return () => { window.removeEventListener('message', message); clearTimeout(timeout); };
+  }, [url]);
+  return <iframe ref={frame} src={url} title="动态壁纸渲染器检查" hidden sandbox="allow-scripts allow-same-origin" />;
 }

@@ -28,12 +28,22 @@ target_include_directories(cef_bridge PRIVATE "${CEF_ROOT}")
 target_link_libraries(cef_bridge PRIVATE music_application libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32)
 
 # CEF is the application host; Core and Application remain C++17 targets.
-add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp)
-target_compile_definitions(cef_host PRIVATE MUSXI_VERSION="${PROJECT_VERSION}")
+add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt" official_webwallgl_key LIMIT_COUNT 1)
+set(MUSXI_WEBWALLGL_PUBLIC_KEY "${official_webwallgl_key}" CACHE STRING "Official WebWallGL P-256 public point as 128 hexadecimal digits")
+if(NOT MUSXI_WEBWALLGL_PUBLIC_KEY OR MUSXI_RELEASE_BUILD)
+  set(MUSXI_WEBWALLGL_PUBLIC_KEY "${official_webwallgl_key}")
+endif()
+string(LENGTH "${MUSXI_WEBWALLGL_PUBLIC_KEY}" webwallgl_key_length)
+if(MUSXI_WEBWALLGL_PUBLIC_KEY AND (NOT webwallgl_key_length EQUAL 128 OR NOT MUSXI_WEBWALLGL_PUBLIC_KEY MATCHES "^[0-9A-Fa-f]+$"))
+  message(FATAL_ERROR "MUSXI_WEBWALLGL_PUBLIC_KEY must be a P-256 public point in hex")
+endif()
+target_compile_definitions(cef_host PRIVATE MUSXI_VERSION="${PROJECT_VERSION}" MUSXI_WEBWALLGL_PUBLIC_KEY="${MUSXI_WEBWALLGL_PUBLIC_KEY}")
 musxi_standard(cef_host 20)
 SET_LIBRARY_TARGET_PROPERTIES(cef_host)
 target_include_directories(cef_host PRIVATE "${CEF_ROOT}")
-target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi windowsapp shcore crypt32)
+target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi windowsapp shcore crypt32 bcrypt)
 if(MUSXI_ENABLE_FFMPEG)
   target_compile_definitions(cef_host PRIVATE MUSXI_ENABLE_FFMPEG)
   add_custom_command(TARGET cef_host POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -72,11 +82,32 @@ if(MUSXI_BUILD_VUE_UI)
     VERBATIM)
   add_dependencies(cef_ui_assets vue_ui)
   add_custom_command(TARGET cef_ui_assets POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -f
+            "${CEF_TARGET_OUT_DIR}/ui-vue/wallpaper/player.html"
+            "${CEF_TARGET_OUT_DIR}/ui-vue/wallpaper/renderer.js"
+            "${CEF_TARGET_OUT_DIR}/ui-vue/wallpaper/renderer.css"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/frontend/dist" "${CEF_TARGET_OUT_DIR}/ui-vue")
 endif()
 add_dependencies(cef_host cef_ui_assets)
 if(BUILD_TESTING)
+  if(MUSXI_BUILD_VUE_UI)
+    add_custom_command(TARGET cef_ui_assets POST_BUILD
+      COMMAND "${MUSXI_NPM}" --prefix "${CMAKE_SOURCE_DIR}/frontend" run build:wallpaper
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/build/webwallgl-renderer" "${CEF_TARGET_OUT_DIR}/webwallgl-smoke")
+  endif()
+  add_executable(extension-sandbox-worker WIN32 "${PROJECT_SOURCE_DIR}/tests/extension-sandbox-worker.cpp")
+  musxi_standard(extension-sandbox-worker 20)
+  set_target_properties(extension-sandbox-worker PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_executable(extension-sandbox-test "${PROJECT_SOURCE_DIR}/tests/extension-sandbox.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/extension_sandbox.cpp")
+  musxi_standard(extension-sandbox-test 20)
+  target_compile_definitions(extension-sandbox-test PRIVATE NOMINMAX)
+  target_link_libraries(extension-sandbox-test PRIVATE bcrypt crypt32 userenv advapi32 ole32 ws2_32)
+  add_test(NAME extension-sandbox COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+    -File "${PROJECT_SOURCE_DIR}/tests/extension-sandbox.ps1"
+    -Worker "$<TARGET_FILE:extension-sandbox-worker>" -Probe "$<TARGET_FILE:extension-sandbox-test>")
+  set_tests_properties(extension-sandbox PROPERTIES TIMEOUT 60)
   add_executable(system-media-test "${PROJECT_SOURCE_DIR}/tests/system-media.cpp" system_media.cpp)
   musxi_standard(system-media-test 20)
   target_link_libraries(system-media-test PRIVATE windowsapp shcore shlwapi crypt32)
@@ -102,3 +133,7 @@ foreach(asset services runtime)
               "${CMAKE_SOURCE_DIR}/build/${asset}" "${CEF_TARGET_OUT_DIR}/${asset}")
   endif()
 endforeach()
+add_custom_command(TARGET cef_ui_assets POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/services"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/services/extension_packages.py"
+    "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py" "${CEF_TARGET_OUT_DIR}/services")

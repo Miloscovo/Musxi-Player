@@ -110,6 +110,8 @@ export function createDemoTransport(): CefTransport {
     if(command==='dynamicWallpaper.getState')return dynamicWallpaper;
     if(command==='dynamicWallpaper.setEnabled')return setWallpaperEnabled(p.enabled);
     if(command==='extensions.list')return extensionSnapshot();
+    if(command==='extensions.packages.list')return [];
+    if(command==='extensions.packages.prepare')return fail('请在 Windows 播放器中导入扩展包');
     if(command==='extensions.setEnabled') {
       if(p.id!==wallpaperExtensionId || typeof p.enabled!=='boolean')fail('无效扩展操作或参数',400);
       setWallpaperEnabled(p.enabled);

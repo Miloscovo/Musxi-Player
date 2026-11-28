@@ -24,7 +24,7 @@ import { useShortcuts } from './composables/useShortcuts';
 import { useWallpaper } from './composables/useWallpaper';
 import LiquidGlassSurface from './components/LiquidGlassSurface';
 import { useDynamicWallpaper } from './composables/useDynamicWallpaper';
-import DynamicWallpaperLayer from './components/DynamicWallpaperLayer';
+import DynamicWallpaperLayer, { WallpaperRendererCheck } from './components/DynamicWallpaperLayer';
 
 export default function App() {
   const shell = useWindow(); const library = useLibrary();
@@ -144,6 +144,8 @@ export default function App() {
     if ((event.target as Element).closest('button')) event.preventDefault();
   }}>
     {showWallpaper && <div className="app-wallpaper-layer" aria-hidden="true"><img src={wallpaper.image!.url} alt="" onError={wallpaper.imageFailed}/></div>}
+    {dynamicWallpaper.settings.rendererCheck && <WallpaperRendererCheck key={dynamicWallpaper.settings.rendererCheck}
+      url={dynamicWallpaper.settings.rendererCheck} onCheck={dynamicWallpaper.rendererChecked}/>}
     {dynamicWallpaper.settings.enabled && <DynamicWallpaperLayer wallpaper={dynamicWallpaper} compact={compact}/>}
     {shell.state.enabled && !compact && <div className="window-bar">
       <div className="window-buttons">

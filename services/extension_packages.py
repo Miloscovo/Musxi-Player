@@ -1,0 +1,308 @@
+"""Trusted local package manager. Package payloads are data until a runtime verifies them."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import uuid
+import zipfile
+
+MAX_ARCHIVE = 32 * 1024 * 1024
+MAX_FILE = 16 * 1024 * 1024
+MAX_TOTAL = 64 * 1024 * 1024
+MAX_ENTRIES = 512
+ID = re.compile(r"[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})+")
+KEY = re.compile(r"[0-9a-f]{32}")
+PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+RESERVED = re.compile(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", re.I)
+VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?", re.ASCII)
+LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
+
+
+class PackageError(Exception):
+    pass
+
+
+def require(condition, code="invalid_package"):
+    if not condition:
+        raise PackageError(code)
+
+
+def version_key(value):
+    match = VERSION.fullmatch(value) if isinstance(value, str) and len(value) <= 64 else None
+    require(match)
+    suffix = match[4].split(".") if match[4] else []
+    require(all(not part.isdigit() or part == "0" or part[0] != "0" for part in suffix))
+    return (*map(int, match.groups()[:3]), not suffix,
+            tuple((0, int(part)) if part.isdigit() else (1, part) for part in suffix))
+
+
+def package_id(value):
+    require(isinstance(value, str) and len(value) <= 95 and ID.fullmatch(value)
+            and not value.startswith("musxi."), "invalid_extension_id")
+    return value
+
+
+def file_path(value):
+    require(isinstance(value, str) and len(value) <= 120)
+    parts = value.split("/")
+    require(all(PART.fullmatch(part) and not part.endswith(".") and not RESERVED.fullmatch(part.split(".")[0])
+                for part in parts))
+    return value
+
+
+def strict_json(raw):
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result)
+            result[key] = value
+        return result
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=object_pairs,
+                      parse_constant=lambda _: require(False))
+
+
+def manifest_data(raw, host_version):
+    data = strict_json(raw)
+    require(isinstance(data, dict) and type(data.get("schemaVersion")) is int and data["schemaVersion"] == 1)
+    package_id(data.get("id"))
+    version_key(data.get("version"))
+    require(version_key(data.get("minHostVersion")) <= version_key(host_version), "requires_newer_host")
+    name = data.get("name")
+    require(isinstance(name, str) and 0 < len(name.strip()) <= 100 and all(c.isprintable() for c in name))
+    permissions = data.get("permissions")
+    require(isinstance(permissions, list) and len(permissions) <= 24
+            and all(isinstance(p, str) and LABEL.fullmatch(p) for p in permissions)
+            and len(set(permissions)) == len(permissions))
+    files = data.get("files")
+    require(isinstance(files, list) and 0 < len(files) < MAX_ENTRIES)
+    declared = {}
+    for item in files:
+        require(isinstance(item, dict))
+        path = file_path(item.get("path"))
+        require(path.lower() not in {"manifest.json", "manifest.sig"}
+                and path.lower() not in declared and type(item.get("size")) is int
+                and 0 <= item["size"] <= MAX_FILE and isinstance(item.get("sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", item["sha256"]))
+        declared[path.lower()] = item
+    points = data.get("points")
+    require(isinstance(points, list) and len(points) <= 16)
+    for point in points:
+        require(isinstance(point, dict) and isinstance(point.get("type"), str) and LABEL.fullmatch(point["type"])
+                and type(point.get("version")) is int and 0 < point["version"] <= 65535)
+        entry = file_path(point.get("entry"))
+        require(entry.lower() in declared and declared[entry.lower()]["path"] == entry)
+    require(sum(item["size"] for item in files) <= MAX_TOTAL, "package_too_large")
+    return data, declared
+
+
+def unpack(source, destination, host_version):
+    with source.open("rb") as archive:
+        require(os.fstat(archive.fileno()).st_size <= MAX_ARCHIVE, "package_too_large")
+        with zipfile.ZipFile(archive) as package:
+            entries = package.infolist()
+            require(0 < len(entries) <= MAX_ENTRIES)
+            paths = {}
+            spellings = {}
+            for info in entries:
+                require(info.orig_filename == info.filename and not info.is_dir()
+                        and not info.flag_bits & 1 and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+                        and not info.external_attr & 0x410 and info.file_size <= MAX_FILE)
+                name = file_path(info.filename)
+                require(name.lower() not in paths)
+                paths[name.lower()] = info
+                parts = name.split("/")
+                for index in range(1, len(parts) + 1):
+                    prefix = "/".join(parts[:index])
+                    require(spellings.setdefault(prefix.lower(), prefix) == prefix)
+            require(all("/".join(name.split("/")[:i]) not in paths
+                        for name in paths for i in range(1, len(name.split("/")))))
+            manifest = paths.get("manifest.json")
+            require(manifest is not None and manifest.filename == "manifest.json" and manifest.file_size <= 64 * 1024)
+            raw = package.read(manifest)
+            data, declared = manifest_data(raw, host_version)
+            signature = paths.get("manifest.sig")
+            if signature:
+                require(signature.filename == "manifest.sig" and 0 < signature.file_size <= 4096)
+            require(set(paths) - {"manifest.json", "manifest.sig"} == set(declared))
+            for folded, item in declared.items():
+                info = paths[folded]
+                require(info.filename == item["path"] and info.file_size == item["size"])
+                target = destination / item["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256()
+                size = 0
+                with package.open(info) as stream, target.open("xb") as output:
+                    while block := stream.read(64 * 1024):
+                        size += len(block)
+                        require(size <= item["size"])
+                        digest.update(block)
+                        output.write(block)
+                require(size == item["size"] and digest.hexdigest() == item["sha256"], "digest_mismatch")
+            (destination / "manifest.json").write_bytes(raw)
+            if signature:
+                (destination / "manifest.sig").write_bytes(package.read(signature))
+            return data, hashlib.sha256(raw).hexdigest()
+
+
+def no_reparse(path):
+    try:
+        attrs = path.lstat().st_file_attributes if os.name == "nt" else 0
+    except FileNotFoundError:
+        return path
+    require(not attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT and not path.is_symlink(), "storage_conflict")
+    return path
+
+
+def atomic_json(path, value):
+    temp = path.with_name(uuid.uuid4().hex + ".tmp")
+    try:
+        with temp.open("x", encoding="utf-8") as out:
+            json.dump(value, out, ensure_ascii=False, separators=(",", ":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, root, version):
+        self.root = no_reparse(root)
+        self.version = version
+        self.stage = no_reparse(root / "staging")
+        self.versions = no_reparse(root / "versions")
+        self.registry = no_reparse(root / "registry.json")
+        self.active = self.read(self.registry) if self.registry.exists() else {}
+        require(isinstance(self.active, dict) and len(self.active) <= 128, "storage_conflict")
+        for id_, record in self.active.items():
+            package_id(id_)
+            require(isinstance(record, dict) and isinstance(record.get("active"), dict), "storage_conflict")
+            for item in (record["active"], record.get("previous")):
+                if item is not None:
+                    require(isinstance(item, dict) and item.get("id") == id_, "storage_conflict")
+                    self.location(self.versions, item.get("key"))
+
+    def read(self, path):
+        path = no_reparse(path)
+        require(path.stat().st_size <= 1024 * 1024, "storage_conflict")
+        return strict_json(path.read_bytes())
+
+    def location(self, parent, key):
+        require(isinstance(key, str) and KEY.fullmatch(key), "package_not_found")
+        return no_reparse(parent / key)
+
+    def clean(self, parent, keep=()):
+        if parent.exists():
+            for path in parent.iterdir():
+                if KEY.fullmatch(path.name) and path.name not in keep:
+                    shutil.rmtree(no_reparse(path))
+
+    def snapshot(self):
+        def summary(item):
+            return {key: item[key] for key in ("id", "name", "version", "permissions")} | {"source": "unverified"}
+        return [{"package": summary(record["active"]), "previous": record.get("previous", {}).get("version")}
+                for _, record in sorted(self.active.items())]
+
+    def prepare(self, source):
+        self.stage.mkdir(parents=True, exist_ok=True)
+        self.clean(self.stage)
+        ticket = uuid.uuid4().hex
+        path = self.location(self.stage, ticket)
+        path.mkdir()
+        try:
+            data, digest = unpack(no_reparse(source), path / "payload", self.version)
+            item = {key: data[key] for key in ("id", "name", "version", "permissions")}
+            item.update(key=ticket, digest=digest)
+            old = self.active.get(item["id"], {}).get("active")
+            if old and old["version"] == item["version"]:
+                require(old["digest"] == digest, "version_conflict")
+            atomic_json(path / "record.json", item)
+            return {"ticket": ticket, "package": {k: v for k, v in item.items() if k not in ("key", "digest")}
+                    | {"source": "unverified"}, "current": old["version"] if old else None,
+                    "downgrade": bool(old and version_key(item["version"]) < version_key(old["version"])),
+                    "addedPermissions": sorted(set(item["permissions"]) - set(old["permissions"] if old else []))}
+        except Exception:
+            shutil.rmtree(path, ignore_errors=True)
+            raise
+
+    def collect_versions(self):
+        referenced = {item["key"] for record in self.active.values() for item in record.values()}
+        self.clean(self.versions, referenced)
+
+    def install(self, ticket, repair=False):
+        stage = self.location(self.stage, ticket)
+        item = self.read(stage / "record.json")
+        id_ = package_id(item["id"])
+        require(item["key"] == ticket, "storage_conflict")
+        old = self.active.get(id_, {}).get("active")
+        if old and old["version"] == item["version"]:
+            require(old["digest"] == item["digest"], "version_conflict")
+            if not repair:
+                shutil.rmtree(stage)
+                return
+        require(old or len(self.active) < 128, "package_limit")
+        self.versions.mkdir(exist_ok=True)
+        os.rename(no_reparse(stage / "payload"), self.location(self.versions, ticket))
+        previous = self.active.get(id_, {}).get("previous") if repair else old
+        self.active[id_] = {"active": item}
+        if previous:
+            self.active[id_]["previous"] = previous
+        atomic_json(self.registry, self.active)
+        self.clean(self.stage)
+        self.collect_versions()
+
+    def change(self, operation, id_, keep_data=True):
+        record = self.active.get(package_id(id_))
+        require(record is not None, "package_not_found")
+        if operation == "rollback":
+            require("previous" in record, "package_not_found")
+            record["active"], record["previous"] = record["previous"], record["active"]
+            require(self.location(self.versions, record["active"]["key"]).is_dir(), "package_not_found")
+        else:
+            del self.active[id_]
+        atomic_json(self.registry, self.active)
+        if operation == "remove" and not keep_data:
+            path = no_reparse(no_reparse(self.root / "data") / id_)
+            if path.exists():
+                shutil.rmtree(path)
+        self.collect_versions()
+
+
+def main():
+    request = strict_json(sys.stdin.buffer.readline(32768))
+    if "officialWallpaper" in request:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        sys.modules["extension_packages"] = sys.modules[__name__]
+        from webwallgl_package import command
+        return command(Path(sys.argv[1]), sys.argv[2], request)
+    store = Store(Path(sys.argv[1]), sys.argv[2])
+    operation = request["operation"]
+    if operation == "prepare":
+        return store.prepare(Path(request["source"]))
+    if operation == "cleanup":
+        store.clean(store.stage)
+        store.collect_versions()
+    elif operation == "cancel":
+        shutil.rmtree(store.location(store.stage, request["ticket"]), ignore_errors=True)
+    elif operation == "install":
+        store.install(request["ticket"])
+    elif operation in ("rollback", "remove"):
+        store.change(operation, request["id"], request.get("keepData", True))
+    else:
+        require(operation == "list", "invalid_operation")
+    return store.snapshot()
+
+
+if __name__ == "__main__":
+    try:
+        reply = {"ok": True, "result": main()}
+    except PackageError as error:
+        reply = {"ok": False, "error": str(error)}
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, zipfile.BadZipFile):
+        reply = {"ok": False, "error": "package_or_storage_error"}
+    sys.stdout.buffer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")

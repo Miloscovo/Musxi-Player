@@ -49,6 +49,9 @@ Source: "..\build\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion rec
 Source: "..\services\bridge.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\kugou-audio.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\multi-platform.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\music-providers.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\extension_packages.py"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\webwallgl_package.py"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\netease.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\lyrics.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\lyrics-result.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
@@ -63,6 +66,7 @@ Source: "..\build\services\node_modules\*"; DestDir: "{app}\services\node_module
 Source: "..\build\services\vendor\*"; DestDir: "{app}\services\vendor"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".git\*,.env,.env.*,*.log"
 
 [InstallDelete]
+Type: filesandordirs; Name: "{app}\ui-vue\wallpaper"
 Type: files; Name: "{app}\d3dcompiler_47.dll"
 
 [Icons]
