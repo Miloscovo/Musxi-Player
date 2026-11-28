@@ -2,13 +2,15 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {MultiPlatform}=require('./multi-platform.cjs');
 const {providers,platforms,createAdapter}=require('./music-providers.cjs');
-const {Adapter}=require('./bridge.cjs');
+const bridge=require('./bridge.cjs');
 const {NeteaseAdapter}=require('./netease.cjs');
 const {QQAdapter}=require('./qq.cjs');
 
-test('built-in provider IDs map to the intended adapters with independent instances',()=>{
+test('built-in provider IDs map to the intended adapters with independent instances',t=>{
+  // The live KuGou transport loads vendor files staged by the desktop build.
+  t.mock.method(bridge,'liveCaller',()=>()=>{throw Error('Provider construction must not call KuGou');});
   assert.deepEqual(platforms,['kugou','netease','qq']);
-  const adapters={kugou:Adapter,netease:NeteaseAdapter,qq:QQAdapter};
+  const adapters={kugou:bridge.Adapter,netease:NeteaseAdapter,qq:QQAdapter};
   for(const platform of platforms) {
     assert.equal(providers[platform].id,'musxi.'+platform);
     assert.equal(providers[platform].platform,platform);
