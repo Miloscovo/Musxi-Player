@@ -93,8 +93,10 @@ add_dependencies(cef_host cef_ui_assets)
 if(BUILD_TESTING)
   if(MUSXI_BUILD_VUE_UI)
     add_custom_command(TARGET cef_ui_assets POST_BUILD
-      COMMAND "${MUSXI_NPM}" --prefix "${CMAKE_SOURCE_DIR}/frontend" run build:wallpaper
-      COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/build/webwallgl-renderer" "${CEF_TARGET_OUT_DIR}/webwallgl-smoke")
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/webwallgl-smoke"
+      COMMAND ${CMAKE_COMMAND} -E chdir "${CEF_TARGET_OUT_DIR}/webwallgl-smoke"
+              ${CMAKE_COMMAND} -E tar xf "${CMAKE_SOURCE_DIR}/tests/fixtures/dynamic-wallpaper-v1.0.0.zip"
+              player.html renderer.css renderer.js)
   endif()
   add_executable(extension-sandbox-worker WIN32 "${PROJECT_SOURCE_DIR}/tests/extension-sandbox-worker.cpp")
   musxi_standard(extension-sandbox-worker 20)

@@ -825,7 +825,9 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .wallpaper-extension-icon { width:52px; height:52px; object-fit:contain }
 .wallpaper-extension h2 { margin:0 0 6px }
 .wallpaper-extension p { margin:0; color:var(--muted); opacity:1 }
-.wallpaper-extension-status { grid-column:1/3 }
+.wallpaper-extension-status { grid-column:1/-1 }
+.wallpaper-extension-actions { grid-column:1/-1; display:flex; align-items:center; gap:12px }
+.wallpaper-extension-actions > :last-child { margin-inline-start:auto }
 .wallpaper-extension-card>.appearance-switch { justify-self:end }
 .wallpaper-manager-heading { display:flex; align-items:center; gap:12px; margin-bottom:24px }
 .wallpaper-manager-heading>img { width:32px; height:32px; object-fit:contain }

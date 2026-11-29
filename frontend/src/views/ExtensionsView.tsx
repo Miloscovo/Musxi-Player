@@ -45,6 +45,9 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
   const missing = official && !entry.installed;
   const checking = !!wp.settings.rendererCheck;
   const transitioning = entry?.state === 'starting' || entry?.state === 'stopping';
+  const status = checking ? '正在检查渲染器…' : missing ? wp.busy ? '正在下载并安装…' : '未安装' : entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json'
+    : entry?.state === 'stopping' ? '正在释放壁纸资源…' : entry?.state === 'starting' ? '正在启动壁纸…'
+    : !wp.loaded ? '正在读取设置…' : wp.busy ? '正在读取资源…' : !wp.settings.enabled ? '未启用' : wp.preview ? wp.preview.ready ? '正在预览壁纸' : '正在加载壁纸…' : wp.current?.ready ? null : '已启用 · 等待选择壁纸';
   const chosen = wp.items.find(item => item.id === selected) ?? wp.items.find(item => item.selected);
   const items = wp.items.filter(item => item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const error = wp.error && <div className="wallpaper-error"><p role="alert">{wp.error}</p>
@@ -107,16 +110,16 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
       {!missing && (official && !wp.settings.enabled
         ? <Button disabled={!wp.loaded || wp.busy || checking} onClick={() => void wp.setEnabled(true)}>启用</Button>
         : toggle)}
-      <p className="wallpaper-extension-status" role="status">{checking ? '正在检查渲染器…' : missing ? wp.busy ? '正在下载并安装…' : '未安装' : entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json'
-        : entry?.state === 'stopping' ? '正在释放壁纸资源…' : entry?.state === 'starting' ? '正在启动壁纸…'
-        : !wp.loaded ? '正在读取设置…' : wp.busy ? '正在读取资源…' : !wp.settings.enabled ? '未启用' : wp.preview ? wp.preview.ready ? '正在预览壁纸' : '正在加载壁纸…' : wp.current?.ready ? '已启用 · 已应用壁纸' : '已启用 · 等待选择壁纸'}</p>
-      {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
-        : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
-      {official && entry.installed && <div className="wallpaper-dialog-actions">
-        <Button variant="secondary" disabled={wp.busy || checking || !!entry.pendingVersion} onClick={() => void wp.packageAction('download')}>更新</Button>
-        <Button variant="ghost" disabled={wp.busy || checking} onClick={() => void wp.packageAction('remove')}>卸载</Button>
-      </div>}
-      {entry?.packageMessage && <p className="wallpaper-extension-status" role="status">{entry.packageMessage}</p>}
+      {status && <p className="wallpaper-extension-status" role="status">{status}</p>}
+      <div className="wallpaper-extension-actions">
+        {official && entry.installed && <>
+          <Button variant="secondary" disabled={wp.busy || checking || !!entry.pendingVersion} onClick={() => void wp.packageAction('download')}>更新</Button>
+          <Button variant="ghost" disabled={wp.busy || checking} onClick={() => void wp.packageAction('remove')}>卸载</Button>
+        </>}
+        {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
+          : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
+      </div>
+      {entry?.packageMessage && entry.packageMessage !== '安装完成' && <p className="wallpaper-extension-status" role="status">{entry.packageMessage}</p>}
     </div>}
     {readError && <div className="wallpaper-error"><p role="alert">无法读取扩展状态</p>
       <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试</Button></div>}

@@ -19,12 +19,20 @@ class ExtensionPackagesTest(unittest.TestCase):
         for response in (truncated, complete):
             response.headers = {"Content-Length": "11"}
         opener = Mock()
-        opener.open.side_effect = [truncated, complete]
+        opener.open.side_effect = [io.BytesIO(b"dynamic-wallpaper-v1.0.0\n"), truncated, complete]
         with tempfile.TemporaryDirectory() as temp, patch("urllib.request.build_opener", return_value=opener):
             archive = Path(temp) / "webwallgl.zip"
-            download_release(archive)
+            self.assertEqual(download_release(archive), "1.0.0")
             self.assertEqual(archive.read_bytes(), b"fixture ZIP")
-        self.assertEqual(opener.open.call_count, 2)
+        self.assertEqual(opener.open.call_count, 3)
+        self.assertTrue(opener.open.call_args.args[0].endswith("/releases/download/dynamic-wallpaper-v1.0.0/webwallgl.zip"))
+
+    def test_reject_other_plugin_tag(self):
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(b"other-v1.0.0")
+            with self.assertRaisesRegex(PackageError, "wallpaper_release_unavailable"):
+                download_release(Path("unused"))
+            build.return_value.open.assert_called_once()
 
     def archive(self, root, version="1.0.0", extra=None, digest=None):
         file = root / "extension.zip"
