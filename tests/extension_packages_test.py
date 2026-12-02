@@ -10,10 +10,19 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 from extension_packages import PackageError, Store
-from webwallgl_package import download_release
+from webwallgl_package import PACKAGE_ID, command, download_release
 
 
 class ExtensionPackagesTest(unittest.TestCase):
+    def test_wallpaper_check_only_reads_version_pointer(self):
+        for latest, expected in (("1.10.0", True), ("1.9.0", False), ("1.8.9", False)):
+            with self.subTest(latest=latest), patch("webwallgl_package.Store") as store, patch("urllib.request.build_opener") as opener:
+                store.return_value.active = {PACKAGE_ID: {"active": {"version": "1.9.0"}}}
+                opener.return_value.open.return_value = io.BytesIO(f"dynamic-wallpaper-v{latest}".encode())
+                self.assertIs(command(None, "1.0.0", {"operation": "check", "public": ""}), expected)
+                opener.return_value.open.assert_called_once()
+                self.assertTrue(opener.return_value.open.call_args.args[0].endswith("/latest-stable.txt"))
+
     def test_wallpaper_download_restarts_after_truncated_response(self):
         truncated, complete = io.BytesIO(b"partial"), io.BytesIO(b"fixture ZIP")
         for response in (truncated, complete):

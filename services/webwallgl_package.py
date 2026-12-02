@@ -69,19 +69,23 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def release_tag(opener):
+    pointer = f"https://raw.githubusercontent.com/{REPOSITORY}/main/plugins/dynamic-wallpaper/latest-stable.txt"
+    with opener.open(pointer, timeout=5) as response:
+        raw = response.read(65)
+    require(len(raw) <= 64 and re.fullmatch(
+        rb"dynamic-wallpaper-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\r?\n?", raw
+    ), "wallpaper_release_unavailable")
+    return raw.decode("ascii").strip()
+
+
 def download_release(archive):
     opener = urllib.request.build_opener(ReleaseRedirect())
-    pointer = f"https://raw.githubusercontent.com/{REPOSITORY}/main/plugins/dynamic-wallpaper/latest-stable.txt"
     tag = None
     for attempt in range(2):
         try:
             if tag is None:
-                with opener.open(pointer, timeout=5) as response:
-                    raw = response.read(65)
-                require(len(raw) <= 64 and re.fullmatch(
-                    rb"dynamic-wallpaper-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\r?\n?", raw
-                ), "wallpaper_release_unavailable")
-                tag = raw.decode("ascii").strip()
+                tag = release_tag(opener)
             url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/webwallgl.zip"
             with opener.open(url, timeout=5) as incoming, archive.open("wb") as output:
                 size = 0
@@ -106,6 +110,12 @@ def command(root, version, request):
     action, public = request["operation"], request["public"]
     store = Store(root, version)
     record = store.active.get(PACKAGE_ID)
+
+    if action == "check":
+        if not record:
+            return False
+        latest = release_tag(urllib.request.build_opener(ReleaseRedirect())).removeprefix("dynamic-wallpaper-v")
+        return version_key(latest) > version_key(record["active"]["version"])
 
     def restore(result):
         store.active[PACKAGE_ID] = {"active": record["previous"]}

@@ -118,7 +118,7 @@ public:
         ResumeThread(pi.hThread);
         CloseHandle(pi.hThread); process = pi.hProcess; return true;
     }
-    Json call(const Json& request,ULONGLONG timeoutMs=120000) {
+    Json call(const Json& request,ULONGLONG timeoutMs=120000,DWORD pollMs=30) {
         try {
             auto line = request.dump() + "\n"; DWORD wrote = 0;
             if (stopping || !WriteFile(input, line.data(), (DWORD)line.size(), &wrote, nullptr) || wrote != line.size()) throw std::runtime_error("pipe");
@@ -137,7 +137,7 @@ public:
                 } else {
                     auto handle = process.load();
                     if (!handle || WaitForSingleObject(handle, 0) == WAIT_OBJECT_0) throw std::runtime_error("exit");
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
                 }
             }
             return {{"ok", false}, {"error", "请求超时，请退出账号连接后重试"}, {"fatal", true}, {"reason", "timeout"}};

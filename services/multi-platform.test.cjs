@@ -277,19 +277,74 @@ test('new preparation and logout remove only unclaimed cache files; invalid toke
 });
 test('cancelled QQ authorization is allowed to settle before a foreground request reuses its response slot',async t=>{
   const {dir,url}=await audioFixture(t),{manager,adapters}=fixture();
+  const qq=new QQAdapter();adapters.qq=qq;
   let release,entered;const gate=new Promise(resolve=>release=resolve),started=new Promise(resolve=>entered=resolve);let calls=0;
-  adapters.qq.run=async request=>{
-    assert.equal(!!adapters.qq.pending,false,'No concurrent QQ pipe request');
-    adapters.qq.pending=true;calls++;entered();
+  qq.send=async request=>{
+    calls++;entered();
     if(calls===1)await gate;
-    adapters.qq.pending=false;return {url,track:{id:request.id},quality:'128'};
+    return {url,track:{id:request.id},quality:'128'};
   };
   await manager.run({op:'audio_prepare',token:'qq',id:'qq:one',cacheDir:dir});await started;
   const job=manager.preparing;await manager.run({op:'audio_cancel',token:'qq'});
   const foreground=manager.run({op:'audio',id:'qq:two'});
   assert.equal(job.controller.signal.aborted,true);assert.equal(calls,1);
+  adapters.netease.run=async request=>({url,track:{id:request.id},quality:'128'});
+  const other=await manager.run({op:'audio',id:'netease:three'});
+  assert.equal(other.track.id,'netease:three','The QQ response slot blocked another platform');
   release();const result=await foreground;await job.promise;
   assert.equal(result.track.id,'qq:two');assert.equal(calls,2);await manager.close();
+});
+test('a new foreground selection completes before a superseded slow selection',async t=>{
+  const {dir,fs}=await audioFixture(t),{manager,adapters}=fixture();
+  let release,enter;const gate=new Promise(resolve=>{release=resolve;});
+  const entered=new Promise(resolve=>{enter=resolve;});
+  const files={slow:require('node:path').join(dir,'slow.mp3'),fast:require('node:path').join(dir,'fast.mp3')};
+  t.after(()=>release());
+  adapters.kugou.run=async request=>{
+    if(request.id==='slow'){enter(request.signal);await gate;}
+    await fs.writeFile(files[request.id],'fixture');
+    return {path:files[request.id],track:{id:request.id,platform:'kugou'},quality:request.quality};
+  };
+  const start=id=>manager.run({op:'audio_start',token:id,id,cacheDir:dir,defaultQuality:'320'});
+  const status=id=>manager.run({op:'audio_result',token:id});
+  assert.equal((await start('slow')).status,'pending');
+  const staleSignal=await entered;
+  assert.equal((await start('fast')).status,'pending');
+  assert.equal(staleSignal.aborted,true);
+  const waitForReady=async()=>{
+    for(let i=0;i<100;i++){
+      const result=await status('fast');if(result.status!=='pending')return result;
+      await new Promise(resolve=>setTimeout(resolve,5));
+    }
+    assert.fail('The slow selection blocked the fast selection');
+  };
+  const fast=await waitForReady();
+  assert.equal(fast.status,'ready');
+  assert.equal(fast.data.quality,'320');
+  assert.equal(fast.data.track.id,'fast');
+  assert.equal((await status('slow')).status,'cancelled');
+  assert.equal((await status('fast')).status,'cancelled','File ownership can transfer only once');
+  release();await manager.close();
+  assert.deepEqual(await fs.readdir(dir),['fast.mp3'],'The stale file survived or the claimed file was removed');
+});
+test('cancelling an unclaimed streaming result closes the download and removes its cache',async t=>{
+  const {cacheAudio}=require('./netease.cjs');
+  let closeResponse;
+  const responseClosed=new Promise(resolve=>{closeResponse=resolve;});
+  const {dir,fs,url}=await audioFixture(t,(_request,response)=>{
+    response.writeHead(200,{'Content-Length':4096});
+    const prefix=Buffer.alloc(256);prefix.write('ID3');
+    response.write(prefix);response.on('close',closeResponse);
+  });
+  const {manager,adapters}=fixture();
+  adapters.kugou.run=request=>cacheAudio(url,{id:request.id},request.quality,dir,request.signal,true);
+  await manager.run({op:'audio_start',token:'stream',id:'song',cacheDir:dir,defaultQuality:'128'});
+  await Promise.all(manager.playbackTasks);
+  assert.equal(manager.playback.status,'ready');
+  await manager.run({op:'audio_job_cancel',token:'stream'});
+  await manager.close();await responseClosed;
+  assert.deepEqual(await fs.readdir(dir),[]);
+  assert.equal((await manager.run({op:'audio_result',token:'stream'})).status,'cancelled');
 });
 test('failed audio preparation reports a public failure and leaves normal audio requests usable',async()=>{
   const {manager,adapters}=fixture();let failed=true;
@@ -612,4 +667,60 @@ test('avatar downloads start independently of slow memberships while QQ commands
     await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Avatar waited for membership')),1000)})]);
   } finally {clearTimeout(timer);releaseMembership();}
   const result=await task;assert.equal(pictures.length,2);assert.ok(result.accounts.filter(a=>a.connected).every(a=>a.avatar&&a.membership.name==='VIP'));
+});
+
+test('discovery separates sections, coalesces reads, and invalidates songs at day and account changes',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date(2026,10,29,18)});
+  const calls=[];
+  const manager=new MultiPlatform({qq:{async run(request){
+    calls.push(request.op);
+    if(request.op==='logout')return {connected:false};
+    return {rows:[{id:request.op,name:request.op}]};
+  }}});
+  const request=(kind,token='first')=>manager.run({op:'discovery',kind,token,platform:'qq'});
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(request('songs'),/登录/);
+  assert.equal((await request('playlists')).status,'pending');
+  manager.accounts.qq={connected:true,profile:{id:'first-user'}};
+  assert.equal((await request('songs')).status,'pending');
+  await settle();
+  assert.equal((await request('songs','revisit')).rows[0].id,'discovery_songs');
+  assert.equal(calls.filter(op=>op==='discovery_songs').length,1);
+  t.mock.timers.tick(24*60*60*1000);
+  assert.equal((await request('songs','tomorrow')).status,'pending');
+  await settle();
+  assert.equal(calls.filter(op=>op==='discovery_songs').length,2);
+  await manager.run({op:'logout',platform:'qq'});
+  manager.accounts.qq={connected:true,profile:{id:'second-user'}};
+  assert.equal((await request('songs','second')).rows.length,0);
+  await settle();
+  assert.equal(calls.filter(op=>op==='discovery_songs').length,3);
+});
+
+test('QQ discovery waits for a fresh poll instead of queueing behind other commands',async t=>{
+  const adapter=new QQAdapter(),calls=[];
+  let finishRecommendation;
+  const recommendation=new Promise(resolve=>{finishRecommendation=resolve;});
+  t.mock.method(adapter,'send',async request=>{
+    calls.push(request.op);
+    if(request.op==='discovery_playlists')return recommendation;
+    if(request.op==='discovery_songs')return {rows:[]};
+    return {tracks:[],total:0,hasMore:false};
+  });
+  const manager=new MultiPlatform({qq:adapter});
+  manager.accounts.qq={connected:true,profile:{id:'fixture'}};
+  const discover=(kind,token)=>manager.run({op:'discovery',platform:'qq',kind,token});
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await discover('playlists','first-view');
+  assert.equal((await discover('songs','first-view')).status,'pending');
+  const search=adapter.run({op:'search',keywords:'fixture',page:1});
+  finishRecommendation({rows:[]});
+  await search;
+  await settle();
+  assert.deepEqual(calls,['discovery_playlists','search'],'unmounted discovery queued unwanted QQ work');
+
+  assert.equal((await discover('songs','second-view')).status,'pending');
+  await settle();
+  assert.equal((await discover('songs','second-view')).status,'completed');
+  assert.deepEqual(calls,['discovery_playlists','search','discovery_songs']);
 });

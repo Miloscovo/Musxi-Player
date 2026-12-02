@@ -116,10 +116,12 @@ export default function App() {
     player: { text: error, error: true },
     playback: { text: playbackMessage, error: state?.phase === 'failed' },
     window: { text: shell.error || desktop.error || overlay.error || shortcuts.error, error: true },
+    extension: { text: dynamicWallpaper.extensionNotice, error: true },
+    extensionUpdate: dynamicWallpaper.updateNotice,
     wallpaper: { text:dynamicWallpaper.error || wallpaper.error,error:true },
     connection: { text: connected ? '' : '正在连接…' },
     updates: updates.message,
-  }), [updates.message, library.error, operation?.status, operation?.error, operation?.id, notice, error, playbackMessage, state?.phase, shell.error, desktop.error, overlay.error, shortcuts.error, wallpaper.error, dynamicWallpaper.error, connected, actionNotice]);
+  }), [updates.message, library.error, operation?.status, operation?.error, operation?.id, notice, error, playbackMessage, state?.phase, shell.error, desktop.error, overlay.error, shortcuts.error, wallpaper.error, dynamicWallpaper.error, dynamicWallpaper.extensionNotice, dynamicWallpaper.updateNotice, connected, actionNotice]);
   useEffect(() => {
     const seekElement = seekInput.current; const volumeElement = volumeInput.current;
     async function seekChanged() {

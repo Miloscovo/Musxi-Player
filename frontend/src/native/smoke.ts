@@ -50,7 +50,13 @@ export async function verifyOtherSongLoading(library: ReturnType<typeof useLibra
   let state:typeof library.state=null;
   let searchState:typeof library.state=null;
   let searchId=0;
-  const render=()=>root.render(createElement(SmokeLibraryView,{library:{...library,state,pending:false,search:async()=>{
+  let discoveryReady = false;
+  const discoveryRows = Array.from({length:23}, (_, i) => ({
+    id:String(i), name:'Fixture song', artist:'Fixture', cover:'', duration:1000, count:0, editable:false
+  }));
+  const render=()=>root.render(createElement(SmokeLibraryView,{library:{...library,state,pending:false,
+    discover:async (_, kind) => ({status: discoveryReady ? 'completed' : 'pending',
+      rows: discoveryReady && kind === 'songs' ? discoveryRows : []}), search:async()=>{
     searchState={...original,busy:false,playlistId:'musxi:local',search:[],keywords:'',operation:{...original.operation,id:`search-${++searchId}`,kind:'search',status:'pending'}};
     state={...state!,busy:false};render();
   }},theme:'light'}));
@@ -63,16 +69,45 @@ export async function verifyOtherSongLoading(library: ReturnType<typeof useLibra
     state={...original,busy:true,recent:[]};render();
     await waitFor(()=>!fixture.querySelector('.track-skeleton') && !!fixture.querySelector('.empty-tracks'));
     if(fixture.querySelector('.empty-tracks')!.textContent?.includes('正在加载'))throw new Error('Cleared recent songs were reported as loading');
-    state={...original,busy:false,keywords:'',search:[]};render();
+    state={...original,busy:false,keywords:'',search:[],accounts:(['kugou','netease','qq'] as const)
+      .map(platform => ({platform,name:platform,connected:true,user:'fixture',error:''}))};render();
     navigate('发现');
-    await waitFor(()=>!!fixture.querySelector('.discover-empty'));
+    await waitFor(() => ['songs','playlists'].every(kind => {
+      const cover = fixture.querySelector('.discovery-' + kind + ' .playlist-skeleton .cover');
+      if (!cover || !cover.getBoundingClientRect().width) return false;
+      const style = getComputedStyle(cover);
+      return style.backgroundImage.includes('gradient') &&
+        style.animationName === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'track-loading');
+    }), 'Discovery loading cards or their animation styles are missing');
+    const songGrid = () => fixture.querySelector<HTMLElement>('.discovery-songs[role=status]')!;
+    const checkRows = async (width: number, columns: number, count: number) => {
+      const grid = songGrid();
+      grid.style.width = width + 'px';
+      await waitFor(() => grid.children.length === count &&
+        new Set(Array.from(grid.children, card => card.getBoundingClientRect().top)).size === Math.ceil(count / columns),
+        'Discovery song skeleton count or wrapping is incorrect').catch(error => { throw new Error(error.message + ' at width ' + width + ', columns ' + getComputedStyle(grid).gridTemplateColumns + ', count ' + grid.children.length); });
+    };
+    await checkRows(500, 3, 18);
+    await checkRows(850, 5, 30);
+    discoveryReady = true;
+    await waitFor(() => fixture.querySelectorAll('button.discovery-song').length === 23);
+    navigate('最近播放');
+    await waitFor(() => !!fixture.querySelector('.recent-title'));
+    discoveryReady = false;
+    navigate('发现');
+    await waitFor(() => !!songGrid());
+    await checkRows(500, 3, 23);
+    await checkRows(850, 5, 23);
+    discoveryRows.length = 0;
+    discoveryReady = true;
+    await waitFor(() => !fixture.querySelector('.discovery-home .playlist-skeleton'));
     const input=fixture.querySelector<HTMLInputElement>('.collection-search input')!;
     input.focus();
     if(getComputedStyle(input.closest('form')!).boxShadow==='none')throw new Error('Focused search field has no focus outline');
     if(getComputedStyle(input.closest('form')!).boxShadow.includes('4px'))throw new Error('Search field still has an outer halo');
     input.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     if(document.activeElement!==input)throw new Error('Clicking inside the search field removed focus');
-    fixture.querySelector('.discover-empty')!.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    fixture.querySelector('.discovery-home')!.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     if(document.activeElement===input)throw new Error('Clicking outside the search field did not remove focus');
     if(getComputedStyle(input.closest('form')!).boxShadow!=='none')throw new Error('Search focus outline remained after blur');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'fixture search');
@@ -80,7 +115,7 @@ export async function verifyOtherSongLoading(library: ReturnType<typeof useLibra
     await waitFor(()=>!fixture.querySelector<HTMLButtonElement>('[aria-label="搜索"]')!.disabled);
     fixture.querySelector<HTMLFormElement>('.collection-search')!.requestSubmit();
     await waitFor(()=>!!fixture.querySelector('.track-skeleton'));
-    if(fixture.querySelector('.discover-empty'))throw new Error('Search loading showed the discovery empty state');
+    if(fixture.querySelector('.discovery-home'))throw new Error('Search loading showed the discovery home');
     state=searchState;render();
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     if(!fixture.querySelector('.track-skeleton') || fixture.querySelector('.empty-tracks'))
@@ -119,7 +154,9 @@ export async function verifyTrackLoading(library: ReturnType<typeof useLibrary>)
   const keys=[short,long].map(list=>`musxi-track-loading-count:${JSON.stringify([state.user,list.id])}`);
   const previous=keys.map(key=>localStorage.getItem(key));
   let current=state;
-  const render=()=>root.render(createElement(SmokeLibraryView,{library:{...library,state:current,open:async id=>{
+  let rejectOpen=false;
+  const render=()=>root.render(createElement(SmokeLibraryView,{library:{...library,state:current,open:async (id,onFailure)=>{
+    if(rejectOpen) {onFailure?.();return;}
     current={...current,busy:true,tracks:id===current.playlistId?[]:current.tracks};render();
   }},theme:'light'}));
   const capacity=()=>Math.max(1,Math.floor(fixture.querySelector('.song-scroll')!.clientHeight/(innerWidth<=1100?70:61)));
@@ -142,8 +179,19 @@ export async function verifyTrackLoading(library: ReturnType<typeof useLibrary>)
       throw new Error('Song skeleton exceeded one page or used the previous playlist');
     fixture.style.bottom='180px';
     await waitFor(()=>fixture.querySelectorAll('.track-skeleton').length===capacity(),'Resized skeleton count mismatch');
-    current={...state,playlistId:long.id,trackCount:0,tracks:[]};render();
-    await waitFor(()=>!fixture.querySelector('.track-skeleton') && !!fixture.querySelector('.empty-tracks'));
+    current={...state,playlistId:long.id,playlistName:long.name,playlistIncomplete:true,trackCount:0,tracks:[]};render();
+    await waitFor(()=>fixture.querySelector('.empty-tracks')?.textContent==='歌单加载失败','Failed playlist looked empty');
+    if(fixture.textContent?.includes('歌单未完整加载') || fixture.textContent?.includes('重试'))
+      throw new Error('Obsolete playlist warning or retry button is still visible');
+    current={...current,trackCount:1,tracks:[original.tracks[0]]};render();
+    await waitFor(()=>!fixture.querySelector('.empty-tracks') && !!fixture.querySelector('.song[role=row]'),'Partial playlist lost the loaded song');
+    current={...current,playlistIncomplete:false,trackCount:0,tracks:[]};render();
+    await waitFor(()=>fixture.querySelector('.empty-tracks')?.textContent==='暂无歌曲','A confirmed empty playlist showed an error');
+    fixture.querySelector<HTMLButtonElement>('[aria-label="返回歌单"]')!.click();
+    await waitFor(()=>fixture.querySelectorAll('button.playlist').length===3);
+    rejectOpen=true;
+    fixture.querySelectorAll<HTMLButtonElement>('button.playlist')[2].click();
+    await waitFor(()=>fixture.querySelector('.empty-tracks')?.textContent==='歌单加载失败','A rejected reopen reused the old empty result');
   } finally {
     root.unmount();fixture.remove();
     keys.forEach((key,index)=>previous[index]===null?localStorage.removeItem(key):localStorage.setItem(key,previous[index]!));
@@ -463,6 +511,7 @@ export async function verifyWebPage() {
       throw new Error('Playlist name/count are not left-aligned and centered beside the cover');
   }
   const fixtureLibrary: ReturnType<typeof useLibrary> = {
+    discover: native.library.discover,
     state: { ...library, connected: true, playlists: [{...playlist,id:'smoke-other',name:'其他歌单',favorite:false},playlist], tracks: [song], trackCount: 1,
       playlistId: playlist.id, playlistName: playlist.name,
       menu: { id: song.id, liked: false, canFavorite: true, playlists: [playlist] } },
@@ -474,6 +523,7 @@ export async function verifyWebPage() {
     rescanLocal: async id => { actions.push(`rescanLocal:${id}`); },
     removeLocalFolder: async id => { actions.push(`removeLocalFolder:${id}`); },
     removeLocalTrack: async (id,playlistId) => { actions.push(`removeLocalTrack:${id}:${playlistId}`); },
+    playDiscovery: async (platform, id) => { actions.push("discovery:" + platform + ":" + id); },
     playPlaylist: async id => { actions.push(`playlistPlay:${id}`); },
     setPlaybackOrder: async order => { actions.push(`order:${order}`); },
     qualities: async id => { actions.push(`qualities:${id}`); },
@@ -798,9 +848,9 @@ export async function verifyWebPage() {
       await waitFor(()=>!!document.querySelector('.account-user-avatar') && !document.querySelector('.account-user-avatar img'));
       if(document.querySelector('.account-membership')?.textContent!=='会员状态暂不可用')throw new Error('Unknown membership became a nonmember');
     }
-    const renderMessages = (text: string) => root.render(createElement('section', { className: 'player',
+    const renderMessages = (text: string, token?: string) => root.render(createElement('section', { className: 'player',
       style: { position: 'absolute', bottom: 0, left: 0, right: 0 } },
-      createElement(MessageAlerts, { messages: { notice: { text } } })));
+      createElement(MessageAlerts, { messages: { notice: { text, token } } })));
     renderMessages('播放队列为空');
     await waitFor(() => !!fixture.querySelector('[data-slot=alert]'), 'shadcn Alert did not display');
     const alertBounds=fixture.querySelector('[data-slot=alert]')!.getBoundingClientRect();
@@ -811,8 +861,14 @@ export async function verifyWebPage() {
     renderMessages('播放队列为空');
     await new Promise(resolve => setTimeout(resolve, 1700));
     if(fixture.querySelector('[data-slot=alert]'))throw new Error('Message did not expire, or polling restarted its timer');
+    renderMessages('已是最新版本', '1');
+    await waitFor(() => !!fixture.querySelector('[data-slot=alert]'));
+    const firstCheck = fixture.querySelector('[data-slot=alert]');
+    renderMessages('已是最新版本', '2');
+    await waitFor(() => !firstCheck?.isConnected && fixture.querySelector('[data-slot=alert-description]')?.textContent === '已是最新版本',
+      'Repeated extension update did not renew its notification');
     renderMessages('导入完成');
-    await waitFor(() => fixture.querySelector('[data-slot=alert-description]')?.textContent === '导入完成', 'New message did not display');
+    await waitFor(() => Array.from(fixture.querySelectorAll('[data-slot=alert-description]')).some(item => item.textContent === '导入完成'), 'New message did not display');
   } finally { root.unmount(); fixture.remove(); }
   const settingsTab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.settings-sections button'))
     .find(button => button.textContent?.trim() === label);

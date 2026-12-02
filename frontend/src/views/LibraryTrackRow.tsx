@@ -6,13 +6,13 @@ import { isCurrentSong } from '../lib/songPlayback';
 import CoverImage from '../components/CoverImage';
 import PlayerControl from '../components/PlayerControl';
 import { Button } from '../components/ui/button';
-import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem,
-  ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from '../components/ui/context-menu';
+import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '../components/ui/context-menu';
+import SongMenuActions from './SongMenuActions';
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
 export default function LibraryTrackRow({ song, index, offset, measureElement, view, isLocal, library: lib,
-  playback, onResume, menuSelected, menu, closeMenu }: {
+  playback, onResume, signIn, menuSelected, menu, closeMenu }: {
   song: Track;
   index: number;
   offset: number;
@@ -23,24 +23,26 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
     | 'removeLocalTrack' | 'recentRemove'>;
   playback?: PlayerState | null;
   onResume?: () => void;
+  signIn?: () => void;
   menuSelected: boolean;
   menu: (id: string) => Promise<void>;
   closeMenu: (id: string) => void;
 }) {
-  const { state, error, pending } = lib;
+  const { state, pending } = lib;
   const busy = pending || !!state?.busy;
   const playSource = view === 'recent' ? 'recent' : view === 'search' ? 'search' : isLocal ? 'local' : 'library';
   const songIsLocal = isLocal || (view === 'recent' && song.id.startsWith('local:'));
   const current = isCurrentSong(song, playback, state?.now);
   const playing = current && !!playback?.playing;
-  const cannotPlay = pending || (!songIsLocal && !state?.connected);
+  const cannotPlay = pending || (!songIsLocal && !state?.connected && !signIn);
   const playSong = () => {
     if (cannotPlay) return;
+    if (signIn) { signIn(); return; }
     if (current) { if (!playback?.playing && !playback?.pending) onResume?.(); }
     else void lib.play(playSource, song.id);
   };
   return <ContextMenu modal={false} onOpenChange={opened => {
-    if (opened && !songIsLocal) void menu(song.id);
+    if (opened && !songIsLocal && !signIn) void menu(song.id);
     else closeMenu(song.id);
   }}>
     <ContextMenuTrigger asChild>
@@ -87,43 +89,15 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
           <PlayerControl variant="unstyled" className="song-play" disabled={cannotPlay} aria-label={`播放 ${song.name}`} onClick={playSong}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
           </PlayerControl>
-          <Button variant="unstyled" className="song-menu" disabled={busy} aria-label="歌曲操作"
+          <Button variant="unstyled" className="song-menu" disabled={busy || !!signIn} aria-label="歌曲操作"
             onClick={() => { if (!songIsLocal) void menu(song.id); }}>•••</Button>
         </div>
       </div>
     </ContextMenuTrigger>
     <ContextMenuContent aria-label="歌曲操作">
-      <ContextMenuItem disabled={cannotPlay} onSelect={() => void lib.queueNext(playSource, song.id)}>下一首播放</ContextMenuItem>
+      <ContextMenuItem disabled={cannotPlay || !!signIn} onSelect={() => void lib.queueNext(playSource, song.id)}>下一首播放</ContextMenuItem>
       {songIsLocal ? isLocal ? <ContextMenuItem disabled={busy} onSelect={() => void lib.removeLocalTrack(song.id,state!.playlistId)}>移除</ContextMenuItem>
-        : <ContextMenuItem onSelect={() => void lib.play(playSource, song.id)}>播放</ContextMenuItem> : menuSelected && state?.menu.id === song.id ? <>
-        {state.menu.providers ? <>
-          {[false,true].map(liked => {
-            const providers=state.menu.providers!.filter(provider=>provider.liked===liked);
-            return !!providers.length && <ContextMenuSub key={String(liked)}><ContextMenuSubTrigger disabled={busy}>{liked?'取消收藏':'收藏到我喜欢'}</ContextMenuSubTrigger>
-              <ContextMenuSubContent aria-label={liked?'选择取消收藏的平台':'选择收藏平台'}>{providers.map(provider=>
-                <ContextMenuItem key={provider.platform} disabled={busy || !provider.canFavorite} onSelect={()=>void lib.favorite(song.id,!liked,provider.platform)}>{platformNames[provider.platform]}</ContextMenuItem>
-              )}</ContextMenuSubContent>
-            </ContextMenuSub>;
-          })}
-          <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.providers.some(provider=>provider.playlists.length)}>添加到歌单</ContextMenuSubTrigger>
-            <ContextMenuSubContent aria-label="选择歌单平台">{state.menu.providers.filter(provider=>provider.playlists.length).map(provider=>
-              <ContextMenuSub key={provider.platform}><ContextMenuSubTrigger disabled={busy}>{platformNames[provider.platform]}</ContextMenuSubTrigger>
-                <ContextMenuSubContent aria-label={`${platformNames[provider.platform]}歌单`}>{provider.playlists.map(list=>
-                  <ContextMenuItem key={list.id} disabled={busy} onSelect={()=>void lib.add(song.id,list.id,provider.platform)}>{list.name}</ContextMenuItem>
-                )}</ContextMenuSubContent>
-              </ContextMenuSub>
-            )}</ContextMenuSubContent>
-          </ContextMenuSub>
-        </> : <><ContextMenuItem disabled={busy || !state.menu.canFavorite} onSelect={() => void lib.favorite(song.id, !state.menu.liked)}>
-          {state.menu.liked ? '取消收藏' : '收藏到我喜欢'}
-        </ContextMenuItem>
-        <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.playlists.length}>添加到歌单</ContextMenuSubTrigger>
-          <ContextMenuSubContent aria-label="选择歌单">{state.menu.playlists.map(list =>
-            <ContextMenuItem key={list.id} disabled={busy} onSelect={() => void lib.add(song.id, list.id)}>{list.name}</ContextMenuItem>
-          )}</ContextMenuSubContent>
-        </ContextMenuSub>
-        </>}
-      </> : <ContextMenuItem disabled>{error || '正在读取歌曲信息…'}</ContextMenuItem>}
+        : <ContextMenuItem onSelect={() => void lib.play(playSource, song.id)}>播放</ContextMenuItem> : signIn ? <ContextMenuItem onSelect={signIn}>登录后播放</ContextMenuItem> : <SongMenuActions song={song} library={lib} selected={menuSelected}/>}
       {view==='recent' && <ContextMenuItem onSelect={()=>void lib.recentRemove(song.id)}>移除记录</ContextMenuItem>}
     </ContextMenuContent>
   </ContextMenu>;

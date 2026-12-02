@@ -20,8 +20,20 @@ std::string requiredText(const Json& p,const char* key,size_t limit=1024) {
     if(s.empty() || s.size()>limit) throw std::invalid_argument("参数长度无效");
     return s;
 }
+const Json* discoveryRow(const std::string& id,bool playlists) {
+    for(auto entry=discoveryRows.begin();entry!=discoveryRows.end();++entry) {
+        if((entry.key().find(":playlists")!=std::string::npos)!=playlists)continue;
+        for(const auto& row:entry.value())if(row.value("id","")==id)return &row;
+    }
+    return nullptr;
+}
+bool platformConnected(const std::string& platform) {
+    return std::any_of(cloudAccounts.begin(),cloudAccounts.end(),[&](const Json& account) {
+        return account.value("platform","")==platform && account.value("connected",false);
+    });
+}
 bool knownTrack(const std::string& id) {
-    if(opened && id==audioTrackId)return true;
+    if((opened && id==audioTrackId) || discoveryRow(id,false))return true;
     for(const auto* list:{&searchTracks,&cloudTracks,&cloudQueue,&recentTracks})
         for(const auto& row:*list) if(row.value("id","")==id) return true;
     return false;
@@ -97,7 +109,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(platform!="netease" && platform!="kugou" && platform!="qq")return {400,"无效播放平台",{}};
             if(!opened || id!=audioTrackId)return {409,"当前歌曲已切换",{}};
             if(id.rfind("local:",0)==0)return {409,"本地歌曲不支持切换平台",{}};
-            if(cloudBusy() || !libraryNextPlay.is_null() || !platformRollback.path.empty())return {409,"正在处理请求，请稍后重试",{}};
+            if(cloudBusy() || cloudAudioInFlight() || !libraryNextPlay.is_null() || !platformRollback.path.empty())return {409,"正在处理请求，请稍后重试",{}};
             if(std::none_of(cloudAccounts.begin(),cloudAccounts.end(),[&](const Json& account){return account.value("platform","")==platform && account.value("connected",false);}))return {409,"请先登录目标平台",{}};
             if(!currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=id)return {409,"当前歌曲信息不可用",{}};
             const auto dir=cloud::dataDir()/L"cloud-cache"/std::to_wstring(GetCurrentProcessId());
@@ -116,7 +128,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(!opened || id!=audioTrackId)return {409,"当前歌曲已切换",{}};
             if(id.rfind("local:",0)==0)return {409,"本地歌曲使用原始音质",{}};
             if(!cloudConnected)return {409,"请先扫码登录",{}};
-            if(cloudBusy() || !libraryNextPlay.is_null())return {409,"正在处理请求，请稍后重试",{}};
+            if(cloudBusy() || cloudAudioInFlight() || !libraryNextPlay.is_null())return {409,"正在处理请求，请稍后重试",{}};
             Json request={{"op","qualities"},{"id",id}};
             if(name=="library.setQuality") {
                 const auto quality=requiredText(p,"quality");
@@ -210,7 +222,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(id!=currentId)return {409,"歌单已切换，请重试",{}};
             if(!localView && !cloudConnected)return {409,"请先扫码登录",{}};
             if(!localView && (playlistLoading || playlistIncomplete))return {409,"请等待歌单完整加载后播放整个歌单",{}};
-            if(!libraryNextPlay.is_null() || (cloudBusy() && cloudOperation!="audio"))return {409,"正在处理请求，请稍后重试",{}};
+            if(!libraryNextPlay.is_null() || (cloudBusy() && cloudOperation!="audio" && !cloudPlaybackMessage()))return {409,"正在处理请求，请稍后重试",{}};
             const auto tracks=localView?localVisibleTracks():cloudTracks;
             if(tracks.empty())return {409,"歌单中暂无歌曲",{}};
             const auto previousQueue=cloudQueue;
@@ -219,6 +231,43 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto result=applicationLibrary("library.play",Json{{"source","queue"},{"id",tracks[0].value("id","")}}.dump());
             if(result.code!=0)cloudQueue=previousQueue;
             return result;
+        }
+        if(name=="library.discover") {
+            if(p.size()!=3)return {400,"无效推荐参数",{}};
+            const auto platform=requiredText(p,"platform",12),kind=requiredText(p,"kind",12),token=requiredText(p,"token",64);
+            if((platform!="kugou" && platform!="netease" && platform!="qq") || (kind!="songs" && kind!="playlists") ||
+               token.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos)
+                return {400,"无效推荐参数",{}};
+            if(kind=="songs" && !platformConnected(platform))return {409,"请先登录音乐平台",{}};
+            const auto key=platform+":"+kind;
+            const auto cached=discoveryResponses.find(key);
+            if(cached!=discoveryResponses.end() && cached->value("token","")==token && cached->value("status","")!="pending") {
+                const auto status=cached->value("status","");
+                return reply({{"status",status},{"rows",status=="completed"?publicRows(discoveryRows.at(key),0,1000):Json::array()}});
+            }
+            if(!cloudBusy() && libraryNextPlay.is_null() && libraryNextOpen.is_null() && libraryNextDiscoveryAction.is_null()) {
+                discoveryRequestKey=key;discoveryRequestToken=token;
+                cloudRequest({{"op","discovery"},{"platform",platform},{"kind",kind},{"token",token}});
+                if(!cloudBusy())return {503,"推荐暂不可用",{}};
+            }
+            return reply({{"status","pending"},{"rows",Json::array()}});
+        }
+        if(name=="library.playDiscovery") {
+            if(p.size()!=2)return {400,"无效推荐播放参数",{}};
+            const auto platform=requiredText(p,"platform",12),id=requiredText(p,"id");
+            if(!platformConnected(platform))return {409,"请先登录音乐平台",{}};
+            const auto rows=discoveryRows.find(platform+":songs");
+            if(rows==discoveryRows.end() || std::none_of(rows->begin(),rows->end(),[&](const Json& row){return row.value("id","")==id;}))
+                return {404,"歌曲已不在当前推荐中",{}};
+            std::set<std::string> ids;
+            for(const auto& row:*rows)ids.insert(row.value("id",""));
+            cloudQueue.erase(std::remove_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return ids.count(row.value("id",""));}),cloudQueue.end());
+            for(const auto& row:*rows)cloudQueue.push_back(row);
+            cloudCurrent=-1;
+            for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==audioTrackId)cloudCurrent=i;
+            libraryQualityChange=false;
+            schedulePlayback({{"source","queue"},{"id",id}});
+            return reply({{"id",std::to_string(libraryOperationId)}});
         }
         if(name=="library.getState") {
             if(p.size()>1 || (!p.empty() && !p.contains("page"))) return {400,"无效参数",{}};
@@ -239,7 +288,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                     for(const auto& source:currentPlaybackTrack.value("sources",Json::array()))available.insert(platformOf(source.value("id","")));
                 for(const auto* platform:{"netease","kugou","qq"})if(available.count(platform))platforms.push_back(platform);
             }
-            const bool foregroundBusy=cloudBusy() && cloudOperation!="audio_prepare" && cloudOperation!="audio_prepared" && cloudOperation!="audio_cancel" && cloudOperation!="tracks_progress" && cloudOperation!="tracks_start" && cloudOperation!="startup" && cloudOperation!="startup_state";
+            const bool foregroundBusy=cloudAudioInFlight() || (cloudBusy() && !cloudPlaybackMessage() && cloudOperation!="audio_prepare" && cloudOperation!="audio_prepared" && cloudOperation!="audio_cancel" && cloudOperation!="tracks_progress" && cloudOperation!="tracks_start" && cloudOperation!="startup" && cloudOperation!="startup_state" && cloudOperation!="discovery");
             return reply({{"connected",cloudConnected},{"busy",localView?(localImportPending || localScan.valid()):(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
                 {"user",utf8(cloudUser)},{"status",utf8(cloudStatus)},{"notice",utf8(toast)},
                 {"accounts",cloudAccounts},{"loginPlatform",loginPlatform},{"qr",libraryQr},{"avatar",libraryAvatar},{"playlists",publicRows(cloudPlaylists,0,10000)},{"localPlaylists",localPlaylistRows()},
@@ -270,6 +319,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto url=requiredText(p,"url",2048);bool known=url==cloudNowCover;
             for(const auto* rows:{&cloudTracks,&searchTracks,&cloudPlaylists,&cloudQueue,&recentTracks})
                 for(const auto& row:*rows) if(row.value("cover","")==url) known=true;
+            if(!known)for(const auto& rows:discoveryRows)for(const auto& row:rows)if(row.value("cover","")==url)known=true;
             if(!known) return {403,"只允许加载媒体库中的封面",{}};
             const CoverKey key{url,p.value("size",1200)};
             auto found=coverCache.find(key);
@@ -334,11 +384,12 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                     if(id==unplayableTrackId)cancelUnplayableSkip();
                 } else {
                     const auto source=requiredText(p,"source");
-                    if(source!="search" && source!="library" && source!="local" && source!="recent")return {400,"无效列表",{}};
+                    if(source!="search" && source!="library" && source!="local" && source!="recent" && source!="discovery")return {400,"无效列表",{}};
                     const auto& list=source=="recent"?recentTracks:source=="local"?localTracks:source=="search"?searchTracks:cloudTracks;
                     const auto row=std::find_if(list.begin(),list.end(),[&](const Json& value){return value.value("id","")==id;});
-                    if(row==list.end())return {404,"歌曲不在当前列表",{}};
-                    const auto track=*row;
+                    const auto* recommended=source=="discovery"?discoveryRow(id,false):nullptr;
+                    if(source=="discovery"?recommended==nullptr:row==list.end())return {404,"歌曲不在当前列表",{}};
+                    const auto track=recommended?*recommended:*row;
                     if(found!=cloudQueue.end()) {
                         const int index=(int)std::distance(cloudQueue.begin(),found);
                         if(opened && id==audioTrackId)return {409,"这首歌曲正在播放",{}};
@@ -397,16 +448,24 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             schedulePlayback(std::move(next));
             return reply({{"id",std::to_string(libraryOperationId)}});
         }
-        if(name=="library.open" && cloudBusy() && (cloudOperation=="tracks_progress" || cloudOperation=="tracks_start" || cloudOperation=="startup" || cloudOperation=="startup_state")) {
+        if(name=="library.open" && cloudBusy() && (cloudOperation=="tracks_progress" || cloudOperation=="tracks_start" || cloudOperation=="startup" || cloudOperation=="startup_state" || cloudOperation=="discovery")) {
             if(p.size()!=1)return {400,"无效歌单参数",{}};
             const auto id=requiredText(p,"id");
-            if(!cloudConnected)return {409,"请先扫码登录",{}};
-            if(!playlistAccountReady(id))return {409,"此平台账号或歌单尚未验证完成",{}};
-            if(id!="musxi:cloud-favorites" && std::none_of(cloudPlaylists.begin(),cloudPlaylists.end(),[&](const Json& row){return row.value("id","")==id;}))return {404,"歌单不存在",{}};
+            if(!discoveryRow(id,true)) {
+                if(!cloudConnected)return {409,"请先扫码登录",{}};
+                if(!playlistAccountReady(id))return {409,"此平台账号或歌单尚未验证完成",{}};
+                if(id!="musxi:cloud-favorites" && std::none_of(cloudPlaylists.begin(),cloudPlaylists.end(),[&](const Json& row){return row.value("id","")==id;}))return {404,"歌单不存在",{}};
+            }
             libraryNextOpen=p;++libraryOperationId;libraryOperationKind="tracks";libraryOperationStatus="pending";libraryOperationError.clear();
             return reply({{"id",std::to_string(libraryOperationId)}});
         }
-        if(cloudBusy() || !libraryNextPlay.is_null()) return {409,"正在处理请求，请稍后重试",{}};
+        const bool deferForDiscovery=(name=="library.search" || name=="library.login") && cloudBusy() && cloudOperation=="discovery";
+        if((cloudBusy() && !deferForDiscovery) || cloudAudioInFlight() || !libraryNextPlay.is_null() || !libraryNextDiscoveryAction.is_null()) return {409,"正在处理请求，请稍后重试",{}};
+        const auto deferAction=[&](Json next) {
+            ++libraryOperationId;libraryOperationKind=next.value("op","");libraryOperationStatus="pending";libraryOperationError.clear();
+            libraryNextDiscoveryAction=std::move(next);
+            return reply({{"id",std::to_string(libraryOperationId)}});
+        };
         Json request;
         if(name=="library.search") {
             if(p.size()!=2) return {400,"无效搜索参数",{}};
@@ -414,15 +473,19 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             auto query=requiredText(p,"keywords",360);int page=p.value("page",1);
             if(page<1 || page>10000 || query.find_first_not_of(" \t\r\n")==std::string::npos) return {400,"无效搜索内容",{}};
             request={{"op","search"},{"keywords",query},{"page",page}};
+            if(deferForDiscovery)return deferAction(std::move(request));
         } else if(name=="library.open") {
             if(p.size()!=1) return {400,"无效歌单参数",{}};
-            if(!cloudConnected)return {409,"请先扫码登录",{}};
-            auto id=requiredText(p,"id");
-            if(!playlistAccountReady(id))return {409,"此平台账号或歌单尚未验证完成",{}};
-            if(id!="musxi:cloud-favorites" && std::none_of(cloudPlaylists.begin(),cloudPlaylists.end(),[&](const Json& r){return r.value("id","")==id;})) return {404,"歌单不存在",{}};
+            const auto id=requiredText(p,"id");
+            const auto* recommended=discoveryRow(id,true);
+            if(!recommended) {
+                if(!cloudConnected)return {409,"请先扫码登录",{}};
+                if(!playlistAccountReady(id))return {409,"此平台账号或歌单尚未验证完成",{}};
+                if(id!="musxi:cloud-favorites" && std::none_of(cloudPlaylists.begin(),cloudPlaylists.end(),[&](const Json& r){return r.value("id","")==id;}))return {404,"歌单不存在",{}};
+            }
             libraryNextOpen=nullptr;
             localView=false;
-            cloudPlaylistId=id;cloudTracks=Json::array();cloudPlaylistName=L"云端收藏整合";
+            cloudPlaylistId=id;cloudTracks=Json::array();cloudPlaylistName=recommended?cloudText(*recommended,"name"):L"云端收藏整合";
             for(const auto& row:cloudPlaylists)if(row.value("id","")==id)cloudPlaylistName=cloudText(row,"name");
             playlistLoadToken=std::to_string(++playlistLoadSequence);playlistRevision=-1;playlistLoading=true;playlistIncomplete=false;playlistPollAt=0;
             request={{"op","tracks_start"},{"id",id},{"token",playlistLoadToken}};
@@ -435,6 +498,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 if(p.size()!=1) return {400,"无效菜单参数",{}};
                 Json track=currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==sourceId?currentPlaybackTrack:Json(nullptr);
                 if(track.is_null())for(const auto* rows:{&searchTracks,&cloudTracks,&cloudQueue,&recentTracks})for(const auto& row:*rows)if(row.value("id","")==id)track=row;
+                if(track.is_null())if(const auto* found=discoveryRow(id,false))track=*found;
                 request={{"op","song_menu"},{"id",sourceId},{"menuId",id}};
                 if(track.is_object())request["track"]=track;
                 libraryMenu=Json::object();libraryMenuRequested=true;
@@ -466,6 +530,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto platform=p.value("platform",std::string("kugou"));
             if(platform!="kugou" && platform!="netease" && platform!="qq")return {400,"未知账号平台",{}};
             if(name=="library.sync" && !cloudConnected && (startupRevision<0 || playlistSnapshots.empty())) return {409,"请先扫码登录",{}};
+            if(deferForDiscovery)return deferAction({{"op","qr"},{"platform",platform}});
             if(name=="library.login") {loginPlatform=platform;accountLogin();}
             else if(name=="library.logout") {cloudPolling=false;clearQr();cloudRequest({{"op","logout"},{"platform",platform}});}
             else accountSync();
@@ -475,7 +540,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             libraryOperationError=libraryOperationStatus=="failed"?utf8(cloudStatus):"";
             return reply({{"id",std::to_string(libraryOperationId)}});
         } else return {404,"未知媒体库命令",{}};
-        if(name!="library.search" && !cloudConnected) {libraryMenuRequested=false;return {409,"请先扫码登录",{}};}
+        if(name!="library.search" && name!="library.open" && !cloudConnected) {libraryMenuRequested=false;return {409,"请先扫码登录",{}};}
         cloudRequest(request);
         if(!cloudBusy()) {libraryMenuRequested=false;return {503,utf8(cloudStatus),{}};}
         ++libraryOperationId;libraryOperationKind=request.value("op","")=="tracks_start"?"tracks":request.value("op","");libraryOperationStatus="pending";libraryOperationError.clear();

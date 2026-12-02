@@ -42,12 +42,17 @@ export function useLibrary() {
       if (r.page === previousPage + 1) changePage(previousPage);
       return false;
     }
-    async function run(action: (signal: AbortSignal) => Promise<unknown>) {
-      if (!r.active || r.pending) return;
+    async function run(action: (signal: AbortSignal) => Promise<unknown>, onFailure?: () => void) {
+      if (!r.active || r.pending) { onFailure?.(); return; }
       r.pending = true; setPending(true); setError('');
       const signal = r.controller.signal;
       try { await action(signal); await refresh(); }
-      catch (e) { if (r.active && !signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
+      catch (e) {
+        if (r.active && !signal.aborted) {
+          setError(e instanceof Error ? e.message : String(e));
+          onFailure?.();
+        }
+      }
       finally { if (r.active && !signal.aborted) { r.pending = false; setPending(false); } }
     }
     async function playback(action: (signal: AbortSignal) => Promise<unknown>) {
@@ -56,16 +61,17 @@ export function useLibrary() {
       try { await action(signal); await refresh(); }
       catch (e) { if (r.active && !signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
     }
-    return { refresh, loadNextPage,
+    return { refresh, loadNextPage, discover: native.library.discover,
       search: (query: string, p = 1) => run(signal => native.library.search(query, p, signal)),
-      open: (id: string) => { changePage(1); return run(signal => native.library.open(id, signal)); },
+      open: (id: string, onFailure?: () => void) => { changePage(1); return run(signal => native.library.open(id, signal), onFailure); },
       play: (source: 'search' | 'library' | 'queue' | 'local' | 'recent', id: string) => playback(signal => native.library.play(source, id, signal)),
+      playDiscovery: (platform: MusicPlatform, id: string) => playback(signal => native.library.playDiscovery(platform, id, signal)),
       playPlaylist: (id: string) => run(signal => native.library.playPlaylist(id, signal)),
       setPlaybackOrder: (order: PlaybackOrder) => run(signal => native.library.setPlaybackOrder(order, signal)),
       qualities: (id: string) => run(signal => native.library.qualities(id, signal)),
       setQuality: (id: string, quality: AudioQuality) => run(signal => native.library.setQuality(id, quality, signal)),
       setPlatform: (id: string, platform: MusicPlatform) => run(signal => native.library.setPlatform(id, platform, signal)),
-      queueNext: (source: 'search' | 'library' | 'local' | 'recent', id: string) => run(signal => native.library.queueNext(source, id, signal)),
+      queueNext: (source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string) => run(signal => native.library.queueNext(source, id, signal)),
       queueRemove: (id: string) => run(signal => native.library.queueRemove(id, signal)),
       queueClear: () => run(signal => native.library.queueClear(signal)),
       recentRemove: (id:string) => run(signal=>native.library.recentRemove(id,signal)),

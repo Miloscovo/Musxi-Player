@@ -46,6 +46,8 @@ $ffmpegRoot = (Resolve-Path './build/deps/ffmpeg-musxi-a5923073-msvc').Path
 
 `build.ps1` 会安装前端依赖、构建 React 页面和原生目标。运行测试时额外指定 `-Test -FixtureTool <带 libmp3lame/libvorbis/libopus 编码器的 ffmpeg.exe>`；该 CLI 只生成测试样本，不随应用分发，当前精简 SDK 不包含编码 CLI。CEF 构建会把已准备的 `build/services`、`build/runtime` 和界面资源部署到程序目录。
 
+PR 检查包含 QQ Python 桥接和扩展包测试。发布打包通过 `package.ps1` 自动运行 Windows 原生及 CEF 测试，构建或测试失败会中止打包。
+
 `--cef-preview` 仅用于打开早期 IPC 技术验证页；`--cef-smoke` 用于自动检查。构建要求 Windows x64/MSVC。CMake 中的 `music_core` 与 `music_application` 仍固定为 C++17，CEF 层独立使用 C++20。
 
 云端适配器的离线测试可单独运行：

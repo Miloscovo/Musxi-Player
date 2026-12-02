@@ -1,6 +1,5 @@
 // Application-owned local catalog; UI receives public rows, never filesystem paths.
 constexpr UINT ImportLocalFolder=WM_APP+47;
-HWND applicationWindow=nullptr;
 bool localView=false,localActive=false,localLoaded=false,localImportPending=false;
 int localCurrent=-1;
 Json localTracks=Json::array();

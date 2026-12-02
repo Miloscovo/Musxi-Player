@@ -2,9 +2,15 @@
 const crypto=require('node:crypto');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const {readPlaylistPage}=require('./playlist-read.cjs');
 const QUALITIES=[{id:'128',name:'标准 · 128 kbps',level:'standard'},{id:'320',name:'高品质 · 320 kbps',level:'exhigh'},{id:'flac',name:'无损 · FLAC',level:'lossless'},{id:'netease:hires',name:'Hi-Res',level:'hires'},{id:'netease:jyeffect',name:'高清臻音',level:'jyeffect'}];
 const audioDownloads=new Set();
 async function closeAudioDownloads() {for(const job of audioDownloads)job.controller.abort();await Promise.allSettled([...audioDownloads].map(job=>job.promise));}
+async function discardAudioCache(file) {
+  const job=[...audioDownloads].find(download=>download.file===file);
+  if(job){job.controller.abort();await job.promise.catch(()=>{});}
+  await Promise.allSettled([file,file+'.download',file+'.failed'].map(item=>fs.unlink(item)));
+}
 async function cacheAudio(url,track,quality,cacheDir,signal,stream=false,extension) {
   signal?.throwIfAborted();
   const parsed=new URL(url);if(!['http:','https:'].includes(parsed.protocol))throw Error('音频地址无效');
@@ -15,19 +21,28 @@ async function cacheAudio(url,track,quality,cacheDir,signal,stream=false,extensi
   const controller=new AbortController();
   let ready,early=false;
   const first=new Promise(resolve=>{ready=resolve;});
-  const job={controller};audioDownloads.add(job);
+  const job={controller,file};audioDownloads.add(job);
   job.promise=(async()=>{
   try {
     const response=await fetch(parsed,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(75000),...(signal?[signal]:[])])});if(!response.ok)throw Error();
     const total=response.headers.get('content-encoding')?0:Number(response.headers.get('content-length'));
     if(total>512*1024*1024)throw Error();
     handle=await fs.open(file,'wx');let size=0;
+    let prefix=stream && Number.isSafeInteger(total) && total>=128?Buffer.alloc(128):null;
     for await(const chunk of response.body){
       signal?.throwIfAborted();size+=chunk.length;if(size>512*1024*1024)throw Error();await handle.writeFile(chunk);
-      // shortcut: stream only sequential audio with a known size, add container-specific seeking before expanding this list.
-      if(size===chunk.length && stream && Number.isSafeInteger(total) && total>=128 && chunk.length>=128 &&
-        (Buffer.from(chunk.subarray(0,4)).toString()==='fLaC' || Buffer.from(chunk.subarray(0,3)).toString()==='ID3' || chunk[0]===255 && (chunk[1]&224)===224)) {
-        await fs.writeFile(file+'.download',String(total),{flag:'wx'});early=true;ready({path:file,track,quality});
+      // Stream only recognized sequential formats with a known size.
+      if(prefix) {
+        const offset=size-chunk.length;
+        prefix.set(chunk.subarray(0,128-offset),offset);
+        if(size>=128) {
+          const sequential=prefix.subarray(0,4).toString()==='fLaC' || prefix.subarray(0,3).toString()==='ID3' || prefix[0]===255 && (prefix[1]&224)===224;
+          prefix=null;
+          if(sequential) {
+            signal?.throwIfAborted();
+            await fs.writeFile(file+'.download',String(total),{flag:'wx'});early=true;ready({path:file,track,quality});
+          }
+        }
       } else if(early) {
         // A released native source removes its marker; stop spending bandwidth on it.
         await fs.access(file+'.download');
@@ -49,7 +64,7 @@ async function cacheAudio(url,track,quality,cacheDir,signal,stream=false,extensi
   return Promise.race([first,completed]);
 }
 class NeteaseAdapter {
-  constructor(call){this.call=call;this.cookie='';this.profile=null;this.key='';this.tracks=new Map();this.lists=new Map();}
+  constructor(call){this.call=call;this.cookie='';this.profile=null;this.key='';this.tracks=new Map();this.lists=new Map();this.recommendedLists=new Map();}
   session(){return {platform:'netease',cookie:this.cookie,profile:this.profile};}
   async api(name,params={}){
     let result;try{result=await this.call(name,{...params,cookie:this.cookie});}catch(error){
@@ -65,8 +80,9 @@ class NeteaseAdapter {
   async sync(){this.auth();const rows=[];for(let offset=0;offset<10000;offset+=100){const b=await this.api('user_playlist',{uid:this.profile.id,limit:100,offset});rows.push(...(b.playlist || []));if(!b.more)break;if(offset===9900)throw Error('网易云歌单过多，请缩小范围');}
     const lists=rows.map(p=>({id:`netease:${p.id}`,serviceId:String(p.id),platform:'netease',name:p.name,artist:'',cover:p.coverImgUrl || '',duration:0,count:p.trackCount || 0,editable:String(p.creator?.userId)===this.profile.id,favorite:!!p.specialType}));this.lists=new Map(lists.map(p=>[p.id,p]));return lists;}
   async playlist(id,onProgress,signal){
-    const p=this.lists.get(id);if(!p)throw Error('请先同步网易云歌单');
-    const detail=await this.api('playlist_detail',{id:p.serviceId});const ids=detail.playlist?.trackIds;
+    const p=this.recommendedLists.get(id) || this.lists.get(id);if(!p)throw Error('请先同步网易云歌单');
+    const read=(name,params)=>readPlaylistPage(()=>this.api(name,params),signal);
+    const detail=await read('playlist_detail',{id:p.serviceId});const ids=detail.playlist?.trackIds;
     if(!Array.isArray(ids))throw Error('网易云歌单数据无效');if(ids.length>10000)throw Error('歌单超过当前歌曲上限');
     const rows=[];
     for(let i=0;i<ids.length;i+=300){
@@ -74,14 +90,18 @@ class NeteaseAdapter {
       const batches=[];
       for(let start=i;start<Math.min(i+300,ids.length);start+=100) {
         const batch=ids.slice(start,start+100);
-        batches.push(this.api('song_detail',{ids:batch.map(row=>row.id).join(',')}).then(b=>{
+        batches.push(read('song_detail',{ids:batch.map(row=>row.id).join(',')}).then(b=>{
           if(!Array.isArray(b.songs))throw Error('歌曲数据无效');
           const songs=new Map(b.songs.map(row=>[String(row.id),row]));
           return batch.flatMap(row=>songs.has(String(row.id))?[this.song(songs.get(String(row.id)))]:[]);
         }));
       }
-      for(const batch of await Promise.all(batches))rows.push(...batch);
-      signal?.throwIfAborted();onProgress?.({playlist:p,tracks:rows});
+      const settled=await Promise.allSettled(batches);
+      signal?.throwIfAborted();
+      for(const batch of settled)if(batch.status==='fulfilled')rows.push(...batch.value);
+      if(rows.length)onProgress?.({playlist:p,tracks:rows});
+      const failed=settled.find(batch=>batch.status==='rejected');
+      if(failed)throw failed.reason;
     }
     return {playlist:p,tracks:rows};
   }
@@ -117,7 +137,20 @@ class NeteaseAdapter {
     case 'qr':{const key=await this.api('login_qr_key');this.key=key.data?.unikey;if(!this.key)throw Error('未收到网易云二维码');const b=await this.api('login_qr_create',{key:this.key,qrimg:true});return {image:b.data?.qrimg || '',status:'waiting'};}
     case 'poll':{if(!this.key)throw Error('请重新生成二维码');const b=await this.api('login_qr_check',{key:this.key});if(![800,801,802,803].includes(b.code))throw Error('扫码状态无效，请刷新二维码');if(b.code===800)return {status:'expired'};if(b.code===803){if(typeof b.cookie!=='string' || !b.cookie)throw Error('未收到登录凭证，请重新扫码');this.cookie=b.cookie;const status=await this.api('login_status');const p=status.data?.profile;if(!p?.userId)throw Error('网易云账号验证失败');this.profile={id:String(p.userId),name:p.nickname};this.key='';return {status:'connected',profile:this.profile,session:this.session()};}return {status:b.code===802?'confirm':'waiting'};}
     case 'sync':return {playlists:await this.sync(),session:this.session()};
-    case 'tracks':this.auth();return this.playlist(r.id,r.onProgress,r.signal);
+    case 'tracks':if(!this.recommendedLists.has(r.id))this.auth();return this.playlist(r.id,r.onProgress,r.signal);
+    case 'discovery_songs': {
+      this.auth();const b=await this.api('recommend_songs');
+      if(!Array.isArray(b.data?.dailySongs))throw Error('网易云推荐歌曲数据无效');
+      return {rows:b.data.dailySongs.filter(row=>Number.isSafeInteger(row?.id) && row.id>0).map(row=>this.song(row))};
+    }
+    case 'discovery_playlists': {
+      const b=await this.api('personalized',{limit:20});
+      if(!Array.isArray(b.result))throw Error('网易云推荐歌单数据无效');
+      const rows=b.result.filter(p=>Number.isSafeInteger(p?.id) && p.id>0).map(p=>({id:'netease:recommend:'+p.id,serviceId:String(p.id),platform:'netease',name:p.name,
+        cover:p.picUrl || '',count:p.trackCount || 0,editable:false}));
+      for(const row of rows)this.recommendedLists.set(row.id,row);
+      return {rows};
+    }
     case 'search':{const b=await this.api('cloudsearch',{keywords:r.keywords,type:1,limit:30,offset:(r.page-1)*30});const tracks=(b.result?.songs || []).map(row=>this.song(row));const total=b.result?.songCount || 0;return {tracks,total,hasMore:r.page*30<total};}
     case 'qualities':{this.auth();const t=this.tracks.get(r.id);if(!t)throw Error('歌曲已失效');const results=await Promise.all(QUALITIES.map(async q=>{try{const info=await this.audioInfo(t,q.id);return info.quality===q.id?{id:q.id,name:q.name}:null;}catch{return null;}}));return {id:r.id,options:results.filter(Boolean)};}
     case 'audio':{this.auth();const t=this.tracks.get(r.id);if(!t)throw Error('歌曲已失效');const info=await this.audioInfo(t,r.quality || '128');if(r.quality && info.quality!==r.quality)throw Error('所选音质暂无权限，已保留当前播放');return cacheAudio(info.url,t,info.quality,r.cacheDir,r.signal,r.stream);}
@@ -136,7 +169,7 @@ class NeteaseAdapter {
 }
 function liveNetease(){
   const root=path.join(__dirname,'vendor/NeteaseCloudMusicApi-2aab9957dfd5231e5b192aecdb177f93ace4c92e');
-  const allowed=new Set(['login_qr_key','login_qr_create','login_qr_check','login_status','user_playlist','playlist_detail','song_detail','cloudsearch','song_url_v1','like','likelist','playlist_tracks','vip_info','lyric']);
+  const allowed=new Set(['login_qr_key','login_qr_create','login_qr_check','login_status','user_playlist','playlist_detail','song_detail','cloudsearch','song_url_v1','like','likelist','playlist_tracks','vip_info','lyric','recommend_songs','personalized']);
   let ready;
   async function initialize(){
     const anonymous=path.join(require('node:os').tmpdir(),'anonymous_token');
@@ -157,7 +190,13 @@ function liveNetease(){
     const request=require(path.join(root,'util/request.js'));
     if(name==='vip_info')return request('/api/music-vip-membership/front/vip/info',{userId:params.uid || ''},
       require(path.join(root,'util/option.js'))({...params,cookie:cookieToJson(params.cookie || '')},'weapi'));
+    if(name==='recommend_songs' || name==='personalized') {
+      const daily=name==='recommend_songs';
+      return request(daily?'/api/v3/discovery/recommend/songs':'/api/personalized/playlist',
+        daily?{}:{limit:params.limit,total:true,n:1000},
+        require(path.join(root,'util/option.js'))({...params,cookie:cookieToJson(params.cookie || '')},'weapi'));
+    }
     return require(path.join(root,'module',name+'.js'))({...params,unblock:'false',cookie:cookieToJson(params.cookie || '')},request);
   });
 }
-module.exports={NeteaseAdapter,liveNetease,cacheAudio,closeAudioDownloads};
+module.exports={NeteaseAdapter,liveNetease,cacheAudio,closeAudioDownloads,discardAudioCache};

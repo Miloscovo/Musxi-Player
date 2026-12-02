@@ -43,15 +43,30 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
   const entry = snapshot?.extensions.find(item => item.id === wallpaperExtensionId);
   const official = entry?.source === 'official';
   const missing = official && !entry.installed;
+  const installedVersion = official && entry.installed && !entry.pendingVersion ? entry.version : '';
+  const [updatableVersion, setUpdatableVersion] = useState('');
+  useEffect(() => {
+    setUpdatableVersion('');
+    if (!installedVersion) return;
+    const controller = new AbortController();
+    void native.extensions.checkWallpaperUpdate({ signal: controller.signal }).then(available => {
+      if (available && !controller.signal.aborted) setUpdatableVersion(installedVersion);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [installedVersion]);
   const checking = !!wp.settings.rendererCheck;
   const transitioning = entry?.state === 'starting' || entry?.state === 'stopping';
-  const status = checking ? '正在检查渲染器…' : missing ? wp.busy ? '正在下载并安装…' : '未安装' : entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json'
-    : entry?.state === 'stopping' ? '正在释放壁纸资源…' : entry?.state === 'starting' ? '正在启动壁纸…'
-    : !wp.loaded ? '正在读取设置…' : wp.busy ? '正在读取资源…' : !wp.settings.enabled ? '未启用' : wp.preview ? wp.preview.ready ? '正在预览壁纸' : '正在加载壁纸…' : wp.current?.ready ? null : '已启用 · 等待选择壁纸';
+  const packageMessage = entry?.packageMessage ?? '';
+  const packageFailure = /失败|无法|已回退/.test(packageMessage) ? packageMessage : '';
+  const notice = readError ? '无法读取扩展状态' : packageFailure ||
+    (entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json' : '');
+  const { setExtensionNotice } = wp;
+  useEffect(() => {
+    setExtensionNotice(notice);
+    return () => setExtensionNotice('');
+  }, [notice, setExtensionNotice]);
   const chosen = wp.items.find(item => item.id === selected) ?? wp.items.find(item => item.selected);
   const items = wp.items.filter(item => item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const error = wp.error && <div className="wallpaper-error"><p role="alert">{wp.error}</p>
-    {wp.canRetry && <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.retry()}>重试</Button>}</div>;
   const toggle = <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={wp.settings.enabled}
     aria-label="Wallpaper 动态壁纸" disabled={!wp.loaded || wp.busy || transitioning || checking} onClick={() => void wp.setEnabled(!wp.settings.enabled)}><span/></Button>;
   return <section className="extensions-content wallpaper-extension" aria-label="扩展">
@@ -73,13 +88,11 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
                   onClick={() => void wp.setPlayback({fps:wp.settings.fps,quality})}>{quality === 'standard' ? '标准（默认）' : '高清'}</Button>)}
               </div><p>标准：最长边不超过 1920 像素，降低高分屏开销。高清：跟随屏幕分辨率，最长边不超过 4096 像素。</p></div>
             <p>最小化、托盘或迷你模式持续 60 秒后释放壁纸资源，恢复主窗口时重新加载。</p>
-            {wp.error && <p role="alert">{wp.error}</p>}
             <div className="wallpaper-dialog-actions"><Button variant="secondary" disabled={wp.busy || wp.settings.fps === 60 && wp.settings.quality === 'standard'} onClick={() => void wp.setPlayback({fps:60,quality:'standard'})}>恢复默认</Button>
               <Button onClick={() => setPlaybackOpen(false)}>完成</Button></div>
           </DialogContent></Dialog></div>
       <div className="wallpaper-current" role="status"><span>当前壁纸：{wp.current?.project.title || wp.items.find(item => item.selected)?.title || '尚未应用'}</span>
         <span>{wp.busy ? '正在读取资源…' : wp.suspended ? '已释放，恢复窗口后加载' : wp.current ? wp.current.ready ? wp.visible ? '运行中' : '已暂停' : '正在加载…' : wp.error ? '播放失败' : '等待选择'}</span></div>
-      {error}
       {wp.current?.warning && <p className="wallpaper-hint">当前壁纸部分特效可能不受支持。</p>}
       <div className="wallpaper-library-toolbar"><input type="search" aria-label="搜索壁纸" placeholder="搜索壁纸…" value={query} onChange={event => setQuery(event.target.value)}/>
         <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.refresh()}>刷新</Button>
@@ -107,22 +120,18 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
       <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>
       <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p>
         {entry && <p>{[official ? '官方扩展' : '内置', ...entry.permissions].join(' · ')}</p>}</div>
-      {!missing && (official && !wp.settings.enabled
-        ? <Button disabled={!wp.loaded || wp.busy || checking} onClick={() => void wp.setEnabled(true)}>启用</Button>
-        : toggle)}
-      {status && <p className="wallpaper-extension-status" role="status">{status}</p>}
+      {!missing && toggle}
       <div className="wallpaper-extension-actions">
         {official && entry.installed && <>
-          <Button variant="secondary" disabled={wp.busy || checking || !!entry.pendingVersion} onClick={() => void wp.packageAction('download')}>更新</Button>
           <Button variant="ghost" disabled={wp.busy || checking} onClick={() => void wp.packageAction('remove')}>卸载</Button>
+          {installedVersion && updatableVersion === installedVersion &&
+            <Button variant="secondary" disabled={wp.busy || checking} onClick={() => void wp.packageAction('update')}>更新</Button>}
         </>}
         {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
           : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
       </div>
-      {entry?.packageMessage && entry.packageMessage !== '安装完成' && <p className="wallpaper-extension-status" role="status">{entry.packageMessage}</p>}
     </div>}
-    {readError && <div className="wallpaper-error"><p role="alert">无法读取扩展状态</p>
-      <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试</Button></div>}
-    {!(wp.manager && wp.settings.enabled) && error}
+    {readError && <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取扩展状态</Button>}
+    {entry && !missing && wp.error && wp.canRetry && <Button variant="secondary" className="wallpaper-retry" disabled={wp.busy} onClick={() => void wp.retry()}>重试</Button>}
   </section>;
 }

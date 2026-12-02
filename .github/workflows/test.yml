@@ -46,6 +46,30 @@ jobs:
       - name: Run tests
         run: npm.cmd test
 
+  python-adapters:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.7'
+
+      - name: Run extension package tests
+        run: python tests/extension_packages_test.py
+
+      - name: Run QQ bridge tests with the packaged dependencies
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'musxi-python'
+          python services/setup_python_runtime.py $runtime (Join-Path $env:RUNNER_TEMP 'musxi-wheels')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = Join-Path $runtime 'Lib/site-packages'
+          $env:MUSXI_PROFILE_DIR = Join-Path $env:RUNNER_TEMP 'musxi-qq-test-profile'
+          python services/qq_bridge_test.py
+
   frontend:
     runs-on: windows-latest
     defaults:

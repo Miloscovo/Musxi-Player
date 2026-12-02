@@ -88,7 +88,7 @@ void gaplessTick() {
     if(gapless.token) {gaplessPrepareOutput();return;}
     if(applicationClosing || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
        (!cloudTempPath.empty() && fs::exists(cloudTempPath+L".download")) ||
-       !libraryNextPlay.is_null() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
+       !libraryNextPlay.is_null() || cloudAudioInFlight() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
        !currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=audioTrackId)return;
     Json next;
     if(playbackOrder=="repeat-one")next=currentPlaybackTrack;
@@ -115,7 +115,7 @@ void gaplessTick() {
 }
 void gaplessCloudReply(const std::string& op,const Json& result) {
     const auto token=gaplessCloudToken;
-    if(result.value("fatal",false)) {cloudBridge.stop();cloudInitialized=false;cloudConnected=false;}
+    if(result.value("fatal",false))cloudConnectionLost();
     try {
         const auto data=result.value("data",Json::object());
         const bool active=gapless.token==token && gaplessValid(audioBackend().snapshot());

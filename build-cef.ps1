@@ -25,14 +25,23 @@ try {
 } finally { Pop-Location }
 $fixtureArguments = @()
 if ($FixtureTool) { $fixtureArguments = @("-DMUSXI_FFMPEG_FIXTURE_TOOL=$FixtureTool") }
+$testArguments = @()
+if ($Test) { $testArguments = @('-DBUILD_TESTING=ON') }
 $releaseMode=if ($ReleaseBuild) { 'ON' } else { 'OFF' }
-& $cmakePath -S . -B build/cef-msvc -G $Generator -A x64 -DMUSXI_ENABLE_CEF=ON "-DCEF_ROOT=$CefRoot" -DMUSXI_BUILD_VUE_UI=ON -DMUSXI_ENABLE_FFMPEG=ON "-DFFMPEG_ROOT=$FfmpegRoot" "-DMUSXI_RELEASE_BUILD=$releaseMode" @fixtureArguments
+& $cmakePath -S . -B build/cef-msvc -G $Generator -A x64 -DMUSXI_ENABLE_CEF=ON "-DCEF_ROOT=$CefRoot" -DMUSXI_BUILD_VUE_UI=ON -DMUSXI_ENABLE_FFMPEG=ON "-DFFMPEG_ROOT=$FfmpegRoot" "-DMUSXI_RELEASE_BUILD=$releaseMode" @fixtureArguments @testArguments
 if ($LASTEXITCODE -ne 0) { throw 'CEF configure failed.' }
 & $cmakePath --build build/cef-msvc --config Release --parallel 6
 if ($LASTEXITCODE -ne 0) { throw 'CEF build failed.' }
 & "$PSScriptRoot/verify-ffmpeg.ps1" -FfmpegRoot $FfmpegRoot -RuntimeDirectory "$PSScriptRoot/build/cef-msvc/src/cef/Release"
 if ($Test) {
-    & (Join-Path (Split-Path $cmakePath) 'ctest.exe') --test-dir build/cef-msvc -C Release --output-on-failure
+    $ctestPath = Join-Path (Split-Path $cmakePath) 'ctest.exe'
+    $inventory = & $ctestPath --test-dir build/cef-msvc -C Release --show-only=json-v1
+    if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate CEF/native tests.' }
+    $testNames = ($inventory | ConvertFrom-Json).tests.name
+    foreach ($required in @('library-interface', 'cef-app-smoke', 'cef-dynamic-wallpaper-smoke', 'extension-sandbox')) {
+        if ($required -notin $testNames) { throw "Missing required integration test: $required" }
+    }
+    & $ctestPath --test-dir build/cef-msvc -C Release --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw 'CEF/native regression tests failed.' }
 }
 Write-Host 'Preview: build/cef-msvc/src/cef/Release/MusxiPlayerWeb.exe'

@@ -205,12 +205,20 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .track-skeleton>.track-duration { width:36px }
 @keyframes track-loading { from { background-position:100% 0 } to { background-position:-100% 0 } }
 @media (prefers-reduced-motion:reduce) { .track-skeleton>i,.playlist-skeleton i,.cover.cover-loading { animation:none } }
-.library-content:has(>.discover-empty) { display:flex; flex-direction:column; padding-bottom:0 }
-.library-content:has(>.discover-empty)>header { flex-shrink:0; margin-bottom:0 }
-.discover-empty { display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center; min-height:0; color:var(--muted); text-align:center }
-.discover-empty svg { width:52px; height:52px; margin-bottom:14px; fill:none; stroke:var(--accent); stroke-width:1.5; stroke-linecap:round }
-.discover-empty h2 { margin:0 0 5px; color:var(--ink); font-size:22px }
-.discover-empty p { margin:0; color:var(--muted); opacity:1 }
+.discovery-home { display:grid; gap:24px; padding:0 0 28px }
+.discovery-home h2 { display:flex; align-items:baseline; gap:10px; margin:0 0 12px }
+.discovery-home .discovery-playlists[role=status] { max-height:calc(2 * var(--discovery-card-height) + 16px); overflow:clip }
+.discovery-playlists { --discovery-card-height:128px }
+.discovery-playlists .playlist { column-gap:12px }
+.discovery-playlists .playlist .cover { width:84px; height:84px }
+.discovery-songs { grid-template-columns:repeat(auto-fill,minmax(min(100%,max(150px,calc((100% - 64px) / 5))),1fr)) }
+.discovery-songs .discovery-song { display:flex; align-items:center; justify-content:flex-start; min-width:0; height:88px; padding:12px 14px; gap:12px; border-radius:14px; background:var(--surface); color:var(--ink); text-align:left }
+.discovery-songs .discovery-song:hover { background:var(--hover-surface) }
+.discovery-song .cover { width:56px; height:56px }
+.discovery-song-info { display:grid; gap:2px; min-width:0 }
+.discovery-song-info > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.discovery-song-info > span { color:var(--muted); font-size:12px }
+.discovery-status { display:flex; align-items:center; gap:8px; color:var(--muted); margin:0; min-height:36px }
 .pagination button { background:var(--soft); color:var(--ink) }
 .settings-content { max-width:560px; width:100%; padding-top:0; padding-bottom:24px }
 .fullscreen-app-overlay-settings { display:flex; flex-direction:column; gap:24px }
@@ -825,7 +833,6 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .wallpaper-extension-icon { width:52px; height:52px; object-fit:contain }
 .wallpaper-extension h2 { margin:0 0 6px }
 .wallpaper-extension p { margin:0; color:var(--muted); opacity:1 }
-.wallpaper-extension-status { grid-column:1/-1 }
 .wallpaper-extension-actions { grid-column:1/-1; display:flex; align-items:center; gap:12px }
 .wallpaper-extension-actions > :last-child { margin-inline-start:auto }
 .wallpaper-extension-card>.appearance-switch { justify-self:end }
@@ -857,8 +864,6 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .wallpaper-directories .wallpaper-scan-report { display:block; padding-block:8px; border-top:1px solid var(--line) }
 .wallpaper-scan-report span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .wallpaper-scan-report small { display:block; margin-top:4px }
-.wallpaper-error { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-block:12px; padding:12px; border:1px solid var(--line); border-radius:10px }
-.wallpaper-error p { color:var(--ink) }
 .wallpaper-playback-dialog { width:min(540px,calc(100vw - 40px)); max-height:calc(100vh - 48px); overflow-y:auto }
 .wallpaper-playback-dialog .appearance-mode { margin-block:20px }
 .wallpaper-playback-dialog p { color:var(--muted); font-size:13px; line-height:1.7 }

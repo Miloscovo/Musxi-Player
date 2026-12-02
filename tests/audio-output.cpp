@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <iostream>
 #include <thread>
+#include <vector>
 using namespace std::chrono_literals;
 using musxi::OutputPhase;
 void require(bool value,const char* text){if(!value)throw std::runtime_error(text);}
@@ -20,6 +21,30 @@ template<class F> musxi::OutputSnapshot waitFor(musxi::WasapiPlayer& player,F co
         std::this_thread::sleep_for(10ms);
     }while(std::chrono::steady_clock::now()<deadline);
     throw std::runtime_error("Output test timed out");
+}
+void measureMutedOnset(const std::filesystem::path& folder) {
+    using Clock=std::chrono::steady_clock;
+    std::vector<double> pcm,playing;
+    for(int trial=0;trial<5;++trial) {
+        std::atomic<std::int64_t> first{-1};
+        Clock::time_point requested;
+        musxi::WasapiPlayer player([&](const float*,std::size_t) {
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-requested).count();
+            std::int64_t unset=-1;
+            first.compare_exchange_strong(unset,elapsed);
+        });
+        player.setVolume(0);
+        requested=Clock::now();
+        player.load((folder/"source.flac").wstring());player.play();
+        waitFor(player,[](auto state){return state.phase==OutputPhase::Playing;});
+        playing.push_back(std::chrono::duration<double,std::milli>(Clock::now()-requested).count());
+        require(first>=0,"The endpoint started without a PCM submission");
+        pcm.push_back(first.load()/1000.);
+        player.unload();
+    }
+    std::sort(pcm.begin(),pcm.end());std::sort(playing.begin(),playing.end());
+    std::cout<<"Muted local FLAC, 5 trials: first PCM at render buffer median "<<pcm[2]<<" ms; "
+        <<"WASAPI playing observed median "<<playing[2]<<" ms (10 ms observation interval)\n";
 }
 void checkExclusive(const std::filesystem::path& folder,const std::wstring& deviceName) {
     std::wstring deviceId;
@@ -82,8 +107,11 @@ void checkExclusive(const std::filesystem::path& folder,const std::wstring& devi
 }
 int main(int argc,char** argv) {
     try {
-        require(argc==2 || ((argc==3 || argc==4) && std::strcmp(argv[2],"--exclusive")==0),"Usage: audio-output <audio-fixtures directory> [--exclusive [device-name-substring]]");
+        require(argc==2 || (argc==3 && std::strcmp(argv[2],"--onset")==0) ||
+            ((argc==3 || argc==4) && std::strcmp(argv[2],"--exclusive")==0),
+            "Usage: audio-output <audio-fixtures directory> [--onset | --exclusive [device-name-substring]]");
         const std::filesystem::path folder=argv[1];
+        if(argc==3 && std::strcmp(argv[2],"--onset")==0){measureMutedOnset(folder);return 0;}
         if(argc>=3){checkExclusive(folder,argc==4?std::filesystem::u8path(argv[3]).wstring():L"");return 0;}
         musxi::WasapiPlayer player;player.setVolume(10);
         player.load((folder/"source.wav").wstring());

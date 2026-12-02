@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs/promises');
-const {cacheAudio,closeAudioDownloads}=require('./netease.cjs');
+const {cacheAudio,closeAudioDownloads,discardAudioCache}=require('./netease.cjs');
 const {providers, platforms: PLATFORMS}=require('./music-providers.cjs');
 const NAMES = Object.fromEntries(PLATFORMS.map(platform => [platform, providers[platform].name]));
 const platformOf = id => String(id).startsWith('netease:') ? 'netease' : String(id).startsWith('qq:') ? 'qq' : 'kugou';
@@ -24,8 +24,34 @@ function mergeTracks(tracks,groups=new Map()) {
   return [...groups.values()].map(group=>({...group,platforms:['netease','kugou','qq'].filter(p=>group.sources.some(source=>source.platform===p))}));
 }
 class MultiPlatform {
-  constructor(adapters) { this.adapters=adapters; this.active='kugou'; this.sessions={}; this.accounts={}; this.playlists={}; this.favoriteKeys={}; this.searchKeywords=''; this.searchGroups=new Map(); this.readCache=new Map();this.readEpoch=0; }
-  async close() {for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await pending?.promise;await this.loading?.promise;await this.startupJob?.promise;await closeAudioDownloads(); }
+  constructor(adapters) { this.adapters=adapters; this.active='kugou'; this.sessions={}; this.accounts={}; this.playlists={}; this.favoriteKeys={}; this.searchKeywords=''; this.searchGroups=new Map(); this.readCache=new Map();this.readEpoch=0;this.discoveryJobs=new Map();this.playbackTasks=new Set(); }
+  async close() {for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.cancelPlayback();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await Promise.allSettled([...this.playbackTasks,pending?.promise,this.loading?.promise,this.startupJob?.promise]);await closeAudioDownloads(); }
+  discovery(request) {
+    const {platform,kind,token}=request;
+    if(!PLATFORMS.includes(platform) || !['songs','playlists'].includes(kind) ||
+       typeof token!=='string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(token))throw Error('无效推荐请求');
+    const account=this.accounts[platform];
+    if(kind==='songs' && !account?.connected)throw Error('请先登录音乐平台');
+    const day=kind==='songs'?new Date().toDateString():'';
+    const accountId=String(account?.profile?.id || '');
+    const key=platform+':'+kind;
+    let job=this.discoveryJobs.get(key);
+    if(!job || job.day!==day || job.accountId!==accountId || (job.status==='failed' && job.token!==token)) {
+      // Only an active discovery poll can start work. Never queue QQ recommendations
+      // behind another command, where they could delay a later foreground request.
+      if(this.adapters[platform].canStartDiscovery?.()===false)return {status:'pending',rows:[]};
+      job={day,accountId,token,status:'pending'};
+      this.discoveryJobs.set(key,job);
+      const current=job;
+      void this.call(platform,{op:'discovery_'+kind},false).then(result=>{
+        if(!Array.isArray(result.rows))throw Error('推荐内容格式无效');
+        const rows=result.rows.filter(row=>row && typeof row.id==='string' && row.id && typeof row.name==='string' && row.name);
+        current.rows=[...new Map(rows.map(row=>[row.id,row])).values()];
+        current.status='completed';
+      }).catch(()=>{current.status='failed';});
+    }
+    return {status:job.status,rows:job.rows || []};
+  }
   startStartup(request) {
     const previous=this.startupJob;
     for(const controller of Object.values(previous?.controllers || {}))controller.abort();
@@ -111,17 +137,53 @@ class MultiPlatform {
     if(job.data?.path)job.promise=job.promise.then(()=>fs.unlink(job.data.path).catch(()=>{}));
     return job;
   }
+  cancelPlayback(token) {
+    const job=this.playback;
+    if(!job || (token!==undefined && job.token!==token))return;
+    this.playback=null;
+    clearTimeout(job.timer);
+    job.controller.abort();
+    if(job.data?.path)this.trackPlaybackTask(discardAudioCache(job.data.path));
+  }
+  startPlayback(request) {
+    this.cancelPlayback();
+    this.cancelPreparation();
+    const job={token:request.token,controller:new AbortController(),status:'pending'};
+    this.playback=job;
+    job.timer=setTimeout(()=>{
+      job.error='歌曲加载超时，请重试';job.status='failed';
+      job.controller.abort();
+    },120000).unref();
+    this.trackPlaybackTask((async()=>{
+      try {
+        const data=await this.run({...request,op:'audio',signal:job.controller.signal},true);
+        if(job.controller.signal.aborted) {
+          if(data.path)await discardAudioCache(data.path);
+          return;
+        }
+        job.data=data;job.status='ready';
+      } catch(error) {
+        if(!job.controller.signal.aborted) {
+          job.error=typeof error?.message==='string' && error.message || '歌曲加载失败，请重试';
+          job.status='failed';
+        }
+      } finally {clearTimeout(job.timer);}
+    })());
+    return {token:job.token,status:'pending'};
+  }
+  trackPlaybackTask(task) {
+    this.playbackTasks.add(task);
+    const remove=()=>this.playbackTasks.delete(task);
+    void task.then(remove,remove);
+  }
   prepareAudio(request) {
     this.cancelPreparation();const controller=new AbortController();
     const job={token:request.token,controller,status:'pending'};this.preparing=job;
     job.promise=(async()=>{
       try {
-        // The QQ child has one response slot; let an already sent authorization finish before reusing it.
-        if(this.adapters.qq?.pending)await this.audioResolution?.catch(()=>{});
         controller.signal.throwIfAborted();
-        job.resolving=this.run({...request,op:'audio',cacheDir:undefined,signal:controller.signal},true);
-        this.audioResolution=job.resolving;
-        const audio=await job.resolving;controller.signal.throwIfAborted();
+        const audio=await this.run({...request,op:'audio',cacheDir:undefined,signal:controller.signal},true);
+        controller.signal.throwIfAborted();
         const cached=await cacheAudio(audio.url,audio.track,audio.quality,request.cacheDir,controller.signal);
         if(controller.signal.aborted){await fs.unlink(cached.path).catch(()=>{});return;}
         job.data={...cached,...(audio.requestedId?{requestedId:audio.requestedId}:{}),platform:audio.platform};job.status='ready';
@@ -133,7 +195,7 @@ class MultiPlatform {
   allPlaylists() { return PLATFORMS.flatMap(platform=>(this.playlists[platform] || []).map(row=>({...row,platform}))); }
   decorate(result) {
     const favoritesCount=new Set(PLATFORMS.filter(p=>this.accounts[p]?.connected).flatMap(p=>[...(this.favoriteKeys[p] || [])])).size;
-    return {favoritesCount,...(this.startupJob?{favoritesCountKnown:this.accountState().every(account=>!account.verifying && (!account.connected || !!this.favoriteKeys[account.platform])),playlistsRefreshing:this.accountState().some(account=>account.verifying || account.connected && !account.playlistsReady && !account.error)}:{}),...result,
+    return {audioJobs:true,favoritesCount,...(this.startupJob?{favoritesCountKnown:this.accountState().every(account=>!account.verifying && (!account.connected || !!this.favoriteKeys[account.platform])),playlistsRefreshing:this.accountState().some(account=>account.verifying || account.connected && !account.playlistsReady && !account.error)}:{}),...result,
       ...(this.startupJob && Array.isArray(result.playlists)?{playlistSnapshots:this.startupJob.snapshots,verifiedAccounts:this.startupJob.verified}:{}),
       accounts:this.accountState(),session:{platform:'multi',accounts:this.sessions},connected:this.accountState().some(a=>a.connected),profile:{name:this.accountState().filter(a=>a.connected).map(a=>a.user || a.name).join(' / ')}};
   }
@@ -148,6 +210,7 @@ class MultiPlatform {
     const cached=key && this.readCache.get(key);
     const result=cached && cached.expires>Date.now() && !request.refresh?structuredClone(cached.result):await this.adapters[platform].run(
       platform==='qq'?{profileDir:this.profileDir,...request}:request);
+    if(request.signal?.aborted && request.op==='audio' && result?.path)await discardAudioCache(result.path);
     request.signal?.throwIfAborted();
     if(key && epoch===this.readEpoch && (request.refresh || !cached || cached.expires<=Date.now())) {
       this.readCache.delete(key);this.readCache.set(key,{expires:Date.now()+30000,result:structuredClone(result)});
@@ -156,6 +219,9 @@ class MultiPlatform {
     if(result.session && !(request.op==='init' && !result.connected && this.sessions[platform]))this.sessions[platform]=result.session;
     if(request.op==='init')this.accounts[platform]={...this.accounts[platform],connected:result.connected,profile:result.profile,error:result.verificationFailed?`${NAMES[platform]}登录状态验证失败，请稍后重试`:''};
     if(request.op==='poll' && result.status==='connected')this.accounts[platform]={connected:true,profile:result.profile};
+    if((request.op==='poll' && result.status==='connected') || request.op==='logout') {
+      this.discoveryJobs.delete(platform+':songs');this.discoveryJobs.delete(platform+':playlists');
+    }
     if(request.op==='logout') {this.accounts[platform]={connected:false};delete this.sessions[platform];delete this.favoriteKeys[platform];this.playlists[platform]=[];
       if(this.startupJob){delete this.startupJob.snapshots[platform];this.startupJob.verified[platform]='';this.startupJob.revision++;}}
     if(result.playlists){this.playlists[platform]=result.playlists;if(this.startupJob && request.op==='sync')this.accounts[platform].playlistsReady=true;}
@@ -231,7 +297,8 @@ class MultiPlatform {
   async run(request,background=false) {
     const op=request.op;
     if(typeof request.profileDir==='string' && request.profileDir)this.profileDir=request.profileDir;
-    if(op==='startup')return this.startStartup(request);
+    if(op==='discovery')return this.discovery(request);
+    if(op==='startup') {this.cancelPlayback();return this.startStartup(request);}
     if(op==='startup_state')return this.startupState(request.revision);
     if(!background && ['init','qr','poll','logout','sync'].includes(op) && this.startupJob) {
       const targets=['init','sync'].includes(op)?PLATFORMS:[request.platform || this.active];
@@ -259,10 +326,27 @@ class MultiPlatform {
       if(job.status!=='pending')this.preparing=null;
       return reply;
     }
+    if(['audio_start','audio_result','audio_job_cancel'].includes(op)) {
+      if(typeof request.token!=='string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(request.token))throw Error('无效点播请求');
+      if(op==='audio_start') {
+        if(typeof request.id!=='string' || !request.id || typeof request.cacheDir!=='string' || !request.cacheDir)throw Error('无效点播请求');
+        return this.startPlayback(request);
+      }
+      if(op==='audio_job_cancel') {
+        this.cancelPlayback(request.token);
+        return {token:request.token,status:'cancelled'};
+      }
+      const job=this.playback;
+      if(!job || job.token!==request.token)return {token:request.token,status:'cancelled'};
+      if(job.status==='pending')return {token:job.token,status:'pending'};
+      this.playback=null;
+      return job.status==='ready'?{token:job.token,status:'ready',data:job.data}:{token:job.token,status:'failed',error:job.error};
+    }
     if(!background) {
       if(['sync','init','poll','logout','song_update'].includes(op))this.loading?.controller.abort();
-      if(['audio','init','logout'].includes(op))this.cancelPreparation();
-      if(this.adapters.qq?.pending)await this.audioResolution?.catch(()=>{});
+      if(['audio','init','logout'].includes(op)) {
+        this.cancelPreparation();this.cancelPlayback();
+      }
     }
     request.signal?.throwIfAborted();
     if(op==='tracks' && request.id===FAVORITES)return this.decorate(await this.favorites(request));
@@ -352,7 +436,7 @@ class MultiPlatform {
       try {source=await this.sourceFor(current,platform);} catch {throw Error('目标平台搜索失败，请稍后重试');}
       if(!source)throw Error('该平台未找到同名、同歌手、同专辑的歌曲');
       try {
-        const result=await this.call(platform,{op:'audio',id:source.id,cacheDir:request.cacheDir,stream:request.stream});
+        const result=await this.call(platform,{op:'audio',id:source.id,cacheDir:request.cacheDir,stream:request.stream,signal:request.signal});
         if(!result.track || (!result.path && !result.url))throw Error('No audio');
         const candidates=PLATFORMS.map(p=>p===platform?source:sources.find(row=>platformOf(row.id)===p)).filter(Boolean).map(row=>{const {sources, ...candidate}=row;return candidate;});
         return this.decorate({...result,requestedId:request.id,platform,track:{...result.track,platform,sources:candidates}});
@@ -360,6 +444,7 @@ class MultiPlatform {
     }
     if(op==='audio' && !request.quality && Array.isArray(request.sources) && request.sources.length){
       for(const platform of ['netease','kugou','qq']){
+        request.signal?.throwIfAborted();
         const source=request.sources.find(row=>platformOf(row.id)===platform);
         if(!source || !this.accounts[platform]?.connected)continue;
         try {

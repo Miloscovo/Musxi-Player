@@ -11,6 +11,8 @@ export function useDynamicWallpaper(compact = false) {
   const [retryTarget, setRetryTarget] = useState<{ project: WallpaperProject; restoring: boolean } | null>(null);
   const [current, setCurrent] = useState<RunningWallpaper | null>(null), [preview, setPreview] = useState<RunningWallpaper | null>(null);
   const [manager, setManager] = useState(false), [visible, setVisible] = useState(!document.hidden);
+  const [extensionNotice, setExtensionNotice] = useState('');
+  const [updateNotice, setUpdateNotice] = useState({text:'', token:'0'});
   const [extensionChange, setExtensionChange] = useState<ExtensionSnapshot | null>(null);
   const active = useRef(true), generation = useRef(0), locked = useRef(false);
   const sleeping = useRef(false);
@@ -91,18 +93,25 @@ export function useDynamicWallpaper(compact = false) {
     }
   }
   return {
-    settings, loaded, busy, error, items, reports, current, preview, visible, manager, setManager, status, cancel, suspended, extensionChange,
+    settings, loaded, busy, error, items, reports, current, preview, visible, manager, setManager, status, cancel, suspended, extensionChange, extensionNotice, setExtensionNotice, updateNotice,
     canRetry: !!retryTarget || !!settings.selected && !current,
     retry: () => operation(async () => { if(retryTarget)await open(retryTarget.project,retryTarget.restoring);else await scan(!values.current.current); }),
     showing: !!(preview?.ready || current?.ready),
-    packageAction: (action: 'download' | 'remove') => operation(async () => {
-      const next = await native.extensions.webwallgl(action);
+    packageAction: (action: 'download' | 'update' | 'remove') => operation(async () => {
+      const next = await native.extensions.webwallgl(action === 'update' ? 'download' : action);
       if (action === 'remove') {
         generation.current++;
         setPreview(null); setCurrent(null); setManager(false); setItems([]); setReports([]);
       }
       setSettings(next);
-      setExtensionChange(await native.extensions.list());
+      const snapshot = await native.extensions.list();
+      setExtensionChange(snapshot);
+      if (action === 'update') {
+        const entry = snapshot.extensions.find(item => item.id === wallpaperExtensionId);
+        if (!entry?.installed) throw new Error('无法确认扩展更新结果');
+        if (entry.pendingVersion)
+          setUpdateNotice(previous => ({text:'重启播放器后应用更新', token:String(Number(previous.token) + 1)}));
+      }
     }),
     rendererChecked: async (loaded: boolean) => {
       try {

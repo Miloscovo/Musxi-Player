@@ -10,7 +10,10 @@ test('streaming cache is ready before download finishes, preserves bytes, and fa
   let release,ended=false;
   const gate=new Promise(resolve=>{release=resolve});
   const server=require('node:http').createServer(async(req,res)=>{
-    res.writeHead(200,{'Content-Length':bytes.length});res.write(bytes.subarray(0,65536));
+    res.writeHead(200,{'Content-Length':bytes.length});
+    res.write(bytes.subarray(0,2));
+    await new Promise(resolve=>setTimeout(resolve,25));
+    res.write(bytes.subarray(2,65536));
     await gate;ended=true;res.end(bytes.subarray(65536));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -120,12 +123,23 @@ test('large playlists read at most three detail batches concurrently and keep pl
   assert.deepEqual(counts,[300,450]);
 });
 
-test('a failed detail batch does not return a partial playlist',async()=>{
+test('a failed detail batch retains other batches without marking the playlist complete',async()=>{
+  const {MultiPlatform}=require('./multi-platform.cjs');
+  let attempts=0;
   const adapter=new NeteaseAdapter(async(name,params)=>{
     if(name==='playlist_detail')return {body:{playlist:{trackIds:Array.from({length:250},(_,id)=>({id}))}}};
-    if(params.ids.startsWith('100,'))throw Error('offline');
+    if(params.ids.startsWith('100,')){++attempts;throw Error('offline');}
     return {body:{songs:params.ids.split(',').map(id=>({id}))}};
   });
+  adapter.profile={id:'fixture'};
   adapter.lists.set('netease:list',{id:'netease:list',serviceId:'list'});
-  await assert.rejects(adapter.playlist('netease:list'),/无法连接/);
+  const manager=new MultiPlatform({netease:adapter});
+  await manager.run({op:'tracks_start',id:'netease:list',token:'failed'});
+  await manager.loading.promise;
+  const result=await manager.run({op:'tracks_progress',token:'failed'});
+  assert.equal(result.status,'failed');
+  assert.equal(attempts,2);
+  const expected=[...Array.from({length:100},(_,i)=>i),...Array.from({length:50},(_,i)=>i+200)];
+  assert.deepEqual(result.tracks.map(row=>row.id),expected.map(id=>'netease:'+id));
+  assert.equal(manager.readCache.size,0,'a partially loaded playlist is not a completed snapshot');
 });

@@ -337,7 +337,7 @@ void FfmpegDecoder::seek(std::int64_t positionMs) {
     }
     // Reopening preserves container priming/skip metadata at the beginning
     // (notably AAC edit lists), which a demuxer seek to timestamp zero loses.
-    // ponytail: ASF packet timestamps are too coarse for sample-accurate WMA
+    // ASF packet timestamps are too coarse for sample-accurate WMA
     // positioning here. Decode from the start; add an index if long-file seek
     // latency becomes a problem (this synchronous decoder runs off the UI).
     if(positionMs<=1000 || std::strcmp(s.format->iformat->name,"asf")==0) {

@@ -44,7 +44,9 @@ namespace {
 musxi::HostHooks hostHooks;
 bool applicationClosing=false;
 std::unique_ptr<musxi::updates::Manager> appUpdates;
-constexpr UINT_PTR HostTick=0xCEF, Tick=1;
+constexpr UINT_PTR HostTick=0xCEF, Tick=1, PlaybackTick=2;
+constexpr UINT PlaybackWake=WM_APP+91;
+HWND applicationWindow=nullptr;
 bool opened=false,playing=false,cloudConnected=false,cloudPolling=false,cloudInitialized=false;
 bool cloudLoginAfterInit=false,cloudAutoNext=false;
 // IDs survive queue edits; a random pass must not retry already failed songs.
@@ -56,6 +58,9 @@ void cancelUnplayableSkip(){unplayableSkipAt=0;unplayableTrackId.clear();unplaya
 std::string audioRequestId;
 int cloudCurrent=-1;
 int cloudGeneration=0,requestGeneration=0,searchPage=1,searchTotal=0;
+int cloudAudioGeneration=-1;
+ULONGLONG cloudAudioPollAt=0;
+bool cloudAudioJobsSupported=false;
 ULONGLONG toastUntil=0,cloudNextPoll=0,cloudPollDeadline=0;
 std::wstring toast,cloudStatus=L"登录后，把收藏带到这里。",cloudUser,cloudPlaylistName;
 std::wstring cloudNowTitle,cloudNowArtist,cloudTempPath;
@@ -65,7 +70,7 @@ bool libraryMenuRequested=false,libraryPlayPaused=false,searchMore=false;
 int libraryPlayGeneration=-1;
 std::uint64_t libraryOperationId=0;
 Json libraryMenu=Json::object(),libraryNextPlay=nullptr;
-Json libraryNextOpen=nullptr;
+Json libraryNextOpen=nullptr,libraryNextDiscoveryAction=nullptr;
 Json libraryNowMenu=Json::object();
 Json libraryQualities=Json::object();
 std::string currentQuality;
@@ -85,6 +90,8 @@ Json currentPlaybackTrack=nullptr;
 std::wstring retainedPlaybackCache;
 ULONGLONG playbackSaveAt=0;
 Json cloudPlaylists=Json::array(),cloudTracks=Json::array(),cloudQueue=Json::array(),searchTracks=Json::array();
+Json discoveryResponses=Json::object(), discoveryRows=Json::object();
+std::string discoveryRequestKey,discoveryRequestToken;
 std::uint64_t playlistLoadSequence=0;
 std::string playlistLoadToken;
 int playlistRevision=-1;
@@ -106,6 +113,16 @@ cloud::Bridge coverBridge,cloudBridge;
 std::future<Json> coverFuture,cloudFuture;
 ULONGLONG coverIdleAt=0;
 bool cloudBusy(){return cloudFuture.valid();}
+bool cloudPlaybackMessage(){return cloudBusy() && (cloudOperation=="audio_start" || cloudOperation=="audio_result" || cloudOperation=="audio_job_cancel");}
+bool cloudAudioInFlight(){return cloudAudioGeneration==cloudGeneration || (cloudBusy() && cloudOperation=="audio");}
+void clearCloudAudioJob() {
+    cloudAudioGeneration=-1;
+    if(applicationWindow)KillTimer(applicationWindow,PlaybackTick);
+}
+void cloudConnectionLost() {
+    cloudBridge.stop();clearCloudAudioJob();cloudAudioJobsSupported=false;
+    cloudInitialized=false;cloudConnected=false;startupPending=playlistsRefreshing=false;
+}
 void notice(const std::wstring& value){toast=value;toastUntil=GetTickCount64()+6000;}
 std::string utf8(const std::wstring& str){
     int n=WideCharToMultiByte(CP_UTF8,0,str.data(),(int)str.size(),nullptr,0,nullptr,nullptr);
@@ -263,6 +280,7 @@ void schedulePlayback(Json next,bool resetFailures=true) {
     libraryPlayPaused=false;libraryOperationStatus="pending";libraryOperationError.clear();libraryPlayGeneration=-1;
     libraryPlayTrackId=next.value("id","");libraryNextPlay=std::move(next);cloudAutoNext=false;
     if(resetFailures)cancelUnplayableSkip();
+    if(applicationWindow)PostMessageW(applicationWindow,PlaybackWake,0,0);
 }
 bool scheduleFailedTrackSkip(const std::string& id,ULONGLONG delay) {
     if(libraryQualityChange || libraryPlatformChange || libraryPlayPaused || id.empty())return false;
@@ -326,7 +344,7 @@ void pollAudio() {
     collectAudioCaches();
     const auto audio=audioBackend().snapshot();
     if(audio.opened && audio.playing && !audio.pending && audio.phase!="failed" && libraryPlayGeneration==cloudGeneration &&
-       libraryNextPlay.is_null() && !(cloudBusy() && cloudOperation=="audio") &&
+       libraryNextPlay.is_null() && !cloudAudioInFlight() &&
        audioTrackId==libraryPlayTrackId && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
         cancelUnplayableSkip();
         if(recentRecordedGeneration!=cloudGeneration) {
@@ -341,7 +359,7 @@ void pollAudio() {
         if(audio.phase=="failed") {restorePlatformSource();return;}
         discardPlatformRollback();
     }
-    if(libraryOperationStatus=="pending" && libraryOperationKind=="audio" && libraryNextPlay.is_null() && !cloudBusy() &&
+    if(libraryOperationStatus=="pending" && libraryOperationKind=="audio" && libraryNextPlay.is_null() && !cloudBusy() && !cloudAudioInFlight() &&
        libraryPlayGeneration==cloudGeneration && audioTrackId==libraryPlayTrackId && audio.opened && !audio.pending) {
         libraryOperationStatus=audio.phase=="failed"?"failed":"completed";
         libraryOperationError=audio.error;
@@ -350,7 +368,7 @@ void pollAudio() {
     for(const auto& event:audioBackend().takeEvents()) {
         if(event.generation!=audioBackend().snapshot().generation)continue;
         if(event.kind==musxi::AudioEventKind::Ended) {
-            if(!libraryNextPlay.is_null() || (cloudBusy() && cloudOperation=="audio" && !libraryQualityChange))continue;
+            if(!libraryNextPlay.is_null() || (cloudAudioInFlight() && !libraryQualityChange))continue;
             if(!cloudQueue.empty() && cloudBusy())cloudAutoNext=true;
             else advancePlayback();
         } else {
@@ -430,12 +448,24 @@ std::function<Json(const Json&)> cloudRequestOverride;
 musxi::PlaylistSnapshots playlistSnapshots;
 void cloudRequest(Json request) {
     if(cloudBusy()) return;
-    const auto requestOp=request.value("op","");
+    auto requestOp=request.value("op","");
+    if(requestOp=="audio" && cloudAudioJobsSupported) {
+        request["op"]=requestOp="audio_start";
+        request["token"]=std::to_string(cloudGeneration);
+    }
     if(!request.contains("profileDir"))request["profileDir"]=cloud::dataDir().u8string();
+    if(requestOp=="startup" || requestOp=="init") {discoveryResponses.clear();discoveryRows.clear();}
+    if(requestOp=="logout") {
+        const auto platform=request.value("platform","");
+        for(const auto* kind:{"songs","playlists"}) {
+            discoveryResponses.erase(platform+":"+kind);discoveryRows.erase(platform+":"+kind);
+        }
+    }
     if(requestOp=="init" || requestOp=="startup" || requestOp=="logout" || requestOp=="sync" || requestOp=="song_update") {
         playlistIncomplete=playlistLoading || playlistIncomplete;playlistLoading=false;playlistLoadToken.clear();
     }
-    if(requestOp=="audio" || requestOp=="init" || requestOp=="startup" || requestOp=="logout")cancelGapless();
+    if(requestOp=="audio" || requestOp=="audio_start" || requestOp=="init" || requestOp=="startup" || requestOp=="logout")cancelGapless();
+    if(requestOp=="audio_start") {cloudAudioGeneration=cloudGeneration;cloudAudioPollAt=0;}
     if(cloudRequestOverride) {
         cloudOperation=request.value("op","");requestGeneration=cloudGeneration;
         std::promise<Json> reply;cloudFuture=reply.get_future();reply.set_value(cloudRequestOverride(request));return;
@@ -444,11 +474,30 @@ void cloudRequest(Json request) {
     if(!cloudBridge.start(error)) {
         const auto op=request.value("op","");
         if(op=="audio_prepare" || op=="audio_prepared" || op=="audio_cancel") {gapless.failed=true;return;}
+        if(op=="audio_start" || op=="audio_result") {
+            clearCloudAudioJob();
+            if(libraryOperationKind=="audio" && libraryOperationStatus=="pending") {
+                libraryOperationStatus="failed";libraryOperationError=utf8(error);
+            }
+        }
+        if(op=="tracks_start" || op=="tracks_progress") {
+            playlistLoading=false;playlistIncomplete=true;playlistLoadToken.clear();
+            if(libraryOperationKind=="tracks" && libraryOperationStatus=="pending") {
+                libraryOperationStatus="failed";libraryOperationError=utf8(error);
+            }
+        }
         cloudStatus=error;notice(error);return;
     }
     cloudOperation=request.value("op","");requestGeneration=cloudGeneration;
-    cloudFuture=std::async(std::launch::async,[request=std::move(request)] {return cloudBridge.call(request);});
+    const bool playbackMessage=requestOp=="audio_start" || requestOp=="audio_result" || requestOp=="audio_job_cancel";
+    if(requestOp=="audio_start" && applicationWindow)SetTimer(applicationWindow,PlaybackTick,15,nullptr);
+    cloudFuture=std::async(std::launch::async,[request=std::move(request),wake=playbackMessage?applicationWindow:nullptr] {
+        auto result=cloudBridge.call(request,120000,wake?5:30);
+        if(wake)PostMessageW(wake,PlaybackWake,0,0);
+        return result;
+    });
 }
+void accountLogin();
 bool hasCloudCredentials(const Json& session,const std::string& platform) {
     if(!session.is_object())return false;
     const Json* account=&session;
@@ -496,7 +545,7 @@ void cloudStop() {
     cancelGapless();
     discardPlatformRollback();
     libraryNextPlay=nullptr;
-    libraryNextOpen=nullptr;
+    libraryNextOpen=nullptr;libraryNextDiscoveryAction=nullptr;
     if(libraryOperationStatus=="pending") libraryOperationStatus="cancelled";
     stopCovers();
     cloudPolling=false;cloudBridge.cancel();
@@ -505,12 +554,13 @@ void cloudStop() {
             auto result=cloudFuture.get();
             if(cloudOperation=="audio" && result.value("ok",false)) {
                 auto path=cloudText(result.at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
-            } else if(cloudOperation=="audio_prepared" && result.value("ok",false) && result.at("data").value("status","")=="ready") {
+            } else if((cloudOperation=="audio_prepared" || cloudOperation=="audio_result") && result.value("ok",false) && result.at("data").value("status","")=="ready") {
                 const auto path=cloudText(result.at("data").at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
             }
         } catch(...) {}
     }
     cloudBridge.stop();collectStoppedPreparations();clearQr();libraryAvatar.clear();
+    clearCloudAudioJob();cloudAudioJobsSupported=false;
     gaplessCancelled.clear();
 }
 void cloudSaveSnapshot(const Json& data) {
@@ -553,7 +603,47 @@ void cloudTick() {
         if(progressive)op="tracks";
         Json result;bool applied=false;
         try {result=cloudFuture.get();} catch(...) {result={{"ok",false},{"error","本机接口请求失败"}};}
-        if(op=="audio_prepare" || op=="audio_prepared" || op=="audio_cancel")gaplessCloudReply(op,result);
+        if(result.value("ok",false) && result.contains("data") && result["data"].is_object() &&
+            result["data"].contains("audioJobs") && result["data"]["audioJobs"]==true)cloudAudioJobsSupported=true;
+        if(op=="audio_start" || op=="audio_result") {
+            const auto payload=result.value("data",Json::object());
+            const bool valid=result.value("ok",false) && payload.is_object() &&
+                payload.contains("token") && payload["token"]==std::to_string(requestGeneration) &&
+                payload.contains("status") && payload["status"].is_string();
+            const auto status=valid?payload["status"].get<std::string>():"";
+            if(status=="pending")op.clear();
+            else {
+                if(cloudAudioGeneration==requestGeneration)clearCloudAudioJob();
+                op="audio";
+                if(status=="ready" && payload.contains("data") && payload["data"].is_object())
+                    result={{"ok",true},{"data",payload["data"]}};
+                else if(result.value("ok",false)) {
+                    const auto error=valid?cloudText(payload,"error","歌曲加载已取消"):L"点播响应无效";
+                    result={{"ok",false},{"error",utf8(error)}};
+                }
+            }
+        }
+        if(op.empty() || op=="audio_job_cancel") {
+            if(result.value("fatal",false))cloudConnectionLost();
+        } else if(op=="audio" && requestGeneration!=cloudGeneration) {
+            if(result.value("ok",false)) {
+                const auto path=cloudText(result.at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
+            }
+            if(result.value("fatal",false))cloudConnectionLost();
+        } else if(op=="discovery") {
+            auto& response=discoveryResponses[discoveryRequestKey];
+            response={{"token",discoveryRequestToken},{"status","failed"}};
+            if(result.value("ok",false) && result.contains("data") && result["data"].is_object()) {
+                const auto& data=result["data"];
+                const auto status=data.value("status","");
+                if(status=="pending")response["status"]=status;
+                else if(status=="completed" && data.contains("rows") && data["rows"].is_array()) {
+                    discoveryRows[discoveryRequestKey]=data["rows"];response["status"]=status;
+                }
+            }
+            if(result.value("fatal",false))cloudConnectionLost();
+        }
+        else if(op=="audio_prepare" || op=="audio_prepared" || op=="audio_cancel")gaplessCloudReply(op,result);
         else {
         if(!result.value("ok",false)) {
             if(progressive) {playlistLoading=false;playlistIncomplete=true;}
@@ -566,7 +656,12 @@ void cloudTick() {
                 if(scheduleFailedTrackSkip(audioRequestId,3000))cloudStatus+=L"，3 秒后播放下一首";
             }
             if(op!="avatar" && op!="vip_auto") {cloudPolling=false;notice(cloudStatus);}
-            if(result.value("fatal",false)) {cloudBridge.stop();cloudInitialized=false;cloudConnected=false;startupPending=playlistsRefreshing=false;}
+            if(result.value("fatal",false)) {
+                if(cloudAudioGeneration==cloudGeneration && libraryOperationKind=="audio" && libraryOperationStatus=="pending") {
+                    libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);
+                }
+                cloudConnectionLost();
+            }
             else if(op=="startup" || op=="startup_state")startupPending=playlistsRefreshing=false;
             else if(op=="sync" && cloudConnected) cloudRequest({{"op","avatar"}});
             else if(op=="vip_auto" && cloudConnected) cloudRequest({{"op","sync"}});
@@ -664,15 +759,13 @@ void cloudTick() {
                     cloudRequest({{"op","song_menu"},{"id",audioTrackId},{"menuId",audioTrackId},{"track",currentPlaybackTrack}});
             } else if(op=="audio") {
                 auto path=cloudText(data,"path");
-                if(requestGeneration!=cloudGeneration) {if(!path.empty())retiredAudioCaches.push_back(path);}
-                else {
-                    const auto previousAudio=audioBackend().snapshot();
-                    const bool restorePosition=libraryQualityChange && (audioTrackId==data["track"].value("id","") || audioTrackId==data.value("requestedId",std::string{}));
-                    if(libraryPlatformChange && restorePosition)platformRollback={currentPlaybackTrack,libraryNowMenu,cloudTempPath,currentQuality,previousAudio.positionMs};
-                    if(!closeAudio()) {
-                        if(!path.empty())retiredAudioCaches.push_back(path);
-                        cloudStatus=L"无法释放上一首音频，请重试";notice(cloudStatus);
-                    } else {
+                const auto previousAudio=audioBackend().snapshot();
+                const bool restorePosition=libraryQualityChange && (audioTrackId==data["track"].value("id","") || audioTrackId==data.value("requestedId",std::string{}));
+                if(libraryPlatformChange && restorePosition)platformRollback={currentPlaybackTrack,libraryNowMenu,cloudTempPath,currentQuality,previousAudio.positionMs};
+                if(!closeAudio()) {
+                    if(!path.empty())retiredAudioCaches.push_back(path);
+                    cloudStatus=L"无法释放上一首音频，请重试";notice(cloudStatus);
+                } else {
                     cloudCurrent=-1;
                     cloudTempPath=path;
                     auto playbackResult=loadAndPlayAudio(path,data["track"].value("id",""));
@@ -703,7 +796,6 @@ void cloudTick() {
                         auto id=data["track"].value("id","");
                         for(int i=0;i<(int)cloudQueue.size();++i) if(cloudQueue[i].value("id","")==id) {cloudCurrent=i;break;}
                         cloudStatus=(audioBackend().snapshot().pending?L"正在加载 · ":playing?L"正在播放 · ":L"已暂停 · ")+cloudNowTitle;
-                    }
                     }
                 }
             }
@@ -744,10 +836,32 @@ void cloudTick() {
             if(!cloudBusy()) {libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);}
         } else {libraryOperationStatus="failed";libraryOperationError="歌曲已不在当前列表中，请刷新后重试";}
     }
+    if(cloudAudioGeneration>=0 && cloudAudioGeneration!=cloudGeneration && !cloudBusy()) {
+        const auto token=std::to_string(cloudAudioGeneration);
+        clearCloudAudioJob();
+        cloudRequest({{"op","audio_job_cancel"},{"token",token}});
+    }
     if(!libraryNextOpen.is_null() && !cloudBusy() && libraryNextPlay.is_null()) {
         auto next=std::move(libraryNextOpen);libraryNextOpen=nullptr;
         const auto reply=musxi::applicationLibrary("library.open",next.dump());
-        if(reply.code)notice(cloud::toWide(reply.message));
+        if(reply.code) {
+            if(libraryOperationKind=="tracks" && libraryOperationStatus=="pending") {
+                libraryOperationStatus="failed";libraryOperationError=reply.message;
+            }
+            notice(cloud::toWide(reply.message));
+        }
+    }
+    if(!libraryNextDiscoveryAction.is_null() && !cloudBusy() && libraryNextPlay.is_null() && libraryNextOpen.is_null()) {
+        auto next=std::move(libraryNextDiscoveryAction);libraryNextDiscoveryAction=nullptr;
+        const auto operation=next.value("op","");
+        if(operation=="qr") {
+            loginPlatform=next.value("platform","");
+            accountLogin();
+            if(cloudBusy() && libraryOperationKind=="qr")libraryOperationKind=cloudOperation;
+        } else cloudRequest(std::move(next));
+        if(!cloudBusy() && libraryOperationKind==operation) {
+            libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);
+        }
     }
     if(playlistLoading && !cloudBusy() && libraryNextPlay.is_null() && libraryNextOpen.is_null() && GetTickCount64()>=playlistPollAt) {
         playlistPollAt=GetTickCount64()+200;
@@ -757,7 +871,11 @@ void cloudTick() {
         startupPollAt=GetTickCount64()+200;
         cloudRequest({{"op","startup_state"},{"revision",startupRevision}});
     }
-    if(cloudAutoNext && !cloudBusy()) {cloudAutoNext=false;advancePlayback();}
+    if(cloudAudioGeneration>=0 && !cloudBusy() && GetTickCount64()>=cloudAudioPollAt) {
+        cloudAudioPollAt=GetTickCount64()+15;
+        cloudRequest({{"op","audio_result"},{"token",std::to_string(cloudAudioGeneration)}});
+    }
+    if(cloudAutoNext && !cloudBusy() && !cloudAudioInFlight()) {cloudAutoNext=false;advancePlayback();}
     if(unplayableSkipAt && GetTickCount64()>=unplayableSkipAt && !cloudBusy() && libraryNextPlay.is_null()) {
         unplayableSkipAt=0;
         const int index=nextUnplayedQueueIndex();
@@ -780,6 +898,7 @@ void accountLogout() {
     if(!localActive && opened) {closeAudio();cloudCurrent=-1;}
     searchTracks=Json::array();
     cloudPlaylists=Json::array();cloudTracks=Json::array();cloudQueue=Json::array();cloudUser.clear();cloudPlaylistId.clear();cloudFavoritesCount=0;
+    discoveryResponses.clear();discoveryRows.clear();
     try {cloud::forgetSession();std::error_code ec;fs::remove(cloud::dataDir()/L"kugou-library.json",ec);fs::remove(cloud::dataDir()/L"online-playlists.json",ec);playlistSnapshots.clear();} catch(...) {}
     cloudStatus=L"已退出账号并清除本机登录信息。";
 }
@@ -837,7 +956,9 @@ namespace {
 LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
     switch(message){
     case WM_CREATE: SetTimer(hwnd,Tick,50,nullptr);return 0;
+    case PlaybackWake: cloudTick();return 0;
     case WM_TIMER:
+        if(wp==PlaybackTick){cloudTick();return 0;}
         if(wp==HostTick){if(hostHooks.tick)hostHooks.tick();return 0;}
         if(appUpdates)appUpdates->tick();
         localTick();lyricsTick();matchTick();cloudTick();coverTick();pollAudio();playerService().publish();
@@ -853,7 +974,7 @@ LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
         appUpdates.reset();
         if(hostHooks.connectCloud)savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
         localCancelled=true;if(localScan.valid()){try{localScan.get();}catch(...){}}stopMatch();stopLyrics();applicationWindow=nullptr;
-        KillTimer(hwnd,HostTick);KillTimer(hwnd,Tick);cloudStop();closeAudio();
+        KillTimer(hwnd,HostTick);KillTimer(hwnd,Tick);KillTimer(hwnd,PlaybackTick);cloudStop();closeAudio();
         audioBackendStorage().reset();collectAudioCaches(true);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,message,wp,lp);

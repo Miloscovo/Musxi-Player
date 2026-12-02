@@ -1,11 +1,12 @@
 'use strict';
+const {readPlaylistPage}=require('./playlist-read.cjs');
 // Parent/child JSON-lines IPC only. No listening TCP port or third-party proxy.
 const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 const {inspectAudio}=require('./kugou-audio.cjs');
 const VENDOR = path.join(__dirname, 'vendor', 'KuGouMusicApi-a5a98013cce79fe0ae2ad65fc84b68176ebcfc1e');
-const ALLOWED = new Set(['login_qr_key', 'login_qr_create', 'login_qr_check', 'user_detail', 'user_playlist', 'playlist_track_all_new', 'playlist_track_all', 'song_url', 'privilege_lite', 'user_verify', 'song_auth', 'song_url_auth', 'search', 'playlist_tracks_add', 'playlist_tracks_del', 'user_vip_detail', 'youth_month_vip_record', 'youth_day_vip', 'search_lyric', 'lyric']);
+const ALLOWED = new Set(['login_qr_key', 'login_qr_create', 'login_qr_check', 'user_detail', 'user_playlist', 'playlist_track_all_new', 'playlist_track_all', 'song_url', 'privilege_lite', 'user_verify', 'song_auth', 'song_url_auth', 'search', 'playlist_tracks_add', 'playlist_tracks_del', 'user_vip_detail', 'youth_month_vip_record', 'youth_day_vip', 'search_lyric', 'lyric', 'recommend_songs', 'top_playlist']);
 const QUALITIES = [{id:'128',name:'标准 · 128 kbps'}, {id:'320',name:'高品质 · 320 kbps'}, {id:'flac',name:'无损 · FLAC'}, {id:'kugou:high',name:'Hi-Res'}];
 function confirmedQuality(data, id) {
   const bitrate=Number(data.bitRate ?? data.bitrate ?? data.bit_rate ?? 0);
@@ -146,18 +147,23 @@ class Adapter {
   }
   reset() {
     this.cookie = { KUGOU_API_GUID: crypto.randomUUID(), KUGOU_API_MID: crypto.randomBytes(16).toString('hex'), KUGOU_API_DEV: crypto.randomBytes(8).toString('hex') };
-    this.profile = null; this.key = ''; this.knownPlaylists = new Map(); this.knownTracks = new Map();this.vipAttempts=new Set();
+    this.profile = null; this.key = ''; this.knownPlaylists = new Map(); this.recommendedLists = new Map(); this.knownTracks = new Map();this.vipAttempts=new Set();
   }
   session() { return { cookie: this.cookie, profile: this.profile, platform: 'lite' }; }
-  async api(name, params = {}) {
+  async api(name, params = {}, signal, sessionAuth) {
+    signal?.throwIfAborted();
     const audio=name==='song_url' || name==='song_url_auth';
     let res;
-    try { res = await this.call(name, { ...params, cookie: { ...this.cookie } }); }
+    const cookie={...this.cookie};
+    if(sessionAuth!==undefined)cookie.auth=sessionAuth;
+    try { res = await this.call(name, { ...params, cookie }); }
     catch (error) {
+      signal?.throwIfAborted();
       if (error?.body) throw Object.assign(failure(error.body,audio),{lyricsReason:'platform_error'});
       const {lyricsError,errorReason}=require('./lyrics-result.cjs');
       throw lyricsError(errorReason(error)==='timeout'?'timeout':'network','无法连接酷狗服务，请检查网络后重试');
     }
+    signal?.throwIfAborted();
     const body = res.body;
     if (body?.ssaCode) throw new Error('账号需要在官方客户端完成安全验证，请验证后重新扫码');
     if (name === 'search_lyric' && Number(body?.status) === 404 && Array.isArray(body.candidates) && !body.candidates.length)
@@ -170,36 +176,35 @@ class Adapter {
     return body;
   }
   auth() { if (!this.cookie.token || !this.cookie.userid) throw new Error('请先扫码登录酷狗概念版'); }
-  async advancedVariants(track) {
-    const body=await this.api('privilege_lite',{hash:track.hash,album_id:track.albumId || ''});
+  async advancedVariants(track,signal) {
+    const body=await this.api('privilege_lite',{hash:track.hash,album_id:track.albumId || ''},signal);
     if(!Array.isArray(body.data))throw Error('高级音质信息暂不可用');
     // Keep variants tied to this song, rather than accepting unrelated response rows.
     const row=body.data.find(row=>String(row.hash).toLowerCase()===track.hash.toLowerCase());
     if(!row)throw Error('高级音质信息与当前歌曲不匹配');
     return [row,...(Array.isArray(row.relate_goods)?row.relate_goods:[])];
   }
-  async authorizedAudio(params) {
-    const verify=await this.api('user_verify');
+  async authorizedAudio(params,signal) {
+    const verify=await this.api('user_verify',{},signal);
     if(Number(verify.data?.valid)!==1 || typeof verify.data.auth!=='string' || !verify.data.auth)throw Error('播放登录验证失败');
-    this.cookie.auth=verify.data.auth;
-    const authorization=await this.api('song_auth',params);
+    const authorization=await this.api('song_auth',params,signal,verify.data.auth);
     if(typeof authorization.data?.auth!=='string' || !authorization.data.auth)throw Error('播放授权暂不可用');
-    return this.api('song_url_auth',{...params,auth:authorization.data.auth,open_time:authorization.data.open_time});
+    return this.api('song_url_auth',{...params,auth:authorization.data.auth,open_time:authorization.data.open_time},signal,verify.data.auth);
   }
-  async basicAudio(track,quality,variants) {
+  async basicAudio(track,quality,variants,signal) {
     let responseReceived=false,original,lastFailure;
     const params={hash:track.hash,album_id:track.albumId,album_audio_id:track.audioId,quality:quality==='flac'?'flac':Number(quality)};
     const playable=(data,hash)=>audioUrl(data) && confirmedQuality(data,quality) &&
       (!data.hash || String(data.hash).toLowerCase()===hash) && !data.freeTrialInfo &&
       !(Number(data.is_free_part || data.IsFreePart)>0) && !(data.hash_offset?.end_ms>0);
     try {
-      const body=await this.api('song_url',params),data=body.data || body;
+      const body=await this.api('song_url',params,signal),data=body.data || body;
       original=data;
       responseReceived=true;lastFailure=undefined;
       if(playable(data,track.hash))return data;
     } catch(error) {lastFailure=error; /* An older endpoint may reject a valid account entitlement. */}
     // Variant metadata is optional; its failure must not skip account authorization.
-    try {variants ||= await this.advancedVariants(track);} catch {variants=[];}
+    try {variants ||= await this.advancedVariants(track,signal);} catch {signal?.throwIfAborted();variants=[];}
     try {
       const matches=row=>String(row.quality)===quality && /^[a-f0-9]{32}$/i.test(row.hash || '');
       // The parent row can reuse the input hash even when labeled as standard.
@@ -208,20 +213,21 @@ class Adapter {
       if(variant)Object.assign(params,{hash:variant.hash.toLowerCase(),album_id:variant.album_id || track.albumId,album_audio_id:variant.album_audio_id || track.audioId});
       if(original && playable(original,params.hash))return original;
       if(params.hash!==track.hash)try {
-        const body=await this.api('song_url',params),data=body.data || body;
+        const body=await this.api('song_url',params,signal),data=body.data || body;
         responseReceived=true;lastFailure=undefined;
         if(playable(data,params.hash))return data;
       } catch { /* Try current authorization if the precise variant is rejected. */ }
-      const body=await this.authorizedAudio(params),data=body.data || body;
+      const body=await this.authorizedAudio(params,signal),data=body.data || body;
       responseReceived=true;lastFailure=undefined;
       if(String(data.hash).toLowerCase()===params.hash && playable(data,params.hash))return data;
     } catch(error) {lastFailure=error; /* Never expose account credentials or private service errors. */}
+    signal?.throwIfAborted();
     if(lastFailure?.rights)throw lastFailure;
     if(responseReceived)return null;
     throw Error('该音质暂时不可用，已保留当前播放');
   }
-  async advancedAudio(track,quality,variants) {
-    variants ||= await this.advancedVariants(track);
+  async advancedAudio(track,quality,variants,signal) {
+    variants ||= await this.advancedVariants(track,signal);
     const requested=quality.slice('kugou:'.length);
     const variant=variants.find(row=>row.quality===requested && /^[a-f0-9]{32}$/i.test(row.hash || ''));
     if(!variant || variant.info?.tracker_type==='none' || variants.some(row=>row.quality!==requested && String(row.hash).toLowerCase()===variant.hash.toLowerCase()))
@@ -230,8 +236,8 @@ class Adapter {
     let message='该高级音质暂无完整播放权限，已保留当前播放';
     for(const authorized of [false,true])try {
       let body;
-      if(authorized) body=await this.authorizedAudio(params);
-      else body=await this.api('song_url',params);
+      if(authorized) body=await this.authorizedAudio(params,signal);
+      else body=await this.api('song_url',params,signal);
       const data=body.data || body;
       if(!audioUrl(data) || String(data.hash).toLowerCase()!==params.hash || data.freeTrialInfo || Number(data.is_free_part || data.IsFreePart)>0 || data.hash_offset?.end_ms>0)continue;
       let info;
@@ -239,11 +245,11 @@ class Adapter {
       if(requested==='high' && (!info.rate || info.bits<=16 && info.rate<=48000))continue;
       if(info.duration && track.duration>0 && Math.abs(info.duration-track.duration)>Math.max(5000,track.duration*0.05))continue;
       return {data,extension:info.extension};
-    } catch { /* Authenticated failures never expose the private service response. */ }
+    } catch { signal?.throwIfAborted(); }
     throw Error(message);
   }
   async refreshPlaylists(withCovers=true) {
-    this.auth();const list=await this.pages('user_playlist', {}, ['info','lists'], playlist);
+    this.auth();const list=await this.pages(params=>this.api('user_playlist',params),['info','lists'],playlist);
     this.knownPlaylists=new Map(list.map(p=>[p.id,p]));
     return withCovers?this.fillPlaylistCovers(list):list;
   }
@@ -265,24 +271,35 @@ class Adapter {
   }
   async playlistTracks(p,onProgress,signal) {
     const sourceId=!p.editable && !p.favorite ? p.sourceGlobalId : '';
-    const list=await this.pages(sourceId?'playlist_track_all':'playlist_track_all_new',
-      sourceId?{id:sourceId}:{listid:p.id},['info','songs','lists'],row=>{
-      const t=track(row);t.id=`${p.id}:${t.id}`;return t;
-    },onProgress?rows=>{
-      for(const t of rows)this.knownTracks.set(t.id,t);
-      // Favorites are sorted only after all pages arrive; do not expose unstable prefixes.
-      if(!p.favorite)onProgress?.({playlist:p,tracks:rows});
-    }:undefined,signal);
-    if(p.favorite) list.sort((a,b)=>b.collectedAt-a.collectedAt);
+    const endpoint=sourceId?'playlist_track_all':'playlist_track_all_new';
+    const identity=sourceId?{id:sourceId}:{listid:p.id};
+    const sortFavorites=rows=>rows.sort((a,b)=>b.collectedAt-a.collectedAt);
+    let partial=[];
+    let list;
+    try {
+      list=await this.pages(params=>readPlaylistPage(()=>this.api(endpoint,{...identity,...params}),signal),
+        ['info','songs','lists'],row=>{
+          const t=track(row);t.id=`${p.id}:${t.id}`;return t;
+        },onProgress?rows=>{
+          partial=rows;
+          for(const t of rows)this.knownTracks.set(t.id,t);
+          // Keep successful favorites stable until the complete order is known.
+          if(!p.favorite)onProgress({playlist:p,tracks:rows});
+        }:undefined,signal);
+    } catch(error) {
+      if(p.favorite && partial.length && !signal?.aborted)onProgress({playlist:p,tracks:sortFavorites(partial)});
+      throw error;
+    }
+    if(p.favorite)sortFavorites(list);
     for(const t of list) this.knownTracks.set(t.id,t);
     return list;
   }
   sameSong(a,b) {return !!a.hash && a.hash===b.hash || !!a.audioId && a.audioId===b.audioId;}
-  async pages(name, params, keys, mapper,onProgress,signal) {
+  async pages(readPage,keys,mapper,onProgress,signal) {
     const all = [], seen = new Set();
     for (let page = 1; page <= 500; page++) {
       signal?.throwIfAborted();
-      const body = await this.api(name, { ...params, page, pagesize: 100 });
+      const body = await readPage({page,pagesize:100});
       const rows = arrayAt(body.data, keys);
       let fresh = 0;
       for (const row of rows) {
@@ -493,6 +510,29 @@ class Adapter {
         const total = Number(body.data?.total ?? tracks.length);
         return { keywords, page, total, tracks, hasMore: page * 30 < total && tracks.length > 0 };
       }
+      case 'discovery_songs': {
+        this.auth();
+        const body=await this.api('recommend_songs');
+        const rows=arrayAt(body.data,['song_list','songs','list','info','lists']).map(item=>{
+          const row=track(item);
+          if(!row.hash || !row.id)throw Error('酷狗推荐歌曲缺少标识');
+          if(item.time_length != null)row.duration=Number(item.time_length)*1000;
+          row.id='daily:'+row.id;row.platform='kugou';this.knownTracks.set(row.id,row);return row;
+        });
+        return {rows};
+      }
+      case 'discovery_playlists': {
+        const body=await this.api('top_playlist',{pagesize:20});
+        const rows=arrayAt(body.data,['special_list','special_recommend','specials','list','info','lists']).flatMap(item=>{
+          const info=item.special || item;
+          const sourceGlobalId=text(info.global_collection_id || info.list_create_gid);
+          if(!sourceGlobalId)return [];
+          const row={id:'kugou:recommend:'+sourceGlobalId,sourceGlobalId,platform:'kugou',name:text(info.specialname || info.special_name || info.name) || '歌单',
+            cover:cover(info) || coverUrl(info.imgurl),count:Number(info.songcount || info.song_count || info.count || 0),editable:false};
+          this.recommendedLists.set(row.id,row);return [row];
+        });
+        return {rows};
+      }
       case 'diagnose': {
         this.auth();
         const first = await this.api('user_playlist', { page: 1, pagesize: 100 });
@@ -522,7 +562,8 @@ class Adapter {
         return { connected: !!this.profile, profile: this.profile, session: this.session() };
       }
       case 'qr': {
-        const tracks=this.knownTracks;this.reset();this.knownTracks=tracks;
+        const tracks=this.knownTracks, recommended=this.recommendedLists;
+        this.reset();this.knownTracks=tracks;this.recommendedLists=recommended;
         const body = await this.api('login_qr_key');
         this.key = text(body.data?.qrcode);
         if (!this.key) throw new Error('没有收到登录二维码，请稍后重试');
@@ -550,7 +591,9 @@ class Adapter {
         return { playlists: list, profile: this.profile, syncedAt: new Date().toISOString(), session: this.session() };
       }
       case 'tracks': {
-        this.auth(); const p = this.knownPlaylists.get(text(request.id));
+        const recommended=this.recommendedLists.get(text(request.id));
+        if(!recommended)this.auth();
+        const p = recommended || this.knownPlaylists.get(text(request.id));
         if (!p) throw new Error('请先同步歌单');
         const list = await this.playlistTracks(p,request.onProgress,request.signal);
         return { playlist: p, tracks: list, syncedAt: new Date().toISOString() };
@@ -574,12 +617,14 @@ class Adapter {
         if (!t || !/^[a-f0-9]{32}$/.test(t.hash)) throw new Error('此歌曲暂时没有可播放的音频标识');
         const quality=request.quality===undefined?'128':String(request.quality);
         if(!QUALITIES.some(option=>option.id===quality))throw Error('无效音质');
-        const advanced=quality.startsWith('kugou:')?await this.advancedAudio(t,quality):null;
+        const advanced=quality.startsWith('kugou:')?await this.advancedAudio(t,quality,undefined,request.signal):null;
         let data=advanced?.data;
-        if(!advanced)try{data=await this.basicAudio(t,quality);if(!data)throw Error('该音质暂时不可用，已保留当前播放');}catch(error){
+        if(!advanced)try{data=await this.basicAudio(t,quality,undefined,request.signal);if(!data)throw Error('该音质暂时不可用，已保留当前播放');}catch(error){
+          request.signal?.throwIfAborted();
           if(request.quality!==undefined)throw error;
           throw Error('此账号暂时无法播放该歌曲，可能需要会员或歌曲已下架');
         }
+        request.signal?.throwIfAborted();
         const confirmed=!!advanced || confirmedQuality(data,quality);
         if(request.quality!==undefined && !confirmed)throw Error('该音质暂时不可用，已保留当前播放');
         t.cover = cover(data) || t.cover;

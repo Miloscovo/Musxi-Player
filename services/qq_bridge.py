@@ -26,6 +26,7 @@ class Adapter:
         self.qr = None
         self.songs = {}
         self.lists = {}
+        self.recommended_lists = {}
 
     def session(self):
         return {'platform':'qq', 'credential':self.client.credential.model_dump() if self.profile else None, 'profile':self.profile}
@@ -102,18 +103,25 @@ class Adapter:
         return [self.playlist(p, editable) for p, editable in self.lists.values()]
 
     async def tracks(self, id, single_page=None):
-        self.auth()
-        if id not in self.lists: raise PublicError('请先同步 QQ 歌单')
-        p, editable = self.lists[id]
+        if id in self.recommended_lists:
+            p = self.recommended_lists[id]
+            summary = {'id':id, 'name':p.title, 'platform':'qq', 'cover':p.picurl, 'count':p.songnum, 'editable':False}
+            dirid = p.dirid or 0
+        else:
+            self.auth()
+            if id not in self.lists: raise PublicError('请先同步 QQ 歌单')
+            p, editable = self.lists[id]
+            summary = self.playlist(p, editable)
+            dirid = p.dirid
         rows = []
         for page in ([single_page] if single_page is not None else range(1, 101)):
-            result = await self.client.songlist.get_detail(p.id, dirid=p.dirid, num=100, page=page)
+            result = await self.client.songlist.get_detail(p.id, dirid=dirid, num=100, page=page)
             rows.extend(self.song(s) for s in result.songs)
             if single_page is not None:
-                return {'playlist':self.playlist(p, editable), 'tracks':rows, 'hasMore':bool(result.hasmore)}
+                return {'playlist':summary, 'tracks':rows, 'hasMore':bool(result.hasmore)}
             if not result.hasmore: break
         else: raise PublicError('QQ 歌单歌曲超过当前上限')
-        return {'playlist':self.playlist(p, editable), 'tracks':rows}
+        return {'playlist':summary, 'tracks':rows}
 
     async def detail(self, id):
         if id not in self.songs:
@@ -192,13 +200,26 @@ class Adapter:
         if op=='search':
             result = await self.client.search.search_by_type(r['keywords'], SearchType.SONG, num=30, page=r['page'], highlight=False)
             return {'tracks':[self.song(s) for s in result.song], 'total':result.total_num, 'hasMore':bool(result.nextpage)}
-        self.auth()
-        if op=='sync': return {'playlists':await self.sync(), 'session':self.session()}
+        if op=='discovery_songs':
+            self.auth()
+            result = await self.client.recommend.get_guess_recommend(credential=self.client.credential)
+            return {'rows':[self.song(song) for song in result.songs]}
+        if op=='discovery_playlists':
+            result = await self.client.recommend.get_recommend_songlist(num=20)
+            rows = []
+            for p in result.songlists:
+                if p.id <= 0 or not p.title: continue
+                id = 'qq:recommend:'+str(p.id)
+                self.recommended_lists[id] = p
+                rows.append({'id':id, 'name':p.title, 'platform':'qq', 'cover':p.picurl, 'count':p.songnum, 'editable':False})
+            return {'rows':rows}
         if op=='tracks': return await self.tracks(r['id'])
         if op=='tracks_page':
             page = r.get('page')
             if type(page) is not int or not 1 <= page <= 100: raise PublicError('无效歌单页码')
             return await self.tracks(r['id'], page)
+        self.auth()
+        if op=='sync': return {'playlists':await self.sync(), 'session':self.session()}
         if op=='avatar': return {'url':self.profile.get('avatar','')}
         if op=='membership': return await self.membership()
         song = await self.detail(r['id'])
@@ -246,7 +267,8 @@ async def main():
                 request=json.loads(line)
                 if not isinstance(request,dict) or not isinstance(request.get('op'),str):
                     raise PublicError('QQ 请求格式无效')
-                result=await asyncio.wait_for(adapter.run(request),timeout=13.5 if request['op']=='lyrics' else 80)
+                timeout = {'lyrics': 13.5, 'discovery_songs': 6, 'discovery_playlists': 6}.get(request['op'], 80)
+                result=await asyncio.wait_for(adapter.run(request),timeout=timeout)
                 reply={'ok':True,'data':result}
             except PublicError as error:
                 reply={'ok':False,'error':str(error),'reason':'invalid_data'}
