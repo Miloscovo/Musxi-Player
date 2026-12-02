@@ -11,6 +11,11 @@ struct GaplessPreparation {
 std::uint64_t gaplessSequence=0,gaplessCloudToken=0;
 std::set<std::uint64_t> gaplessCancelled;
 std::vector<GaplessPreparation> gaplessRetired;
+bool gaplessCacheReady(const fs::path& marker) {
+    std::error_code error;
+    const bool downloading=fs::exists(marker,error);
+    return !downloading && !error;
+}
 fs::path gaplessCacheDir(){return cloud::dataDir()/L"cloud-cache"/std::to_wstring(GetCurrentProcessId())/L"prepared";}
 void collectStoppedPreparations() {
     std::error_code error;
@@ -87,9 +92,13 @@ void gaplessTick() {
     if(gapless.token && !gaplessValid(audio))cancelGapless();
     if(gapless.token) {gaplessPrepareOutput();return;}
     if(applicationClosing || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
-       (!cloudTempPath.empty() && fs::exists(cloudTempPath+L".download")) ||
        !libraryNextPlay.is_null() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
        !currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=audioTrackId)return;
+    if(!cloudTempPath.empty()) {
+        // A cache can become inaccessible while the current decoder still has
+        // it open. Defer speculative preloading, preserving current playback.
+        if(!gaplessCacheReady(cloudTempPath+L".download"))return;
+    }
     Json next;
     if(playbackOrder=="repeat-one")next=currentPlaybackTrack;
     else {

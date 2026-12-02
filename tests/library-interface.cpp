@@ -189,6 +189,11 @@ int main() try {
     require(libraryOperationStatus=="completed" && searchQuery=="needle" && searchPage==2,"search completion not applied");
     complete("search",{{"ok",false},{"error","offline"}});
     require(libraryOperationStatus=="failed" && !libraryOperationError.empty(),"search failure not reported");
+    for(const Json& response:{Json(nullptr),Json::array(),Json{{"ok","invalid"}},Json{{"ok",false},{"fatal","invalid"}}}) {
+        complete("song_update",response);
+        require(libraryOperationStatus=="failed" && !libraryOperationError.empty(),
+            "malformed favorite response escaped the timer completion path");
+    }
     complete("tracks",{{"ok",true},{"data",Json::object()}});
     require(libraryOperationStatus=="failed","malformed response reported success");
     {

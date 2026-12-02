@@ -11,6 +11,11 @@ set(CEF_RUNTIME_LIBRARY_FLAG "/MT")
 set(USE_SANDBOX ON CACHE BOOL "Use SDK bootstrap sandbox" FORCE)
 set(USE_ATL OFF CACHE BOOL "ATL not needed" FORCE)
 find_package(CEF REQUIRED)
+# Application and CEF objects share MSVC STL types in the same DLL. The SDK's
+# no-exceptions default changes std::exception's virtual layout and can make an
+# ordinary filesystem error jump through an incompatible vtable after linking.
+# Keep the wrapper, bridge and host consistent with the C++17 application.
+list(REMOVE_ITEM CEF_COMPILER_DEFINES _HAS_EXCEPTIONS=0)
 execute_process(COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
   -File "${PROJECT_SOURCE_DIR}/verify-ffmpeg.ps1" -FfmpegRoot "${FFMPEG_ROOT}" -CefRoot "${CEF_ROOT}"
   RESULT_VARIABLE cef_ffmpeg_audit_result)
@@ -91,6 +96,14 @@ if(MUSXI_BUILD_VUE_UI)
 endif()
 add_dependencies(cef_host cef_ui_assets)
 if(BUILD_TESTING)
+  add_library(cef_exception_probe STATIC "${PROJECT_SOURCE_DIR}/tests/cef-exception-probe.cpp")
+  musxi_standard(cef_exception_probe 20)
+  SET_LIBRARY_TARGET_PROPERTIES(cef_exception_probe)
+  add_executable(cef-exception-abi "${PROJECT_SOURCE_DIR}/tests/cef-exception-abi.cpp")
+  musxi_standard(cef-exception-abi 17)
+  target_link_libraries(cef-exception-abi PRIVATE cef_exception_probe)
+  add_test(NAME cef-exception-abi COMMAND cef-exception-abi)
+  set_tests_properties(cef-exception-abi PROPERTIES TIMEOUT 10)
   if(MUSXI_BUILD_VUE_UI)
     add_custom_command(TARGET cef_ui_assets POST_BUILD
       COMMAND "${MUSXI_NPM}" --prefix "${CMAKE_SOURCE_DIR}/frontend" run build:wallpaper

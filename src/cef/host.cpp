@@ -3,6 +3,7 @@
 #include "include/cef_command_line.h"
 #include "include/cef_parser.h"
 #include "../application/application.hpp"
+#include "../reentrancy_guard.hpp"
 #include "../updates/fixture.hpp"
 #include <cstdio>
 #include <commctrl.h>
@@ -36,6 +37,13 @@
 namespace {
 std::wstring pagePath;
 HWND nativeWindow=nullptr;
+bool cefPumpActive=false;
+void pumpCefMessages() {
+    // Shared by the background tick and both resize timers. CEF callbacks can
+    // dispatch any of those timers while this call is still on the stack.
+    musxi::ReentrancyGuard pump(cefPumpActive);
+    if(pump)CefDoMessageLoopWork();
+}
 HWND testWindow=nullptr;
 HWND recoveryText=nullptr,retryButton=nullptr,exitButton=nullptr;
 bool smoke=false,createFailed=false,testApp=false,preview=false,hostClosing=false,desktopSmoke=false;
@@ -392,7 +400,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         scheduleBrowserResize(hwnd);return 0;
     case WM_TIMER:
         if(wp==103){advanceCompactTransition();return 0;}
-        if(wp==101){CefDoMessageLoopWork();return 0;}
+        if(wp==101){pumpCefMessages();return 0;}
         if(wp==102){if(browser)browser->Invalidate(PET_VIEW);else KillTimer(hwnd,102);return 0;}
         break;
     case WM_ERASEBKGND: {if(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)return 1;RECT r;GetClientRect(hwnd,&r);auto brush=CreateSolidBrush(frameColor);FillRect(reinterpret_cast<HDC>(wp),&r,brush);DeleteObject(brush);return 1;}
@@ -532,7 +540,7 @@ void tick() {
     if(testWindow)updateTaskbar(testWindow);
     if(!hostClosing)musxi::cef_adapter::updateSystemMedia();
     if(testWindow){refreshShortcutSuspension();sampleFullscreenAppOverlayPointer();refreshFullscreenAppOverlayOrder();refreshWindowCompatibility();}
-    CefDoMessageLoopWork();
+    pumpCefMessages();
     if(smoke && GetTickCount64()-startTick>90000)PostMessageW(nativeWindow,WM_CLOSE,0,0);
 }
 bool canClose() {

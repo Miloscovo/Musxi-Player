@@ -49,6 +49,11 @@ int main() try {
     const Json remote={{"id","netease:1"},{"name","One"}},second={{"id","netease:2"},{"name","Two"}},third={{"id","netease:3"},{"name","Three"}};
     currentPlaybackTrack=remote;audioTrackId=libraryPlayTrackId="netease:1";cloudQueue=Json::array({remote,second,third});cloudCurrent=0;
     output->state.generation++;output->state.transitionToken=0;output->state.playing=true;
+    const fs::path inaccessible=LR"(\\?\GLOBALROOT\Device\Null)";
+    std::error_code cacheError;(void)fs::exists(inaccessible,cacheError);
+    require(bool(cacheError),"fixture must produce a real filesystem status error");
+    require(!gaplessCacheReady(inaccessible) && output->state.playing && audioTrackId=="netease:1",
+        "inaccessible cache escaped the preparation check or interrupted playback");
     pollAudio();const auto candidate=gapless.requestedId;gapless.failed=true;
     require(candidate!="netease:1","random candidate repeated current song");
     require(gaplessFallback() && libraryNextPlay["id"]==candidate,"fallback redrew a random successor");

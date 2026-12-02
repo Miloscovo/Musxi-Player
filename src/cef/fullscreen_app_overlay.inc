@@ -212,7 +212,7 @@ LRESULT CALLBACK fullscreenAppOverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp
         }
         SetTimer(hwnd,101,16,nullptr);return 0;
     }
-    case WM_TIMER:if(wp==101){CefDoMessageLoopWork();return 0;}if(wp==102){if(browser)browser->Invalidate(PET_VIEW);else KillTimer(hwnd,102);return 0;}break;
+    case WM_TIMER:if(wp==101){pumpCefMessages();return 0;}if(wp==102){if(browser)browser->Invalidate(PET_VIEW);else KillTimer(hwnd,102);return 0;}break;
     case WM_EXITSIZEMOVE:RemovePropW(hwnd,musxi::cef_adapter::ResizeViewProperty);item->moving=false;KillTimer(hwnd,101);scheduleFullscreenAppOverlayResize(*item);saveFullscreenAppOverlaySettings();return 0;
     case WM_CLOSE:
         if(item==&fullscreenAppLyrics)fullscreenAppLyricsVisible=false;else fullscreenAppTrackVisible=false;
