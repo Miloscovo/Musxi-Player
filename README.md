@@ -31,7 +31,7 @@ React 是默认界面，C++ 持有真实播放状态和云端媒体库状态。A
 准备 SDK 和服务依赖：
 
 1. 手动下载并解压 CEF Windows x64 Standard Binary Distribution。当前验证版本为 CEF `152.0.6+g708dc14` / Chromium `152.0.7977.83`，版本及来源见 [CEF 构建审计](licenses/CEF-Windows-Build-Audit.md)。下方假设解压目录为 `build/deps/cef-sdk`，该目录内应直接包含 `cmake/FindCEF.cmake`；也可把 `$cefRoot` 改为自己的 SDK 目录。构建脚本不会自动下载 CEF。
-2. 当前播放 SDK 已改为固定源码自行构建的 LGPL-2.1-or-later 共享库，目录约定为 `build/deps/ffmpeg-musxi-a5923073-msvc`。准备与当前清单匹配的 `MusxiPlayer-FFmpeg-SDK-0.2.zip`，首次运行 `./setup-ffmpeg.ps1 -SdkArchive <SDK ZIP 路径>`，之后可直接运行 `./setup-ffmpeg.ps1` 校验。该 ZIP 已在本地生成，当前尚未公开发布。也可使用 `build-ffmpeg.ps1` 从源码重建，完整说明见 [发行核查记录](licenses/Release-Readiness.md)；不同工具链或路径的重建结果需要重新记录发行哈希，不能假定逐字节相同。
+2. 当前播放 SDK 已改为固定源码自行构建的 LGPL-2.1-or-later 共享库，目录约定为 `build/deps/ffmpeg-musxi-a5923073-msvc`。准备与当前清单匹配的 `MusxiPlayer-FFmpeg-SDK-musxi-local-2.zip`，首次运行 `./setup-ffmpeg.ps1 -SdkArchive <SDK ZIP 路径>`，之后可直接运行 `./setup-ffmpeg.ps1` 校验。该 ZIP 已在本地生成，当前尚未公开发布。也可使用 `build-ffmpeg.ps1` 从源码重建，完整说明见 [发行核查记录](licenses/Release-Readiness.md)；不同工具链或路径的重建结果需要重新记录发行哈希，不能假定逐字节相同。
 3. 运行 `./setup-cloud.ps1 -Package` 准备本机服务依赖，并把服务文件放入 `build/services`、Node.js 运行时放入 `build/runtime`。
 
 ```powershell

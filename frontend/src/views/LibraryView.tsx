@@ -402,7 +402,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
             <div className="playlist-info"><strong>{state?.busy ? '正在导入…' : '导入音乐文件夹'}</strong></div>
           </Button>
         </TooltipTrigger><TooltipContent side="bottom"><strong>支持的音乐格式</strong>
-          <div>MP3、WAV、FLAC、AAC、M4A / MP4、OGG / OGA、Opus、WMA</div>
+          <div>MP3、WAV、FLAC、AAC、M4A / MP4、OGG / OGA、Opus、WMA、DSF（含 DSD512）</div>
           <small>包含子文件夹，重复文件不会重复导入；具体编码须受当前解码器支持。</small>
         </TooltipContent></Tooltip>
       </TooltipProvider>

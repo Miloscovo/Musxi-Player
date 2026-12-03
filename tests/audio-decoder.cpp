@@ -70,9 +70,10 @@ int main(int argc,char** argv) {
             file.seekg(21);char packed=0;file.get(packed);file.seekp(21);file.put(packed&0xf0);file.write("\0\0\0\0",4);}
         decoder.open(taggedFlac.wstring());
         fails([&]{decode(decoder);},"unknown FLAC sample count incorrectly suppressed an error");
-        for(const auto ext:{"wav","mp3","flac","m4a","aac","ogg","opus","wma"}) {
+        for(const auto ext:{"wav","mp3","flac","m4a","aac","ogg","opus","wma","dsf"}) {
             decoder.open((folder/(std::string("source.")+ext)).wstring());
             require(decoder.info().sourceChannels==2 && decoder.info().sourceSampleRate>0,"source info");
+            if(decoder.info().dsd)require(decoder.info().durationMs==3125,"DSF padding or ID3 counted as audio");
             require(decoder.info().durationMs>3000 && decoder.info().durationMs<3400,"duration");
             auto all=decode(decoder);compare(all,reference(folder/(std::string(ext)+".f32")),ext);
             require(decoder.read().endOfStream,"repeated EOF");

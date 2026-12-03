@@ -60,7 +60,13 @@ void checkExclusive(const std::filesystem::path& folder,const std::wstring& devi
         if(std::any_of(samples,samples+count,[](float sample){return sample!=0.f;}))audible=true;
     });
     const auto first=(folder/"source.wav").wstring(),second=(folder/"gapless.wav").wstring();
-    player.setVolume(0);player.load(first,deviceId,true);player.play();
+    player.setVolume(0);
+    player.load((folder/"source.dsf").wstring(),deviceId,true);player.play();
+    const auto dsd=waitFor(player,[](auto s){return s.positionMs>=150;});
+    require(dsd.format.sampleRate>0 && dsd.format.sampleRate<=192000,"Exclusive DSF output requires a supported PCM rate");
+    std::cout<<"PASS DSD512 exclusive PCM at "<<dsd.format.sampleRate<<" Hz\n";
+    player.unload();
+    player.load(first,deviceId,true);player.play();
     const auto initial=waitFor(player,[](auto s){return s.positionMs>=150;});
     require(initial.format.sampleRate==44100 && !audible,"Exclusive output resampled or ignored mute");
     musxi::WasapiPlayer competing;
@@ -143,7 +149,7 @@ int main(int argc,char** argv) {
         player.load((folder/"source.wav").wstring(),L"missing-output-device");
         require(waitFor(player,[](auto s){return s.metadataReady;}).outputDeviceId==initial.outputDeviceId,"missing device did not fall back to default");
         player.unload();
-        for(const auto ext:{"mp3","flac","m4a","aac","ogg","opus","wma"}) {
+        for(const auto ext:{"mp3","flac","m4a","aac","ogg","opus","wma","dsf"}) {
             player.load((folder/(std::string("source.")+ext)).wstring());
             waitFor(player,[](auto s){return s.durationMs>0;});
             player.seek(2800);player.play();

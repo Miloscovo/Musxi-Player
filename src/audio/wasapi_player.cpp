@@ -158,7 +158,7 @@ struct WasapiPlayer::Impl {
         CoMemory id;check(current->GetId(reinterpret_cast<LPWSTR*>(&id.value)),"Get output device ID");
         return static_cast<wchar_t*>(id.value);
     }
-    void openDevice(PcmFormat sourceFormat={}) {
+    void openDevice(PcmFormat sourceFormat={},bool dsd=false) {
         check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&enumerator)),"Create device enumerator");
         usingDefault=true;
         if(!preferredDevice.empty() && SUCCEEDED(enumerator->GetDevice(preferredDevice.c_str(),&device))) {
@@ -171,7 +171,26 @@ struct WasapiPlayer::Impl {
         CoMemory id;check(device->GetId(reinterpret_cast<LPWSTR*>(&id.value)),"Get device ID");deviceId=static_cast<wchar_t*>(id.value);
         state.outputDeviceId=deviceId;
         check(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"Activate WASAPI");
-        if(exclusive)openExclusive(sourceFormat);else openShared();
+        if(exclusive) {
+            bool supported=false;
+            if(dsd) {
+                // DSD is converted to a device-supported PCM rate even in exclusive mode.
+                for(const auto rate:{176400,192000,88200,96000,44100,48000}) {
+                    sourceFormat.sampleRate=rate;
+                    if(tryOpenExclusive(sourceFormat)){supported=true;break;}
+                }
+                if(!supported) {
+                    // Some surround endpoints only accept their own channel layout.
+                    CoMemory mix;
+                    check(client->GetMixFormat(reinterpret_cast<WAVEFORMATEX**>(&mix.value)),"Get device format");
+                    const auto f=static_cast<const WAVEFORMATEX*>(mix.value);
+                    const auto mask=f->wFormatTag==WAVE_FORMAT_EXTENSIBLE && f->cbSize>=22
+                        ?reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(f)->dwChannelMask:0;
+                    supported=tryOpenExclusive({static_cast<int>(f->nSamplesPerSec),f->nChannels,mask});
+                }
+            } else supported=tryOpenExclusive(sourceFormat);
+            if(!supported)throw OutputError("音频设备不支持此曲目的采样率或声道格式，请切换设备或关闭 WASAPI 独占模式",AUDCLNT_E_UNSUPPORTED_FORMAT);
+        } else openShared();
         check(client->GetBufferSize(&endpointFrames),"Get endpoint buffer size");
         if(exclusive && endpointFrames>static_cast<UINT32>(state.format.sampleRate/2))
             throw OutputError("独占音频设备缓冲区超出支持范围",AUDCLNT_E_BUFFER_SIZE_ERROR);
@@ -232,7 +251,7 @@ struct WasapiPlayer::Impl {
         check(initialized,"Initialize shared WASAPI");
         check(client->SetEventHandle(audioReady.value),"Set audio event");
     }
-    void openExclusive(PcmFormat sourceFormat) {
+    bool tryOpenExclusive(PcmFormat sourceFormat) {
         const auto rate=sourceFormat.sampleRate;
         const auto channels=sourceFormat.channels;
         if(rate<8000 || rate>192000 || channels<1 || channels>8 || sourceFormat.channelMask>UINT32_MAX)
@@ -267,10 +286,10 @@ struct WasapiPlayer::Impl {
                 }
                 check(result,"无法打开独占音频流");
                 state.format={rate,count,format.dwChannelMask};bits=encoding.bits;validBits=encoding.validBits;floatDevice=encoding.floating;
-                return;
+                return true;
             }
         }
-        throw OutputError("音频设备不支持此曲目的采样率或声道格式，请切换设备或关闭 WASAPI 独占模式",AUDCLNT_E_UNSUPPORTED_FORMAT);
+        return false;
     }
     void applyVolume() {
         if(volume){std::vector<float> levels(state.format.channels,state.volumePercent/100.f);
@@ -334,7 +353,7 @@ struct WasapiPlayer::Impl {
                 lock.unlock();failed(error,code);return;
             }
             if(!source->formatKnown || source->cancelled)return;
-            openDevice(source->nativeFormat);source->configure(state.format);
+            openDevice(source->nativeFormat,source->dsd);source->configure(state.format);
         }
         if(!client)return;
         const auto now=std::chrono::steady_clock::now();

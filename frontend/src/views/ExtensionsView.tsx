@@ -116,19 +116,20 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
       {!items.length && <p className="extensions-empty" role="status">{wp.busy ? '正在扫描壁纸…' : query ? '没有匹配的壁纸' : '未发现 Scene 或 Video 壁纸，请添加壁纸项目或壁纸库目录。'}</p>}
       <div className="wallpaper-selection"><span>已选：{chosen?.title || '尚未选择'}</span>
         <Button disabled={!chosen || wp.busy} onClick={() => chosen && void wp.startPreview(chosen)}>预览效果</Button></div>
-    </> : <div className="wallpaper-extension-card">
-      <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>
-      <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p>
-        {entry && <p>{[official ? '官方扩展' : '内置', ...entry.permissions].join(' · ')}</p>}</div>
-      {!missing && toggle}
-      <div className="wallpaper-extension-actions">
-        {official && entry.installed && <>
-          <Button variant="ghost" disabled={wp.busy || checking} onClick={() => void wp.packageAction('remove')}>卸载</Button>
-          {installedVersion && updatableVersion === installedVersion &&
-            <Button variant="secondary" disabled={wp.busy || checking} onClick={() => void wp.packageAction('update')}>更新</Button>}
-        </>}
-        {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
-          : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
+    </> : <div className="extension-card-grid">
+      <div className="wallpaper-extension-card">
+        <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>
+        <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p></div>
+        {!missing && toggle}
+        <div className="wallpaper-extension-actions">
+          {official && entry.installed && <>
+            <Button variant="ghost" disabled={wp.busy || checking} onClick={() => void wp.packageAction('remove')}>卸载</Button>
+            {installedVersion && updatableVersion === installedVersion &&
+              <Button variant="secondary" disabled={wp.busy || checking} onClick={() => void wp.packageAction('update')}>更新</Button>}
+          </>}
+          {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
+            : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
+        </div>
       </div>
     </div>}
     {readError && <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取扩展状态</Button>}

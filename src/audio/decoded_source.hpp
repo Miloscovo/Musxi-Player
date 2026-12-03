@@ -17,6 +17,7 @@ struct DecodedSource {
     bool ready=false,eof=false,formatKnown=false;
     std::string error;
     std::int64_t errorCode=0,duration=-1;
+    bool dsd=false;
     int exactIntegerBits=0;
     float replayGain=1;
     PcmFormat nativeFormat{0,0,0},outputFormat;
@@ -29,6 +30,7 @@ struct DecodedSource {
                 {
                     std::unique_lock<std::mutex> lock(mutex);
                     nativeFormat={info.sourceSampleRate,info.sourceChannels,info.sourceChannelMask};
+                    dsd=info.dsd;
                     formatKnown=true;
                     if(!format.sampleRate) {
                         space.wait(lock,[this]{return cancelled || outputFormat.sampleRate;});

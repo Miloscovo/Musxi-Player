@@ -19,6 +19,7 @@ struct DecodedAudioInfo {
     std::uint64_t sourceChannelMask=0;
     // Zero for floating/unknown sources or after SRC/channel mixing.
     int exactIntegerBits=0;
+    bool dsd=false;
     PcmFormat output;
     float replayGain=1;
 };

@@ -176,9 +176,19 @@ struct FfmpegDecoder::Impl {
         format->interrupt_callback={interrupted,this};
         if(downloadSize>0) {format->probesize=65536;format->max_analyze_duration=300000;}
         // A2 accepts only local audio containers, not playlists or external URLs.
-        check(av_opt_set(format,"format_whitelist","wav,mp3,flac,mov,aac,ogg,asf",0),"Demuxer policy");
+        check(av_opt_set(format,"format_whitelist","wav,mp3,flac,mov,aac,ogg,asf,dsf",0),"Demuxer policy");
         check(av_opt_set(format,"protocol_whitelist","file",0),"Protocol policy");
         check(avformat_open_input(&format,nullptr,nullptr,nullptr),"Probe audio");
+        info.dsd=std::strcmp(format->iformat->name,"dsf")==0;
+        if(info.dsd) {
+            // DSF v1 stores the per-channel bit count at byte 64. FFmpeg's
+            // bitrate estimate also counts block padding and trailing ID3 artwork.
+            const auto dataStart=avio_tell(io);
+            if(avio_seek(io,64,SEEK_SET)!=64)fail("Read DSF sample count",AVERROR(EIO));
+            const auto sampleCount=avio_rl64(io);
+            if(avio_seek(io,dataStart,SEEK_SET)!=dataStart)fail("Restore DSF data position",AVERROR(EIO));
+            format->streams[0]->duration=static_cast<int64_t>(sampleCount/8);
+        }
         check(avformat_find_stream_info(format,nullptr),"Read stream info");
         stream=av_find_best_stream(format,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);check(stream,"Find audio stream");
         const auto st=format->streams[stream];
