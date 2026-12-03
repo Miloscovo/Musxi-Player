@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "application.hpp"
+#include "../reentrancy_guard.hpp"
 #include "playlist_snapshot.hpp"
 #include "../audio/ffmpeg_backend.hpp"
 #include "../audio/ffmpeg_decoder.hpp"
@@ -43,6 +44,17 @@ namespace fs=std::filesystem;
 namespace {
 musxi::HostHooks hostHooks;
 bool applicationClosing=false;
+bool timerDispatchActive=false;
+bool applicationClosePending=false;
+struct DeferredApplicationClose {
+    HWND window;
+    ~DeferredApplicationClose() {
+        if(applicationClosePending && !applicationClosing) {
+            applicationClosePending=false;
+            PostMessageW(window,WM_CLOSE,0,0);
+        }
+    }
+};
 std::unique_ptr<musxi::updates::Manager> appUpdates;
 constexpr UINT_PTR HostTick=0xCEF, Tick=1, PlaybackTick=2;
 constexpr UINT PlaybackWake=WM_APP+91;
@@ -603,10 +615,13 @@ void cloudTick() {
         if(progressive)op="tracks";
         Json result;bool applied=false;
         try {result=cloudFuture.get();} catch(...) {result={{"ok",false},{"error","本机接口请求失败"}};}
+        if(!result.is_object() || !result.contains("ok") || !result["ok"].is_boolean() ||
+           (result.contains("fatal") && !result["fatal"].is_boolean()))
+            result={{"ok",false},{"error","接口数据格式不兼容，请重新同步"}};
         if(result.value("ok",false) && result.contains("data") && result["data"].is_object() &&
             result["data"].contains("audioJobs") && result["data"]["audioJobs"]==true)cloudAudioJobsSupported=true;
         if(op=="audio_start" || op=="audio_result") {
-            const auto payload=result.value("data",Json::object());
+            const auto payload=result.contains("data")?result["data"]:Json::object();
             const bool valid=result.value("ok",false) && payload.is_object() &&
                 payload.contains("token") && payload["token"]==std::to_string(requestGeneration) &&
                 payload.contains("status") && payload["status"].is_string();
@@ -626,7 +641,7 @@ void cloudTick() {
         if(op.empty() || op=="audio_job_cancel") {
             if(result.value("fatal",false))cloudConnectionLost();
         } else if(op=="audio" && requestGeneration!=cloudGeneration) {
-            if(result.value("ok",false)) {
+            if(result.value("ok",false) && result.contains("data") && result["data"].is_object()) {
                 const auto path=cloudText(result.at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
             }
             if(result.value("fatal",false))cloudConnectionLost();
@@ -635,7 +650,7 @@ void cloudTick() {
             response={{"token",discoveryRequestToken},{"status","failed"}};
             if(result.value("ok",false) && result.contains("data") && result["data"].is_object()) {
                 const auto& data=result["data"];
-                const auto status=data.value("status","");
+                const auto status=data.contains("status") && data["status"].is_string()?data["status"].get<std::string>():"";
                 if(status=="pending")response["status"]=status;
                 else if(status=="completed" && data.contains("rows") && data["rows"].is_array()) {
                     discoveryRows[discoveryRequestKey]=data["rows"];response["status"]=status;
@@ -956,18 +971,34 @@ namespace {
 LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
     switch(message){
     case WM_CREATE: SetTimer(hwnd,Tick,50,nullptr);return 0;
-    case PlaybackWake: cloudTick();return 0;
-    case WM_TIMER:
-        if(wp==PlaybackTick){cloudTick();return 0;}
-        if(wp==HostTick){if(hostHooks.tick)hostHooks.tick();return 0;}
-        if(appUpdates)appUpdates->tick();
-        localTick();lyricsTick();matchTick();cloudTick();coverTick();pollAudio();playerService().publish();
-        if(hostHooks.connectCloud && GetTickCount64()>=playbackSaveAt) {
-            savePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
+    case PlaybackWake:
+    case WM_TIMER: {
+        musxi::ReentrancyGuard dispatch(timerDispatchActive);
+        if(!dispatch || applicationClosing)return 0;
+        DeferredApplicationClose deferredClose{hwnd};
+        try {
+            if(message==PlaybackWake || wp==PlaybackTick){cloudTick();return 0;}
+            if(wp==HostTick){if(hostHooks.tick)hostHooks.tick();return 0;}
+            if(appUpdates)appUpdates->tick();
+            localTick();lyricsTick();matchTick();cloudTick();coverTick();pollAudio();playerService().publish();
+            if(hostHooks.connectCloud && GetTickCount64()>=playbackSaveAt) {
+                savePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
+            }
+            if(!toast.empty() && GetTickCount64()>=toastUntil)toast.clear();
+        } catch(const std::exception&) {
+            // Win32 must never receive a C++ exception from a timer callback.
+            // Keep the audio backend alive so a failed library/host task can be retried.
+            notice(L"后台操作暂时失败，请重试");
+            OutputDebugStringW(L"Musxi: background timer task failed.\n");
         }
-        if(!toast.empty() && GetTickCount64()>=toastUntil)toast.clear();
         return 0;
-    case WM_CLOSE: if(hostHooks.canClose && !hostHooks.canClose())return 0;break;
+    }
+    case WM_CLOSE:
+        // A CEF/COM nested pump must not tear down state still used by a timer.
+        // Repost once after the outer callback returns, never inside that pump.
+        if(timerDispatchActive){applicationClosePending=true;return 0;}
+        if(hostHooks.canClose && !hostHooks.canClose())return 0;
+        break;
     case ImportLocalFolder: chooseLocalFolder();return 0;
     case WM_DESTROY:
         applicationClosing=true;
@@ -982,6 +1013,7 @@ LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
 }
 int runApplication(void* nativeInstance){
     applicationClosing=false;
+    applicationClosePending=false;
     cloud::testProfile=hostHooks.testProfile;
     if(hostHooks.connectCloud && !hostHooks.testProfile && !cloud::migrateTestProfile())
         notice(L"测试版账号数据暂时无法迁入，请检查本机存储空间");
