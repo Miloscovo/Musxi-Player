@@ -3,9 +3,11 @@ const {spawn}=require('node:child_process');
 const path=require('node:path');
 const readline=require('node:readline');
 const {cacheAudio}=require('./netease.cjs');
+const {readPlaylistPage}=require('./playlist-read.cjs');
 const reasons=new Set(['invalid_data','timeout','network','platform_error']);
 class QQAdapter {
-  constructor(spawnChild=spawn){this.spawnChild=spawnChild;this.child=null;this.pending=null;this.queue=Promise.resolve();}
+  constructor(spawnChild=spawn){this.spawnChild=spawnChild;this.child=null;this.pending=null;this.queue=Promise.resolve();this.queuedCommands=0;}
+  canStartDiscovery(){return this.queuedCommands===0;}
   start(request){
     if(this.child)return;
     const python=path.resolve(__dirname,'../runtime/python/python.exe');
@@ -40,19 +42,23 @@ class QQAdapter {
       const tracks=[];let playlist;
       for(let page=1;page<=100;page++) {
         request.signal?.throwIfAborted();
-        const result=await this.command({...request,op:'tracks_page',page});
+        const result=await readPlaylistPage(()=>this.command({...request,op:'tracks_page',page}),request.signal);
         request.signal?.throwIfAborted();playlist=result.playlist;tracks.push(...result.tracks);
         request.onProgress({playlist,tracks});
         if(!result.hasMore)return {playlist,tracks};
       }
       throw Error('QQ 歌单歌曲超过当前上限');
     }
-    const result=await this.command(request);
+    const result=await (request.op==='tracks'
+      ? readPlaylistPage(()=>this.command(request),request.signal)
+      : this.command(request));
     if(request.op==='audio')return cacheAudio(result.url,result.track,result.quality,request.cacheDir,request.signal,request.stream);
     return result;
   }
   command(request) {
-    const result=this.queue.then(()=>{request.signal?.throwIfAborted();return this.send(request);});
+    ++this.queuedCommands;
+    const result=this.queue.then(()=>{request.signal?.throwIfAborted();return this.send(request);})
+      .finally(()=>{--this.queuedCommands;});
     this.queue=result.catch(()=>{});return result;
   }
   async send(request){

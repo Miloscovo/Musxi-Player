@@ -244,9 +244,9 @@ export async function verifyDynamicWallpaperUI() {
     project('Musxi Broken Smoke')!.click();
     await waitFor(() => project('Musxi Broken Smoke')?.getAttribute('aria-pressed') === 'true', 'Broken fixture selection did not settle');
     button('.wallpaper-extension', '预览效果').click();
-    await waitFor(() => !!project('Musxi Video Smoke') && !document.querySelector('.wallpaper-preview-bar') && !!button('.wallpaper-error','重试'), 'Broken preview did not return to manager with retry');
+    await waitFor(() => !!project('Musxi Video Smoke') && !document.querySelector('.wallpaper-preview-bar') && !!document.querySelector('.wallpaper-extension .wallpaper-retry'), 'Broken preview did not return to manager with retry');
     if (document.querySelector('.dynamic-wallpaper-layer iframe') !== originalFrame || !document.querySelector('.has-dynamic-wallpaper')) throw new Error('Failed preview discarded the applied wallpaper');
-    if(!button('.wallpaper-error','重试'))throw new Error('Failed preview did not offer retry');
+    if(!document.querySelector('.wallpaper-extension .wallpaper-retry'))throw new Error('Failed preview did not offer retry');
     project('Musxi Video Smoke')!.click();
     await waitFor(() => project('Musxi Video Smoke')?.getAttribute('aria-pressed') === 'true', 'Video selection did not settle');
     button('.wallpaper-extension', '预览效果').click();

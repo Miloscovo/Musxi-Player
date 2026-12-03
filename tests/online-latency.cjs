@@ -69,6 +69,47 @@ async function audio() {
   }finally{await closeAudioDownloads();server.closeAllConnections();server.close();await fs.rm(dir,{recursive:true,force:true});}
   return {completeDownload:summarize(full),streamPathReady:summarize(first)};
 }
+async function playbackSwitch() {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'musxi-onset-'));
+  const queued=[],latest=[];
+  try {
+    for(let trial=0;trial<5;trial++) {
+      const adapter={async run(request) {
+        await delay(request.id==='slow'?400:25);
+        request.signal?.throwIfAborted();
+        const file=path.join(dir,request.id+'.mp3');
+        await fs.writeFile(file,'fixture');
+        return {path:file,track:{id:request.id},quality:request.quality};
+      }};
+      const manager=new MultiPlatform({kugou:adapter});
+      const request=id=>({op:'audio',id,cacheDir:dir,defaultQuality:'320'});
+      const slow=manager.run(request('slow'));await delay(20);
+      let clicked=performance.now();
+      await slow;
+      const before=await manager.run(request('fast'));
+      queued.push(performance.now()-clicked);
+      assert.equal(before.quality,'320');
+      await Promise.all([fs.unlink(before.path),fs.unlink(path.join(dir,'slow.mp3'))]);
+      const start=id=>manager.run({...request(id),op:'audio_start',token:id});
+      await start('slow');await delay(20);
+      clicked=performance.now();await start('fast');
+      let result;
+      do {
+        await delay(5);
+        result=await manager.run({op:'audio_result',token:'fast'});
+      } while(result.status==='pending' && performance.now()-clicked<2000);
+      latest.push(performance.now()-clicked);
+      assert.equal(result.status,'ready');
+      assert.equal(result.data.quality,'320');
+      assert.equal((await manager.run({op:'audio_result',token:'slow'})).status,'cancelled');
+      await manager.close();await fs.unlink(result.data.path);
+      assert.deepEqual(await fs.readdir(dir),[]);
+    }
+  } finally {await fs.rm(dir,{recursive:true,force:true});}
+  assert.ok(Math.max(...latest)<Math.min(...queued));
+  return {conditions:'Click B 20 ms after A; fixed 400 ms A and 25 ms B provider delay; 5 ms result polling. Service path readiness only.',
+    previousSerialized:summarize(queued),latestSelection:summarize(latest)};
+}
 async function startupComparison() {
   const previous=[],cached=[],first=[],all=[],background=[];
   for(let trial=0;trial<5;trial++) {
@@ -116,6 +157,7 @@ async function startupComparison() {
   const results={conditions:'Synthetic 900-song playlists, 25ms per upstream request; audio 1MiB loopback, 64KiB/25ms; 5 trials. Service readiness only, not public-network latency or physical sound.',playlists:{}};
   for(const platform of ['netease','kugou','qq'])results.playlists[platform]=await playlists(platform);
   results.audio=await audio();
+  results.playbackSwitch=await playbackSwitch();
   const output=path.resolve(process.argv[2] || path.join(__dirname,'../build/online-latency-results.json'));
   await fs.writeFile(output,JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));
 })().catch(error=>{console.error(error);process.exitCode=1;});

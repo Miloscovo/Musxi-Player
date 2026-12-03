@@ -10,21 +10,38 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 from extension_packages import PackageError, Store
-from webwallgl_package import download_release
+from webwallgl_package import PACKAGE_ID, command, download_release
 
 
 class ExtensionPackagesTest(unittest.TestCase):
+    def test_wallpaper_check_only_reads_version_pointer(self):
+        for latest, expected in (("1.10.0", True), ("1.9.0", False), ("1.8.9", False)):
+            with self.subTest(latest=latest), patch("webwallgl_package.Store") as store, patch("urllib.request.build_opener") as opener:
+                store.return_value.active = {PACKAGE_ID: {"active": {"version": "1.9.0"}}}
+                opener.return_value.open.return_value = io.BytesIO(f"dynamic-wallpaper-v{latest}".encode())
+                self.assertIs(command(None, "1.0.0", {"operation": "check", "public": ""}), expected)
+                opener.return_value.open.assert_called_once()
+                self.assertTrue(opener.return_value.open.call_args.args[0].endswith("/latest-stable.txt"))
+
     def test_wallpaper_download_restarts_after_truncated_response(self):
         truncated, complete = io.BytesIO(b"partial"), io.BytesIO(b"fixture ZIP")
         for response in (truncated, complete):
             response.headers = {"Content-Length": "11"}
         opener = Mock()
-        opener.open.side_effect = [truncated, complete]
+        opener.open.side_effect = [io.BytesIO(b"dynamic-wallpaper-v1.0.0\n"), truncated, complete]
         with tempfile.TemporaryDirectory() as temp, patch("urllib.request.build_opener", return_value=opener):
             archive = Path(temp) / "webwallgl.zip"
-            download_release(archive)
+            self.assertEqual(download_release(archive), "1.0.0")
             self.assertEqual(archive.read_bytes(), b"fixture ZIP")
-        self.assertEqual(opener.open.call_count, 2)
+        self.assertEqual(opener.open.call_count, 3)
+        self.assertTrue(opener.open.call_args.args[0].endswith("/releases/download/dynamic-wallpaper-v1.0.0/webwallgl.zip"))
+
+    def test_reject_other_plugin_tag(self):
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(b"other-v1.0.0")
+            with self.assertRaisesRegex(PackageError, "wallpaper_release_unavailable"):
+                download_release(Path("unused"))
+            build.return_value.open.assert_called_once()
 
     def archive(self, root, version="1.0.0", extra=None, digest=None):
         file = root / "extension.zip"

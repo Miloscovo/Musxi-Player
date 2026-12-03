@@ -27,11 +27,16 @@ if (-not (Test-Path -LiteralPath "$source/configure")) {
 [IO.File]::WriteAllText("$source/VERSION", "n9.0.2-3-ga5923073bf`n")
 $object=Join-Path $WorkDirectory 'obj'
 New-Item -ItemType Directory -Force -Path $object | Out-Null
+# The MSVC make rules can reuse stale decoder/demuxer registry objects after reconfiguration.
+$cleanObjects = if (Test-Path -LiteralPath "$object/ffbuild/config.mak") {
+    "'$(Bash-Path $Make)' clean"
+}
 $shell=@"
 #!/usr/bin/env bash
 set -euo pipefail
 cd '$(Bash-Path $object)'
-'$(Bash-Path $source)/configure' --toolchain=msvc --arch=x86_64 --target-os=win32 --prefix='$(Bash-Path $Prefix)' --enable-shared --disable-static --disable-gpl --disable-nonfree --disable-version3 --disable-autodetect --disable-debug --disable-doc --disable-programs --disable-avdevice --disable-avfilter --disable-swscale --disable-network --disable-everything --enable-avcodec --enable-avformat --enable-avutil --enable-swresample --enable-demuxer=wav,mp3,flac,mov,aac,ogg,asf --enable-protocol=file --enable-parser=aac,aac_latm,ac3,dca,flac,mpegaudio,opus,vorbis --enable-decoder='aac,aac_fixed,aac_latm,alac,flac,mp3,mp3float,mp2,mp2float,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,wmavoice,pcm*,adpcm*,ac3,eac3,dca,ape,wavpack,tak,tta' --extra-version=musxi-local-1
+'$(Bash-Path $source)/configure' --toolchain=msvc --arch=x86_64 --target-os=win32 --prefix='$(Bash-Path $Prefix)' --enable-shared --disable-static --disable-gpl --disable-nonfree --disable-version3 --disable-autodetect --disable-debug --disable-doc --disable-programs --disable-avdevice --disable-avfilter --disable-swscale --disable-network --disable-everything --enable-avcodec --enable-avformat --enable-avutil --enable-swresample --enable-demuxer=wav,mp3,flac,mov,aac,ogg,asf,dsf --enable-protocol=file --enable-parser=aac,aac_latm,ac3,dca,flac,mpegaudio,opus,vorbis --enable-decoder='aac,aac_fixed,aac_latm,alac,flac,mp3,mp3float,mp2,mp2float,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,wmavoice,pcm*,adpcm*,ac3,eac3,dca,ape,wavpack,tak,tta,dsd_lsbf_planar,dsd_msbf_planar' --extra-version=musxi-local-2
+$cleanObjects
 '$(Bash-Path $Make)' -j6
 '$(Bash-Path $Make)' install
 "@

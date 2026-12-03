@@ -175,6 +175,35 @@ test('favorites sort globally by newest collection time, keeping ties stable and
   assert.deepEqual((await a.run({op:'tracks',id:'2'})).tracks.map(t=>t.fileId),['1','2','3','4','5']);
   assert.equal(track({collecttime:'2026-09-14 17:00:00'}).collectedAt,Date.parse('2026-09-14T17:00:00+08:00'));
 });
+test('favorites retry a failed page once and retain sorted rows if the read still fails',async()=>{
+  const {MultiPlatform}=require('./multi-platform.cjs');
+  let pageTwoAttempts=0, recover=true;
+  const adapter=authenticated(async(name,params)=>{
+    if(name==='user_playlist')return response({total:1,info:[{listid:1,name:'我喜欢',is_def:2,is_edit:1}]});
+    assert.equal(name,'playlist_track_all_new');
+    if(params.page===1)return response({total:3,info:[{fileid:1,collecttime:1700000000},{fileid:2,collecttime:1700000030}]});
+    if(++pageTwoAttempts===1 || !recover)throw Error('offline');
+    return response({total:3,info:[{fileid:3,collecttime:1700000040}]});
+  });
+  await adapter.run({op:'sync',light:true});
+  const manager=new MultiPlatform({kugou:adapter});
+  const load=async token=>{
+    await manager.run({op:'tracks_start',id:'1',token});
+    await manager.loading.promise;
+    return manager.run({op:'tracks_progress',token});
+  };
+  const complete=await load('complete');
+  assert.equal(complete.status,'completed');
+  assert.equal(pageTwoAttempts,2);
+  assert.deepEqual(complete.tracks.map(row=>row.fileId),['3','2','1']);
+  manager.readCache.clear();
+  pageTwoAttempts=0;recover=false;
+  const failed=await load('failed');
+  assert.equal(failed.status,'failed');
+  assert.equal(pageTwoAttempts,2);
+  assert.deepEqual(failed.tracks.map(row=>row.fileId),['2','1']);
+  assert.equal(manager.readCache.size,0,'partial favorites must not replace a complete cache');
+});
 test('guest search maps results, pagination and playable IDs without altering library', async () => {
   const a = new Adapter(async (name, params) => {
     assert.equal(name, 'search');assert.equal(params.keywords, '中文歌名');assert.equal(params.pagesize, 30);

@@ -1,3 +1,4 @@
+import CardGridSkeleton from '../components/CardGridSkeleton';
 import { platformNames, type LibraryState, type Track } from '../native/library';
 import { canOpenPlaylist } from '../lib/playlistLoadingCounts';
 import CoverImage from '../components/CoverImage';
@@ -15,11 +16,7 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
   open: (id: string) => void;
   signIn: () => void;
 }) {
-  if (playlistsLoading) return <div className="playlist-grid" role="status" aria-label="正在加载歌单列表">
-    {Array.from({ length: skeletonCount }, (_, index) => <div key={index} className="playlist playlist-skeleton" aria-hidden="true">
-      <i className="cover"/><div className="playlist-info"><i/><i/></div>
-    </div>)}
-  </div>;
+  if (playlistsLoading) return <CardGridSkeleton count={skeletonCount} label="正在加载歌单列表"/>;
   return <>
     <div className="playlist-grid">
       {created && state?.connected && <Button variant="ghost" className="playlist"

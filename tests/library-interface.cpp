@@ -57,6 +57,33 @@ int main() try {
         require(dispatched["op"]=="startup" && cloudAccounts[1]["verifying"]==true
             && cloudAccounts[0]["verifying"]==false && cloudAccounts[2]["verifying"]==false,"saved startup did not isolate account verification");
         (void)cloudFuture.get();
+        cloudConnect(guest);
+        const Json recommended={{"id","netease:recommend:1"},{"name","Public collection"},{"platform","netease"},{"cookie","PRIVATE"}};
+        cloudRequestOverride=[&](const Json& request)->Json {
+            dispatched=request;
+            return {{"ok",true},{"data",{{"status","completed"},{"rows",Json::array({recommended})}}}};
+        };
+        const Json discover={{"platform","netease"},{"kind","playlists"},{"token","guest-check"}};
+        require(invoke("library.discover",discover).code==0 && dispatched["op"]=="discovery","guest could not request recommendations");
+        cloudTick();
+        const auto reply=invoke("library.discover",discover);
+        require(reply.code==0 && Json::parse(reply.json)["rows"][0]["id"]==recommended["id"] &&
+            reply.json.find("PRIVATE")==std::string::npos,"discovery response lost its public row boundary");
+        require(invoke("library.discover",{{"platform","netease"},{"kind","songs"},{"token","guest-check"}}).code==409,
+            "guest could access personalized song recommendations");
+        require(invoke("library.open",{{"id",recommended["id"]}}).code==0 && dispatched["op"]=="tracks_start",
+            "guest could not open a recommended playlist");
+        (void)cloudFuture.get();playlistLoading=false;playlistLoadToken.clear();cloudPlaylistId.clear();
+        require(invoke("library.discover",{{"platform","netease"},{"kind","playlists"},{"token","next-view"}}).code==0
+            && dispatched["op"]=="discovery","second discovery request did not start");
+        require(invoke("library.login",{{"platform","netease"}}).code==0 && dispatched["op"]=="discovery",
+            "login was rejected while discovery was in flight");
+        const bool wasInitialized=cloudInitialized;
+        cloudInitialized=true;
+        cloudTick();
+        require(dispatched["op"]=="qr" && dispatched["platform"]=="netease","queued login did not request a QR code");
+        (void)cloudFuture.get();cloudInitialized=wasInitialized;
+        discoveryRows.clear();discoveryResponses.clear();
         cloudRequestOverride={};libraryOperationStatus="idle";
         cloudConnect(guest);cloudAccounts.clear();cloud::testProfile=false;
     }
@@ -144,6 +171,40 @@ int main() try {
     auto second=invoke("library.play",{{"source","library"},{"id","1"}});
     require(second.code==0 && first.json!=second.json && cloudGeneration>generation && libraryNextPlay["id"]=="1","latest selection did not supersede");
     require(invoke("library.cancel").code==0 && libraryNextPlay.is_null() && libraryOperationStatus=="cancelled","play cancellation");
+    {
+        const auto previousQueue=cloudQueue;
+        const auto previousStatus=cloudStatus;
+        Json dispatch;
+        cloudRequestOverride=[&](const Json& request) {
+            dispatch=request;
+            return Json{{"ok",true},{"data",{{"token",request.value("token","")},{"status","pending"}}}};
+        };
+        cloudAudioJobsSupported=true;
+        const auto oldGeneration=++cloudGeneration;
+        cloudRequest({{"op","audio"},{"id","0"}});
+        require(dispatch["op"]=="audio_start" && dispatch["token"]==std::to_string(oldGeneration),
+            "audio job capability did not select the short request path");
+        cloudAudioPollAt=GetTickCount64()+60000;
+        cloudTick();
+        require(cloudAudioInFlight() && !cloudBusy(),"background point playback held the IPC response slot");
+        require(invoke("library.play",{{"source","library"},{"id","1"}}).code==0,"a pending audio job blocked the next selection");
+        cloudTick();
+        require(dispatch["op"]=="audio_start" && dispatch["id"]=="1" && libraryPlayTrackId=="1","the next song waited for the old audio job");
+        (void)cloudFuture.get();
+        cloudAudioPollAt=GetTickCount64()+60000;
+        const auto currentStatus=cloudStatus;
+        std::promise<Json> late;cloudFuture=late.get_future();cloudOperation="audio_result";requestGeneration=oldGeneration;
+        late.set_value({{"ok",true},{"data",{{"token",std::to_string(oldGeneration)},{"status","failed"},{"error","late fixture failure"}}}});
+        cloudTick();
+        require(cloudAudioInFlight() && cloudStatus==currentStatus && libraryOperationStatus=="pending" && libraryPlayTrackId=="1",
+            "a superseded failure overwrote the new selection");
+        require(invoke("library.cancel").code==0,"could not clear playback test intent");
+        cloudTick();
+        require(dispatch["op"]=="audio_job_cancel","cancel did not release the pending service job");
+        (void)cloudFuture.get();
+        cloudAudioJobsSupported=false;
+        cloudRequestOverride=nullptr;cloudQueue=previousQueue;cloudStatus=previousStatus;
+    }
     cloudTracks[0]["cover"]="https://example.com/known";
     require(invoke("library.image",{{"url","https://example.com/known"}}).code==0 && webWantedCovers.size()==1,"known cover was not queued");
     const std::string coverUrl="https://example.com/known";

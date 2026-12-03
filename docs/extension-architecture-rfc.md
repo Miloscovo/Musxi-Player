@@ -6,9 +6,9 @@ PR 1 完成内置音源注册。PR 2 合并原 PR 3 的动态壁纸接入。网�
 
 ### 官方 WebWallGL 扩展
 
-播放器从独立仓库 `Miloscovo/Musxi-Player-wallpaper-engine` 的 GitHub Releases 获取 `webwallgl.zip`。包 ID 为 `com.github.miloscovo.webwallgl`，宿主偏好继续使用 `musxi.webwallgl`。目录授权、预览、资源映射和壁纸设置由宿主管理。未安装时统一显示「下载并安装」，安装后由用户启用。
+播放器从独立仓库 `Miloscovo/Musxi-Player-plugins` 的 GitHub Releases 获取 `webwallgl.zip`。包 ID 为 `com.github.miloscovo.webwallgl`，宿主偏好继续使用 `musxi.webwallgl`。目录授权、预览、资源映射和壁纸设置由宿主管理。未安装时统一显示「下载并安装」，安装后由用户启用。
 
-发布时在 `frontend/` 运行 `npm run build:wallpaper`，随后用 `scripts/new-webwallgl-package.ps1` 打包并签名。GitHub Release 资产名称为 `webwallgl.zip`，包内提供与渲染器匹配的源码、构建配置和依赖锁文件。维护者使用 `-ProtectedSigningKey` 读取 Windows 当前用户 DPAPI 保护的签名密钥。正式构建使用仓库中的 `src/cef/webwallgl-release-public-key.txt` 验签。
+发布时在扩展仓库的 `plugins/dynamic-wallpaper/` 运行 `npm ci` 和 `npm run build`，随后用 `scripts/new-webwallgl-package.ps1` 打包并签名。标题和标签统一使用 `dynamic-wallpaper-v<版本>`。发布后更新该扩展目录下的 `latest-stable.txt`，播放器根据此标签获取稳定版。宿主的 CEF 测试使用首版签名包作为离线夹具。GitHub Release 资产名称为 `webwallgl.zip`，包内提供与渲染器匹配的源码、构建配置和依赖锁文件。维护者使用 `-ProtectedSigningKey` 读取 Windows 当前用户 DPAPI 保护的签名密钥。正式构建使用仓库中的 `src/cef/webwallgl-release-public-key.txt` 验签。
 
 宿主验证签名、包身份、契约版本、最低宿主版本和渲染资源摘要。更新保留一个可回退版本，在重启时选择新版并检查渲染器能否启动。卸载移除包和运行会话，保留壁纸目录、当前壁纸及播放设置。CEF smoke 使用独立的本地测试资源。
 

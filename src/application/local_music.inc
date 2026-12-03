@@ -1,6 +1,5 @@
 // Application-owned local catalog; UI receives public rows, never filesystem paths.
 constexpr UINT ImportLocalFolder=WM_APP+47;
-HWND applicationWindow=nullptr;
 bool localView=false,localActive=false,localLoaded=false,localImportPending=false;
 int localCurrent=-1;
 Json localTracks=Json::array();
@@ -12,7 +11,7 @@ std::atomic_bool localCancelled{false};
 bool savePlaybackHistory(const fs::path& file);
 bool localFormat(const fs::path& path) {
     auto extension=path.extension().wstring();CharLowerBuffW(extension.data(),static_cast<DWORD>(extension.size()));
-    for(const auto* supported:{L".mp3",L".wav",L".flac",L".aac",L".m4a",L".mp4",L".ogg",L".oga",L".opus",L".wma"})
+    for(const auto* supported:{L".mp3",L".wav",L".flac",L".aac",L".m4a",L".mp4",L".ogg",L".oga",L".opus",L".wma",L".dsf"})
         if(extension==supported)return true;
     return false;
 }

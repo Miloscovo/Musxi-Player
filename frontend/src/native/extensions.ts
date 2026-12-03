@@ -45,6 +45,8 @@ export function createExtensionsClient(host: CefTransport) {
   return Object.freeze({
     list: async (options?: RequestOptions) => parseSnapshot(await request(host, 'extensions.list', {}, options)),
     setEnabled: async (id: string, enabled: boolean) => parseSnapshot(await request(host, 'extensions.setEnabled', { id, enabled })),
+    checkWallpaperUpdate: async (options?: RequestOptions) =>
+      (await request(host, 'extensions.webwallgl.check', {}, options, 25000)) === true,
     webwallgl: async (operation: 'download' | 'remove' | 'loaded' | 'failed') =>
       parseDynamicState(await request(host, `extensions.webwallgl.${operation}`, {}, undefined, operation === 'download' ? 45000 : 25000)),
     packages: Object.freeze({

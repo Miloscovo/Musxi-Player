@@ -18,6 +18,11 @@ export function isDemoMode(host: CefTransport = globalThis as CefTransport, sear
 export function createDemoTransport(): CefTransport {
   const library = createDemoLibrary();
   library.recent=[];
+  const accounts = Object.entries(platformNames).map(([source,name]) => {
+    const platform = source as MusicPlatform;
+    return {platform,name,connected:platform === 'kugou',user:'虚拟演示账号',error:''};
+  });
+  library.accounts = accounts;
   let player = { ...createDemoPlayer() };
   let shortcutSettings = emptyShortcuts(), lastVolume = 50;
   let savedWallpaper:WallpaperImage|null=null, candidateWallpaper:WallpaperImage|null=null, wallpaperNumber=0;
@@ -37,6 +42,15 @@ export function createDemoTransport(): CefTransport {
   const desktop = { enabled: false, visible: false, locked: false, dual: true, panel: false, hover: false, fontSize: 30, color: 'theme' };
   const songs = demoSongs();
   const lists = new Map(library.playlists.map(list => [list.id, demoPlaylistSongs(list.id)]));
+  const recommendationSongs = (platform: MusicPlatform) => songs.filter(song => !song.id.startsWith('local:')).slice(
+    Object.keys(platformNames).indexOf(platform), 8).map(song => ({...song, platform}));
+  const recommendationLists = Object.entries(platformNames).map(([source, label]) => {
+    const platform = source as MusicPlatform;
+    const rows = recommendationSongs(platform);
+    const id = platform + ':recommend:demo';
+    lists.set(id, rows);
+    return { id, platform, name: label + '推荐', artist: '', cover: rows[0]?.cover || '', duration: 0, count: rows.length, editable: false };
+  });
   const platformLikes = new Map<MusicPlatform,Set<string>>();
   const listeners = new Map<number, (reply: string) => void>();
   let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }], replayGain: false, exclusiveMode: false };
@@ -192,6 +206,8 @@ export function createDemoTransport(): CefTransport {
       for (const list of [...library.playlists, ...library.localPlaylists!]) list.count = lists.get(list.id)?.length || 0;
       return library;
     }
+    if (command === 'library.discover') return {status:'completed', rows:p.kind === 'playlists'
+      ? recommendationLists.filter(list => list.platform === p.platform) : recommendationSongs(p.platform)};
     if (command === 'library.image') return '';
     if (command === 'library.lyricsMatch') return lyricsMatch.run(p);
     if (command === 'library.lyrics') {
@@ -214,10 +230,16 @@ export function createDemoTransport(): CefTransport {
       case 'library.open':
         if (p.id === 'musxi:cloud-favorites' && !library.connected) fail('请先登录音乐平台');
         if (p.id !== 'musxi:local' && p.id !== 'musxi:cloud-favorites' && !lists.has(p.id)) fail('演示歌单不存在', 404);
-        library.playlistId = p.id; library.playlistName = p.id === 'musxi:cloud-favorites' ? '云端收藏整合' : [...library.playlists, ...library.localPlaylists!].find(list => list.id === p.id)?.name || '本地歌曲整合'; break;
+        library.playlistId = p.id; library.playlistName = p.id === 'musxi:cloud-favorites' ? '云端收藏整合' : [...library.playlists, ...library.localPlaylists!, ...recommendationLists].find(list => list.id === p.id)?.name || '本地歌曲整合'; break;
       case 'library.play': {
         const rows = p.source === 'recent' ? library.recent! : p.source === 'queue' ? queue() : p.source === 'search' ? library.search : p.source === 'local' ? songs.filter(song => song.id.startsWith('local:')) : currentRows();
         const song = rows.find(row => row.id === p.id) || fail('歌曲不在当前列表中', 404); play(song); break;
+      }
+      case 'library.playDiscovery': {
+        const rows = recommendationSongs(p.platform);
+        const song = rows.find(row => row.id === p.id) || fail('歌曲不在当前推荐中', 404);
+        library.queue = queue().filter(queued => !rows.some(row => row.id === queued.id));
+        rows.forEach(enqueue); play(song); break;
       }
       case 'library.playPlaylist': {
         const rows = p.id === 'musxi:cloud-favorites' ? favoriteRows() : p.id === 'musxi:local' ? songs.filter(song => song.id.startsWith('local:')) : lists.get(p.id);
@@ -308,9 +330,8 @@ export function createDemoTransport(): CefTransport {
       case 'library.login': case 'library.logout': {
         const platform=(p.platform || 'kugou') as MusicPlatform;
         if(!['kugou','netease','qq'].includes(platform))fail('未知账号平台');
-        library.accounts ||= (['kugou','netease','qq'] as MusicPlatform[]).map(platform=>({platform,name:platformNames[platform],connected:platform==='kugou' && library.connected,user:'虚拟演示账号',error:''}));
-        library.accounts.find(a=>a.platform===platform)!.connected=command==='library.login';
-        library.loginPlatform=platform;library.connected=library.accounts.some(a=>a.connected);
+        accounts.find(a=>a.platform===platform)!.connected=command==='library.login';
+        library.loginPlatform=platform;library.connected=accounts.some(a=>a.connected);
         library.notice=command==='library.login'?'已登录虚拟演示账号，不连接真实服务。':'已退出所选虚拟演示账号。';break;
       }
       case 'library.sync': library.notice = '演示数据无需同步。'; break;

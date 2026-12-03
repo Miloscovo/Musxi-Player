@@ -15,7 +15,9 @@ foreach(pair "mp3|libmp3lame" "flac|flac" "m4a|aac" "aac|aac" "ogg|libvorbis" "o
   list(GET fields 1 encoder)
   run(-i "${OUT}/source.wav" -c:a "${encoder}" "${OUT}/source.${extension}")
 endforeach()
-foreach(extension wav mp3 flac m4a aac ogg opus wma)
+execute_process(COMMAND node "${CMAKE_CURRENT_LIST_DIR}/dsd512-fixture.cjs" "${OUT}/source.dsf"
+  COMMAND_ERROR_IS_FATAL ANY)
+foreach(extension wav mp3 flac m4a aac ogg opus wma dsf)
   run(-i "${OUT}/source.${extension}" -af "aresample=48000:filter_size=128:tsf=dblp:osf=flt:ochl=stereo"
       -c:a pcm_f32le -f f32le "${OUT}/${extension}.f32")
 endforeach()

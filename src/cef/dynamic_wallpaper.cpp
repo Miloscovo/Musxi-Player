@@ -255,10 +255,6 @@ void initDynamicWallpaper(const fs::path& profile,const fs::path& assets,bool sm
             catch(const std::exception&){packageMessage="无法验证已安装的动态壁纸扩展";}
         }
         auto prefs=loadExtensionPreferences(extensionPath,configPath,saved);
-        if(!testing && installedVersion.empty() && prefs["enabled"].value(WallpaperExtensionId,false)) {
-            prefs["enabled"][WallpaperExtensionId]=false;
-            saveExtensionJson(extensionPath,prefs);
-        }
         enabled=(testing || !installedVersion.empty()) && prefs["enabled"].value(WallpaperExtensionId,false);
     }
     catch(const std::exception&) {preferencesFailed=true;}
@@ -306,6 +302,7 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
         return {0,{},state().dump()};
     }
     try {
+        if(command=="extensions.webwallgl.check")return {0,{},officialWallpaperPackage("check")};
         if(command=="extensions.webwallgl.download"){
             const auto result=Json::parse(officialWallpaperPackage("download"));
             std::lock_guard lock(guard);

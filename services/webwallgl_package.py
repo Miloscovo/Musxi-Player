@@ -3,6 +3,7 @@ import ctypes
 import hashlib
 import http.client
 from pathlib import Path
+import re
 import struct
 import shutil
 import ssl
@@ -15,7 +16,7 @@ from extension_packages import MAX_ARCHIVE, PackageError, Store, atomic_json, ma
 
 
 PACKAGE_ID = "com.github.miloscovo.webwallgl"
-REPOSITORY = "Miloscovo/Musxi-Player-wallpaper-engine"
+REPOSITORY = "Miloscovo/Musxi-Player-plugins"
 ASSETS = {"player.html", "renderer.js", "renderer.css"}
 
 
@@ -68,11 +69,24 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def release_tag(opener):
+    pointer = f"https://raw.githubusercontent.com/{REPOSITORY}/main/plugins/dynamic-wallpaper/latest-stable.txt"
+    with opener.open(pointer, timeout=5) as response:
+        raw = response.read(65)
+    require(len(raw) <= 64 and re.fullmatch(
+        rb"dynamic-wallpaper-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\r?\n?", raw
+    ), "wallpaper_release_unavailable")
+    return raw.decode("ascii").strip()
+
+
 def download_release(archive):
     opener = urllib.request.build_opener(ReleaseRedirect())
-    url = f"https://github.com/{REPOSITORY}/releases/latest/download/webwallgl.zip"
+    tag = None
     for attempt in range(2):
         try:
+            if tag is None:
+                tag = release_tag(opener)
+            url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/webwallgl.zip"
             with opener.open(url, timeout=5) as incoming, archive.open("wb") as output:
                 size = 0
                 declared = incoming.headers.get("Content-Length")
@@ -82,7 +96,7 @@ def download_release(archive):
                     output.write(block)
                 if declared is not None and size != int(declared):
                     raise http.client.IncompleteRead(b"")
-            return
+            return tag.removeprefix("dynamic-wallpaper-v")
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise PackageError("wallpaper_release_unavailable") from error
@@ -96,6 +110,12 @@ def command(root, version, request):
     action, public = request["operation"], request["public"]
     store = Store(root, version)
     record = store.active.get(PACKAGE_ID)
+
+    if action == "check":
+        if not record:
+            return False
+        latest = release_tag(urllib.request.build_opener(ReleaseRedirect())).removeprefix("dynamic-wallpaper-v")
+        return version_key(latest) > version_key(record["active"]["version"])
 
     def restore(result):
         store.active[PACKAGE_ID] = {"active": record["previous"]}
@@ -129,11 +149,12 @@ def command(root, version, request):
     require(action == "download" and len(public) == 128, "wallpaper_signing_unavailable")
     with tempfile.TemporaryDirectory() as temporary:
         archive = Path(temporary) / "webwallgl.zip"
-        download_release(archive)
+        release_version = download_release(archive)
         preview = store.prepare(archive)
         staged = store.location(store.stage, preview["ticket"])
         try:
             checked = checked_package(no_reparse(staged / "payload"), version, public)
+            require(checked["version"] == release_version, "invalid_wallpaper_package")
             if record and version_key(checked["version"]) <= version_key(record["active"]["version"]):
                 require(version_key(checked["version"]) == version_key(record["active"]["version"]), "older_wallpaper_package")
                 try:

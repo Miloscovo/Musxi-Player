@@ -92,7 +92,7 @@ void gaplessTick() {
     if(gapless.token && !gaplessValid(audio))cancelGapless();
     if(gapless.token) {gaplessPrepareOutput();return;}
     if(applicationClosing || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
-       !libraryNextPlay.is_null() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
+       !libraryNextPlay.is_null() || cloudAudioInFlight() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
        !currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=audioTrackId)return;
     if(!cloudTempPath.empty()) {
         // A cache can become inaccessible while the current decoder still has
@@ -124,7 +124,7 @@ void gaplessTick() {
 }
 void gaplessCloudReply(const std::string& op,const Json& result) {
     const auto token=gaplessCloudToken;
-    if(result.value("fatal",false)) {cloudBridge.stop();cloudInitialized=false;cloudConnected=false;}
+    if(result.value("fatal",false))cloudConnectionLost();
     try {
         const auto data=result.value("data",Json::object());
         const bool active=gapless.token==token && gaplessValid(audioBackend().snapshot());

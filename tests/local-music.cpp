@@ -24,7 +24,7 @@ int main(int argc,char** argv) {
     try {
         const auto nested=folder/L"歌曲 子文件夹";fs::create_directories(nested);
         fs::copy_file(fs::path(argv[1])/L"source.wav",folder/L"测试音乐.WAV");
-        fs::copy_file(fs::path(argv[1])/L"source.flac",nested/L"另一首歌.flac");
+        fs::copy_file(fs::path(argv[1])/L"source.dsf",nested/L"另一首歌.DSF");
         {std::ofstream bad(folder/L"broken.mp3");bad<<"not audio";}
         {std::ofstream other(folder/L"readme.txt");other<<"ignored";}
         auto scan=std::async(std::launch::async,[&]{return scanLocalFolder(folder,Json::array());}).get();
@@ -36,10 +36,10 @@ int main(int argc,char** argv) {
         requireLocal(repeat["folders"].size()==1,"duplicate folder created a second playlist");
         auto overlap=scanLocalFolder(nested,repeat["tracks"],repeat["folders"]);
         requireLocal(overlap["folders"].size()==2 && overlap["tracks"].size()==2,"overlapping import duplicated songs or lost folder");
-        const auto sharedRow=std::find_if(overlap["tracks"].begin(),overlap["tracks"].end(),[&](const Json& row){return fs::u8path(row.at("path").get<std::string>())==nested/L"另一首歌.flac";});
+        const auto sharedRow=std::find_if(overlap["tracks"].begin(),overlap["tracks"].end(),[&](const Json& row){return fs::u8path(row.at("path").get<std::string>())==nested/L"另一首歌.DSF";});
         requireLocal(sharedRow!=overlap["tracks"].end(),"shared fixture missing");
         const auto sharedId=sharedRow->at("id").get<std::string>();
-        fs::remove(nested/L"另一首歌.flac");
+        fs::remove(nested/L"另一首歌.DSF");
         fs::copy_file(fs::path(argv[1])/L"source.wav",folder/L"new.wav");
         auto rescanned=scanLocalFolder(folder,overlap["tracks"],overlap["folders"],0,true);
         requireLocal(rescanned["added"]==1 && rescanned["removed"]==1 && rescanned["tracks"].size()==3,"rescan did not add and remove folder memberships");
@@ -49,7 +49,7 @@ int main(int argc,char** argv) {
         requireLocal(nestedScan["tracks"].size()==2,"rescan retained song missing from all folders");
         bool missingFailed=false;try {scanLocalFolder(folder/L"missing",overlap["tracks"],overlap["folders"],0,true);}catch(...) {missingFailed=true;}
         requireLocal(missingFailed,"missing folder rescan did not fail safely");
-        fs::remove(folder/L"new.wav");fs::copy_file(fs::path(argv[1])/L"source.flac",nested/L"另一首歌.flac");
+        fs::remove(folder/L"new.wav");fs::copy_file(fs::path(argv[1])/L"source.dsf",nested/L"另一首歌.DSF");
         const auto catalog=folder/L"local-music.json";
         requireLocal(saveLocalCatalog(overlap["tracks"],catalog,overlap["folders"]),"catalog save failed");
         localLoaded=false;localTracks=Json::array();loadLocalCatalog(catalog);
@@ -168,7 +168,7 @@ int main(int argc,char** argv) {
         requireLocal(localTracks.size()==1 && localFolders.size()==2 && localVisibleTracks().empty() && localPlaylistRows()[1]["count"]==0 && cloudQueue.size()==1,"all-local removal retained a song or removed its empty folder");
         requireLocal(opened && audioTrackId==restoredId && localActive && audioBackend().snapshot().generation==trackGeneration,"track removal interrupted current playback");
         localLoaded=false;loadLocalCatalog(cloud::dataDir()/L"local-music.json");
-        requireLocal(localTracks.size()==1 && fs::exists(nested/L"另一首歌.flac"),"track removal did not persist or deleted the music file");
+        requireLocal(localTracks.size()==1 && fs::exists(nested/L"另一首歌.DSF"),"track removal did not persist or deleted the music file");
         localTracks=trackRows;localFolders=trackFolders;
         requireLocal(saveLocalCatalog(localTracks,cloud::dataDir()/L"local-music.json",localFolders),"test catalog restore failed");
         const auto removeFolder=[](const Json& params){return musxi::applicationLibrary("library.removeLocalFolder",params.dump());};
@@ -190,7 +190,7 @@ int main(int argc,char** argv) {
         requireLocal(cloudQueue.size()==1 && cloudCurrent==0 && localFolderId.empty(),"folder removal did not update queue/current view");
         requireLocal(removeFolder({{"id",nestedId}}).code==0 && localFolders.empty() && localTracks.empty() && cloudQueue.empty(),"last folder retained orphan catalog/queue entries");
         requireLocal(opened && audioTrackId==restoredId && localActive && localCurrent==-1 && audioBackend().snapshot().generation==removalGeneration,"folder removal interrupted current playback");
-        requireLocal(fs::exists(folder/L"测试音乐.WAV") && fs::exists(nested/L"另一首歌.flac"),"folder removal deleted disk files");
+        requireLocal(fs::exists(folder/L"测试音乐.WAV") && fs::exists(nested/L"另一首歌.DSF"),"folder removal deleted disk files");
         localLoaded=false;localIdHighWater=0;loadLocalCatalog(nativeCatalog);
         requireLocal(localTracks.empty() && localFolders.empty() && localIdHighWater==highWater,"removed catalog/high-water mark did not survive reload");
         const auto importedAgain=scanLocalFolder(folder,localTracks,localFolders,localIdHighWater);
