@@ -4,6 +4,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -67,6 +70,22 @@ class PlaylistManagementUiTest {
         var value: String? = null
         compose.setContent { PlaylistNameDialog(PlaylistNameUi("新建歌单", "", Platform.QQ), {}) { value = it } }
         compose.onNodeWithText("创建").assertIsNotEnabled()
+    }
+
+    @Test fun listLongPressAndDotsManageTheSamePlaylistWithoutOpeningIt() {
+        val managed = mutableListOf<PlaylistSummary>()
+        val opened = mutableListOf<PlaylistSummary>()
+        compose.setContent {
+            LibraryContent(PlaylistUiState(items = listOf(playlist), accountVerified = true, complete = true), {},
+                initialDensity = LibraryDensity.LIST, onOpenPlaylist = { opened += it },
+                onPlaylistMenu = { managed += it })
+        }
+        compose.onNodeWithText(playlist.title).performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("歌单操作：${playlist.title}").performClick()
+        assertEquals(listOf(playlist, playlist), managed)
+        assertTrue(opened.isEmpty())
+        compose.onNodeWithText(playlist.title).performClick()
+        assertEquals(listOf(playlist), opened)
     }
 
     @Test fun eachPlaylistIsALazyItemAndADeepRowCanBeReached() {

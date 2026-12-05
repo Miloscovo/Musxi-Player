@@ -1,6 +1,8 @@
 package tech.musxi.player.ui.design
 
 import androidx.compose.runtime.Composable
+import tech.musxi.core.settings.LockScreenLyricsLayout
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.player.ui.lockscreen.LockScreenActions
 import tech.musxi.player.ui.lockscreen.LockScreenPage
@@ -22,6 +24,11 @@ fun LockScreenSheet(
     progress: Float = 0.44f,
     fontSize: LyricsFontSize = LyricsFontSize.MEDIUM,
     accentCurrent: Boolean = true,
+    layout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
+    lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
+    lyricsMainFontWeight: Int = 500,
+    lyricsTranslationFontWeight: Int = 400,
+    lyricsInactiveBlur: Boolean = false,
 ) {
     MusxiTheme(accent = Accent.MIST, mode = mode) {
         val dark = mode != ThemeMode.LIGHT
@@ -32,6 +39,11 @@ fun LockScreenSheet(
             progress = { progress },
             fontSize = fontSize,
             accentCurrent = accentCurrent,
+            layout = layout,
+            lyricsAlignment = lyricsAlignment,
+            lyricsMainFontWeight = lyricsMainFontWeight,
+            lyricsTranslationFontWeight = lyricsTranslationFontWeight,
+            lyricsInactiveBlur = lyricsInactiveBlur,
         )
     }
 }

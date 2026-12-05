@@ -1,4 +1,4 @@
-﻿package tech.musxi.player.ui.player
+package tech.musxi.player.ui.player
 
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -12,21 +12,29 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +57,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -68,14 +79,19 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
@@ -83,18 +99,125 @@ import coil3.compose.AsyncImage
 import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.OpticallyCentredText
 import tech.musxi.player.ui.components.ProgressArc
+import tech.musxi.player.ui.components.TactileIconButton
+import tech.musxi.player.ui.components.inertWhileHidden
+import tech.musxi.player.ui.components.isLargeFont
+import tech.musxi.player.ui.components.WideWidthBreakpoint
+import tech.musxi.player.ui.components.readableWidth
 import tech.musxi.player.ui.model.formatDuration
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.displayName
+import tech.musxi.player.ui.theme.rememberReducedMotion
 import tech.musxi.player.ui.theme.tabular
 import tech.musxi.playback.PlaybackRepeatMode
 import tech.musxi.player.ui.theme.SystemBarIcons
 
 private val PlayerContentInset = 32.dp
-private val PlayerActionWidth = 48.dp
+
+private data class FullPlayerMetrics(
+    val outerSpacer: Dp,
+    val topBarHeight: Dp,
+    val progressHeight: Dp,
+    val transportHeight: Dp,
+    val playButtonSize: Dp,
+    val playGlyphSize: Dp,
+    val skipGlyphSize: Dp,
+    val toolRowHeight: Dp,
+    val minTitleHeight: Dp,
+    val bottomGap: Dp,
+    val lyricsBarMinHeight: Dp,
+    val ultraCompact: Boolean,
+)
+
+private object FullPlayerSpec {
+    val OuterSpacer = 12.dp
+    val CompactOuterSpacer = 4.dp
+    val UltraCompactOuterSpacer = 2.dp
+    val CompactWindowHeightThreshold = 520.dp
+    val UltraCompactWindowHeightThreshold = 380.dp
+    val WideShortHeightThreshold = 420.dp
+
+    val TopBarHeight = 56.dp
+    val ProgressHeight = 48.dp
+    val TransportHeight = 80.dp
+    val ToolRowHeight = 48.dp
+
+    val MinTitleHeight = 72.dp
+    val MaxCoverSide = 296.dp
+    val MaxWideCoverSide = 220.dp
+    val MinLargeCoverSide = 88.dp
+    val MinWideLargeCoverSide = 112.dp
+    val CompactCoverSize = 56.dp
+    val CompactCoverGap = 12.dp
+    val CoverHorizontalMargin = 64.dp
+    val CoverTopBreath = 8.dp
+
+    val MinTitleGap = 8.dp
+    val MaxTitleGap = 28.dp
+    val TitleGapBaseHeight = 320.dp
+    val TitleGapFraction = 0.1f
+
+    val BottomGap = 13.dp
+    val CompactBottomGap = 6.dp
+    val LyricsProgressGap = 4.dp
+    val MinLyricsBarUpperHeight = 104.dp
+    val MinCoverUpperHeight = 48.dp
+
+    fun metricsFor(windowHeight: Dp): FullPlayerMetrics = when {
+        windowHeight < UltraCompactWindowHeightThreshold -> FullPlayerMetrics(
+            outerSpacer = UltraCompactOuterSpacer,
+            topBarHeight = 44.dp,
+            progressHeight = 38.dp,
+            transportHeight = 56.dp,
+            playButtonSize = 48.dp,
+            playGlyphSize = 24.dp,
+            skipGlyphSize = 26.dp,
+            toolRowHeight = 40.dp,
+            minTitleHeight = 52.dp,
+            bottomGap = 4.dp,
+            lyricsBarMinHeight = 48.dp,
+            ultraCompact = true,
+        )
+        windowHeight < CompactWindowHeightThreshold -> FullPlayerMetrics(
+            outerSpacer = CompactOuterSpacer,
+            topBarHeight = 48.dp,
+            progressHeight = 44.dp,
+            transportHeight = 68.dp,
+            playButtonSize = 56.dp,
+            playGlyphSize = 28.dp,
+            skipGlyphSize = 28.dp,
+            toolRowHeight = 44.dp,
+            minTitleHeight = 64.dp,
+            bottomGap = CompactBottomGap,
+            lyricsBarMinHeight = 56.dp,
+            ultraCompact = false,
+        )
+        else -> FullPlayerMetrics(
+            outerSpacer = OuterSpacer,
+            topBarHeight = TopBarHeight,
+            progressHeight = ProgressHeight,
+            transportHeight = TransportHeight,
+            playButtonSize = 72.dp,
+            playGlyphSize = 32.dp,
+            skipGlyphSize = 32.dp,
+            toolRowHeight = ToolRowHeight,
+            minTitleHeight = MinTitleHeight,
+            bottomGap = BottomGap,
+            lyricsBarMinHeight = 64.dp,
+            ultraCompact = false,
+        )
+    }
+}
 
 /** The filled part of the seek bar; tests read its width. */
 internal const val PlayerProgressFillTag = "player-progress-fill"
+internal const val PlayerTopBarTag = "player-top-bar"
+internal const val PlayerCoverTag = "player-cover"
+internal const val PlayerCompactCoverTag = "player-compact-cover"
+internal const val PlayerTitleBlockTag = "player-title-block"
+internal const val PlayerProgressBlockTag = "player-progress-block"
+internal const val PlayerTransportRowTag = "player-transport-row"
+internal const val PlayerToolRowTag = "player-tool-row"
 
 /**
  * Full-screen player: the one place that takes its colour from the cover.
@@ -179,6 +302,12 @@ fun FullPlayer(
     liveProgress: (() -> PlaybackProgress)? = null,
     /** The controls that stand in for heart, quality and lyrics while a local recording plays. */
     localActions: LocalPlayerActions? = null,
+    lyricsAlignment: tech.musxi.core.settings.LyricsAlignment = tech.musxi.core.settings.LyricsAlignment.CENTER,
+    lyricsMainFontWeight: Int = 500,
+    lyricsTranslationFontWeight: Int = 400,
+    lyricsInactiveBlur: Boolean = false,
+    seekSlot: Any? = ui.queueIndex,
+    currentSeekSlot: () -> Any? = { seekSlot },
 ) {
     // The page's colour comes from the cover, not from the theme: on this one screen the accent is
     // borrowed from the artwork so that other screens can stay neutral without feeling empty.
@@ -190,8 +319,9 @@ fun FullPlayer(
     // The room's colour is under the status bar here, not the shell's.
     if (surface == null) SystemBarIcons(palette.backdropTop)
     val cs = MaterialTheme.colorScheme
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize()
+            .clipToBounds()
             .then(
                 if (surface == null) {
                     Modifier.background(Brush.verticalGradient(listOf(palette.backdropTop, palette.backdropBottom)))
@@ -200,20 +330,42 @@ fun FullPlayer(
                 },
             ),
     ) {
-        // The gradient bleeds behind the status bar, the content does not: without this the top bar
-        // sits exactly where the phone draws its clock and the two read as one crowded row.
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-            // Breathing room above the bar even before the system inset. Relying on the inset alone
-            // meant the design sheet — which has no status bar — showed the bar flush against the
-            // top edge, and that is the picture the owner judges. 12dp here plus the inset on a real
-            // phone.
+        val windowHeight = maxHeight
+        val metrics = FullPlayerSpec.metricsFor(windowHeight)
+        val compactLargeText = isLargeFont() && windowHeight < FullPlayerSpec.CompactWindowHeightThreshold
+        val outerSpacer = metrics.outerSpacer
+        val isWide = maxWidth >= WideWidthBreakpoint
+        val isWideTwoPane = isWide && lyrics != null
+        DisposableEffect(surface) {
+            onDispose {
+                surface?.probe?.coverStaysFull = false
+                surface?.probe?.hideCover = false
+            }
+        }
+        SideEffect {
+            surface?.probe?.let { probe ->
+                probe.coverStaysFull = isWideTwoPane
+                if (isWideTwoPane) probe.hideCover = false
+            }
+        }
+        // The gradient bleeds behind system bars, content stays clear of status/caption/nav/cutout.
+        Column(
+            Modifier.fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.captionBar)
+                        .union(WindowInsets.navigationBars)
+                        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                ),
+        ) {
             if (surface == null) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(outerSpacer))
             } else {
                 // Grab handle: the whole page pulls down to close, the handle only says so.
-                Box(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(outerSpacer), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(width = 36.dp, height = 5.dp).clip(CircleShape)
+                        Modifier.size(width = 36.dp, height = if (outerSpacer < 5.dp) 3.dp else 5.dp)
+                            .clip(CircleShape)
                             .background(cs.onSurface.copy(alpha = 0.18f)),
                     )
                 }
@@ -222,186 +374,429 @@ fun FullPlayer(
                 ui, onCollapse, moreMenu, sleepTimerActive, onShowMore, onDismissMore, onMoreAction,
                 onManagePlaylists, onMatchLyrics, onFindSources, onSleepFinishTrackChange,
                 onSkip = if (ui.local) localActions?.onSkip else null,
+                height = metrics.topBarHeight,
             )
-            // Cover, information, progress AND the transport row share one elastic block.
-            //
-            // The transport row used to sit outside this block, pinned above the tool row. With the
-            // fixed heights (296 + 28 + 72 + 20 + 48) the leftover space all pooled between the
-            // progress bar and the controls — measured as a ~95dp void, which made the controls look
-            // detached from the song they belong to.
-            // Task 2: the cover page and the lyrics page are one layout, moved by one value t (0 cover,
-            // 1 lyrics). The cover flies between its slot and the lyrics bar's tile (the surface draws
-            // it from the same t), the lyrics rise from below, and the gap under the progress bar
-            // closes. A tap halfway reverses the same spring from where it is.
-            val ownLyricsT = rememberLyricsFraction(lyrics != null)
-            val lyricsT = surface?.lyricsT ?: ownLyricsT
-            // The lyrics stay on screen while they leave: the caller already passes null by then.
-            val keptLyrics = remember { arrayOfNulls<LyricsUi>(1) }
-            if (lyrics != null) keptLyrics[0] = lyrics
-            val shownLyrics = lyrics ?: keptLyrics[0]
-            val lyricsComposed by remember(lyricsT) { derivedStateOf { lyricsT.value > 0f } }
-            val coverRowComposed by remember(lyricsT) { derivedStateOf { lyricsT.value < 1f } }
             val heart = favorite
-            Layout(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                content = {
-                    // 0: the cover page's group. The slot stays laid out on the lyrics page too, so
-                    // the cover always knows where it goes back to.
-                    Column(Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(horizontal = 32.dp).height(296.dp)
-                                .graphicsLayer { if (surface == null) alpha = 1f - lyricsT.value },
+            if (isWideTwoPane) {
+                val twoPaneLyrics = requireNotNull(lyrics)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .weight(1f)
+                        .padding(start = 24.dp, end = 24.dp, bottom = outerSpacer),
+                ) {
+                    BoxWithConstraints(Modifier.weight(0.44f).fillMaxHeight()) {
+                        val paneH = maxHeight
+                        val paneW = maxWidth
+                        val controlsTotalH = metrics.progressHeight + metrics.transportHeight + metrics.toolRowHeight + 12.dp
+                        val titleGap = FullPlayerSpec.MinTitleGap
+                        val availableForCover = (paneH - controlsTotalH - metrics.minTitleHeight - titleGap - 8.dp).coerceAtLeast(0.dp)
+                        val wideCoverSide = minOf(
+                            (paneW - 24.dp).coerceIn(0.dp, FullPlayerSpec.MaxWideCoverSide),
+                            availableForCover,
+                        )
+                        val showLargeWideCover = !compactLargeText && wideCoverSide >= FullPlayerSpec.MinWideLargeCoverSide
+                        Column(
+                            Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            if (surface != null) {
-                                // The continuous player draws the cover (one image for the mini row,
-                                // this page and the lyrics tile); the slot only says where it goes.
-                                Spacer(
-                                    Modifier.fillMaxWidth().aspectRatio(1f).onGloballyPositioned { coords ->
-                                        val r = coords.unclippedBoundsInRoot()
-                                        if (surface.probe.cover != r) surface.probe.cover = r
-                                    },
-                                )
-                            } else {
-                                Cover(
-                                    seed = ui.coverSeed,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                                    shape = MaterialTheme.shapes.extraLarge,
-                                    url = ui.coverUrl,
-                                )
-                            }
-                            // The small image above is the one the lists already cached, so it shows at
-                            // once. The large rendition fades in over it when it arrives; if it never
-                            // does, nothing changes. Keyed by address so a new song starts hidden.
-                            val sharpUrl = hdCoverUrl(ui.coverUrl)
-                            if (surface == null && !sharpUrl.isNullOrBlank() && sharpUrl != ui.coverUrl) {
-                                key(sharpUrl) {
-                                    SharpCover(
-                                        url = sharpUrl,
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                                        shape = MaterialTheme.shapes.extraLarge,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(28.dp))
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(end = PlayerContentInset)
-                                .graphicsLayer { alpha = LyricsTransition.titleAlpha(lyricsT.value) }
-                                // On the lyrics page the bar says all this; the row is only a shape.
-                                .then(if (coverRowComposed) Modifier else Modifier.clearAndSetSemantics { }),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // Nothing in this row may take a tap once it has faded behind the lyrics.
-                            Box(Modifier.weight(1f)) { TitleBlock(ui, onFindSources?.takeIf { coverRowComposed }) }
-                            if (heart != null) {
-                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                    if (coverRowComposed) {
-                                        FavoriteButton(favorite = heart, onClick = onToggleFavorite, onLongPress = onCollectTo)
+                            Box(
+                                Modifier.fillMaxWidth().weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(Modifier.fillMaxWidth().then(if (compactLargeText) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+                                    if (showLargeWideCover) {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            Box(Modifier.size(wideCoverSide).testTag(PlayerCoverTag)) {
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(titleGap))
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = metrics.minTitleHeight),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (!showLargeWideCover) {
+                                            Box(
+                                                Modifier.size(FullPlayerSpec.CompactCoverSize).testTag(PlayerCompactCoverTag),
+                                            ) {
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium)
+                                            }
+                                            Spacer(Modifier.width(FullPlayerSpec.CompactCoverGap))
+                                        }
+                                        Box(Modifier.weight(1f)) {
+                                            TitleBlock(
+                                                ui = ui,
+                                                onFindSources = onFindSources,
+                                                startPadding = 0.dp,
+                                                endPadding = 0.dp,
+                                                compact = metrics.ultraCompact,
+                                            )
+                                        }
+                                        if (heart != null) {
+                                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                                FavoriteButton(favorite = heart, onClick = onToggleFavorite, onLongPress = onCollectTo)
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Spacer(Modifier.height(13.dp))
-                    }
-                    // 1: the lyrics page's group: the bar with the cover tile, then the lines.
-                    Box(Modifier.fillMaxSize()) {
-                        val showing = shownLyrics
-                        if (lyricsComposed && showing != null) {
-                            Column(Modifier.fillMaxSize()) {
-                                LyricsTitleBar(
-                                    ui, showing, lyricsT, surface, palette, heart,
-                                    onToggleFavorite, onCollectTo, onToggleTranslation, onRefreshTranslation,
-                                    onBackToCover = onShowLyrics,
-                                )
-                                Box(
-                                    Modifier.fillMaxWidth().weight(1f)
-                                        .graphicsLayer {
-                                            val t = lyricsT.value
-                                            translationY = (1f - t) * LyricsTransition.Rise.toPx()
-                                            alpha = LyricsTransition.lyricsAlpha(t)
+                            Column(Modifier.fillMaxWidth()) {
+                                ProgressBlock(
+                                    ui, palette, onSeek, dark, liveProgress,
+                                    modifier = if (surface == null) {
+                                        Modifier
+                                    } else {
+                                        Modifier.onGloballyPositioned { coords ->
+                                            val r = coords.unclippedBoundsInRoot()
+                                            if (surface.probe.scrub != r) surface.probe.scrub = r
                                         }
-                                        // Pulling down on a list already at its top hands the drag to the player.
-                                        .then(if (surface != null) Modifier.nestedScroll(surface.pull) else Modifier),
-                                ) {
-                                    LyricsBlock(
-                                        ui = showing,
-                                        modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 8.dp),
-                                        accentCurrent = lyricsAccentCurrent,
-                                        fontSize = lyricsFontSize,
-                                        playhead = lyricsPlayhead,
-                                        onSeekLine = onSeekLine,
-                                        onRetry = onRetryLyrics,
-                                        onRelogin = onReloginLyrics,
-                                        onUserScroll = onUserScrollLyrics,
-                                        onReturnToCurrent = onReturnToCurrent,
-                                        onToggleTranslation = onToggleTranslation,
-                                        onRefreshTranslation = onRefreshTranslation,
-                                    )
+                                    },
+                                    height = metrics.progressHeight,
+                                    horizontalPadding = 0.dp,
+                                    seekSlot = seekSlot,
+                                    currentSlot = currentSeekSlot,
+                                )
+                                TransportRow(
+                                    ui, palette, onPlayPause, onPrevious, onNext, onShowPlayMode, onShowQuality,
+                                    playModeMenuOpen, onDismissPlayMode, onSelectPlayMode,
+                                    qualityMenu, onDismissQuality, onSelectQuality,
+                                    localActions = localActions,
+                                    height = metrics.transportHeight,
+                                    playButtonSize = metrics.playButtonSize,
+                                    playGlyphSize = metrics.playGlyphSize,
+                                    skipGlyphSize = metrics.skipGlyphSize,
+                                    horizontalPadding = 0.dp,
+                                )
+                                ToolRow(
+                                    onShowOutput, onShowLyrics, onShowQueue, lyricsActive = true,
+                                    bookmarks = if (ui.local) localActions else null,
+                                    showLyrics = !ui.local,
+                                    outputMenu = outputMenu, onDismissOutput = onDismissOutput,
+                                    onSelectOutput = onSelectOutput, onOpenSystemOutput = onOpenSystemOutput,
+                                    height = metrics.toolRowHeight,
+                                    horizontalPadding = 0.dp,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(24.dp))
+                    Box(
+                        Modifier.weight(0.56f)
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .then(if (surface != null) Modifier.nestedScroll(surface.pull) else Modifier),
+                    ) {
+                        LyricsBlock(
+                            ui = twoPaneLyrics,
+                            modifier = Modifier.fillMaxSize().padding(top = 4.dp, bottom = 8.dp),
+                            accentCurrent = lyricsAccentCurrent,
+                            fontSize = lyricsFontSize,
+                            playhead = lyricsPlayhead,
+                            onSeekLine = onSeekLine,
+                            onRetry = onRetryLyrics,
+                            onRelogin = onReloginLyrics,
+                            onUserScroll = onUserScrollLyrics,
+                            onReturnToCurrent = onReturnToCurrent,
+                            onToggleTranslation = onToggleTranslation,
+                            onRefreshTranslation = onRefreshTranslation,
+                            alignment = lyricsAlignment,
+                            mainFontWeight = lyricsMainFontWeight,
+                            translationFontWeight = lyricsTranslationFontWeight,
+                            inactiveBlur = lyricsInactiveBlur,
+                            anchorFraction = 0.42f,
+                            horizontalPadding = 16.dp,
+                        )
+                        Box(
+                            Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TranslationChipButton(
+                                twoPaneLyrics.translation,
+                                onToggle = onToggleTranslation,
+                                onRefresh = onRefreshTranslation,
+                                activeColor = palette.accent,
+                                onActiveColor = palette.onAccent,
+                            )
+                        }
+                    }
+                }
+            } else {
+                val ownLyricsT = rememberLyricsFraction(lyrics != null)
+                val lyricsT = surface?.lyricsT ?: ownLyricsT
+                // The lyrics stay on screen while they leave: the caller already passes null by then.
+                val shownLyrics = tech.musxi.player.ui.components.rememberLastNonNull(lyrics)
+                val lyricsComposed by remember(lyricsT) { derivedStateOf { lyricsT.value > 0f } }
+                val coverRowComposed by remember(lyricsT) { derivedStateOf { lyricsT.value < 1f } }
+                BoxWithConstraints(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val widthModifier = if (isWide) Modifier.readableWidth().fillMaxHeight() else Modifier.fillMaxSize()
+                    BoxWithConstraints(widthModifier) {
+                        val titleGap = ((maxHeight - FullPlayerSpec.TitleGapBaseHeight) * FullPlayerSpec.TitleGapFraction)
+                            .coerceIn(FullPlayerSpec.MinTitleGap, FullPlayerSpec.MaxTitleGap)
+                        val bottomGap = metrics.bottomGap
+                        val maxCoverByWidth = (maxWidth - FullPlayerSpec.CoverHorizontalMargin)
+                            .coerceIn(0.dp, FullPlayerSpec.MaxCoverSide)
+                        val availableForCover = (
+                            maxHeight -
+                                metrics.progressHeight -
+                                metrics.transportHeight -
+                                metrics.minTitleHeight -
+                                titleGap -
+                                bottomGap -
+                                FullPlayerSpec.CoverTopBreath
+                            ).coerceAtLeast(0.dp)
+                        val coverSide = minOf(maxCoverByWidth, availableForCover)
+                        val allowLargeCover = !(isWide && windowHeight < FullPlayerSpec.WideShortHeightThreshold)
+                        val showLargeCover = !compactLargeText && allowLargeCover && coverSide >= FullPlayerSpec.MinLargeCoverSide
+                        val singleUpperHeight = (maxHeight - metrics.progressHeight - metrics.transportHeight - FullPlayerSpec.LyricsProgressGap)
+                            .coerceAtLeast(0.dp)
+                        val showLyricsTitleBar = singleUpperHeight >= FullPlayerSpec.MinLyricsBarUpperHeight
+                        val showCoverSlot = singleUpperHeight >= FullPlayerSpec.MinCoverUpperHeight
+                        SideEffect {
+                            surface?.probe?.let { probe ->
+                                if (!isWideTwoPane) {
+                                    probe.hideCover = if (lyricsComposed) !showLyricsTitleBar else !showCoverSlot
                                 }
                             }
                         }
-                    }
-                    // 2
-                    ProgressBlock(
-                        ui, palette, onSeek, dark, liveProgress,
-                        // A drag that starts on the bar scrubs; the surface must not take it as a collapse.
-                        modifier = if (surface == null) {
-                            Modifier
-                        } else {
-                            Modifier.onGloballyPositioned { coords ->
-                                val r = coords.unclippedBoundsInRoot()
-                                if (surface.probe.scrub != r) surface.probe.scrub = r
+
+                        Layout(
+                            modifier = Modifier.fillMaxSize(),
+                            content = {
+                                // 0: the cover page's group. Clipped to the upper region so split resize never overlaps controls.
+                                Column(Modifier.fillMaxWidth().clipToBounds()
+                                    .then(if (compactLargeText) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+                                    if (showLargeCover) {
+                                        Box(
+                                            Modifier.fillMaxWidth()
+                                                .graphicsLayer { if (surface == null) alpha = 1f - lyricsT.value },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(Modifier.size(coverSide).testTag(PlayerCoverTag)) {
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(titleGap))
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .heightIn(min = metrics.minTitleHeight)
+                                            .padding(
+                                                start = if (showLargeCover) 0.dp else PlayerContentInset,
+                                                end = PlayerContentInset,
+                                            )
+                                            .graphicsLayer { alpha = LyricsTransition.titleAlpha(lyricsT.value) }
+                                            // On the lyrics page the bar says all this; the row is only a shape.
+                                            .then(if (coverRowComposed) Modifier else Modifier.clearAndSetSemantics { }),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (!showLargeCover) {
+                                            Box(
+                                                Modifier.size(FullPlayerSpec.CompactCoverSize)
+                                                    .testTag(PlayerCompactCoverTag),
+                                            ) {
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium)
+                                            }
+                                            Spacer(Modifier.width(FullPlayerSpec.CompactCoverGap))
+                                        }
+                                        // Nothing in this row may take a tap once it has faded behind the lyrics.
+                                        Box(Modifier.weight(1f)) {
+                                            TitleBlock(
+                                                ui = ui,
+                                                onFindSources = onFindSources?.takeIf { coverRowComposed },
+                                                startPadding = if (showLargeCover) PlayerContentInset else 0.dp,
+                                                compact = metrics.ultraCompact,
+                                            )
+                                        }
+                                        if (heart != null) {
+                                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                                if (coverRowComposed) {
+                                                    FavoriteButton(favorite = heart, onClick = onToggleFavorite, onLongPress = onCollectTo)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(bottomGap))
+                                }
+                                // 1: the lyrics page's group: the bar with the cover tile (when height permits), then lines.
+                                Box(Modifier.fillMaxSize().clipToBounds()
+                                    .then(if (lyricsComposed) Modifier.inertWhileHidden(lyrics != null) else Modifier)) {
+                                    val showing = shownLyrics
+                                    if (lyricsComposed && showing != null) {
+                                        Column(Modifier.fillMaxSize()) {
+                                            if (showLyricsTitleBar) {
+                                                LyricsTitleBar(
+                                                    ui, showing, lyricsT, surface, palette, heart,
+                                                    onToggleFavorite, onCollectTo, onToggleTranslation, onRefreshTranslation,
+                                                    onBackToCover = onShowLyrics,
+                                                    minHeight = metrics.lyricsBarMinHeight,
+                                                )
+                                            }
+                                            Box(
+                                                Modifier.fillMaxWidth().weight(1f)
+                                                    .graphicsLayer {
+                                                        val t = lyricsT.value
+                                                        translationY = (1f - t) * LyricsTransition.Rise.toPx()
+                                                        alpha = LyricsTransition.lyricsAlpha(t)
+                                                    }
+                                                    // Pulling down on a list already at its top hands the drag to the player.
+                                                    .then(if (surface != null) Modifier.nestedScroll(surface.pull) else Modifier),
+                                            ) {
+                                                LyricsBlock(
+                                                    ui = showing,
+                                                    modifier = Modifier.fillMaxSize().padding(
+                                                        top = if (showLyricsTitleBar) 12.dp else 4.dp,
+                                                        bottom = 10.dp,
+                                                    ),
+                                                    accentCurrent = lyricsAccentCurrent,
+                                                    fontSize = lyricsFontSize,
+                                                    playhead = lyricsPlayhead,
+                                                    onSeekLine = onSeekLine,
+                                                    onRetry = onRetryLyrics,
+                                                    onRelogin = onReloginLyrics,
+                                                    onUserScroll = onUserScrollLyrics,
+                                                    onReturnToCurrent = onReturnToCurrent,
+                                                    onToggleTranslation = onToggleTranslation,
+                                                    onRefreshTranslation = onRefreshTranslation,
+                                                    alignment = lyricsAlignment,
+                                                    mainFontWeight = lyricsMainFontWeight,
+                                                    translationFontWeight = lyricsTranslationFontWeight,
+                                                    inactiveBlur = lyricsInactiveBlur,
+                                                    anchorFraction = 0.38f,
+                                                    horizontalPadding = 24.dp,
+                                                )
+                                                if (!showLyricsTitleBar) {
+                                                    Box(
+                                                        Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp)
+                                                            .graphicsLayer { alpha = LyricsTransition.lyricsAlpha(lyricsT.value) },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        TranslationChipButton(
+                                                            showing.translation,
+                                                            onToggle = onToggleTranslation,
+                                                            onRefresh = onRefreshTranslation,
+                                                            activeColor = palette.accent,
+                                                            onActiveColor = palette.onAccent,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // 2
+                                ProgressBlock(
+                                    ui, palette, onSeek, dark, liveProgress,
+                                    // A drag that starts on the bar scrubs; the surface must not take it as a collapse.
+                                    modifier = if (surface == null) {
+                                        Modifier
+                                    } else {
+                                        Modifier.onGloballyPositioned { coords ->
+                                            val r = coords.unclippedBoundsInRoot()
+                                            if (surface.probe.scrub != r) surface.probe.scrub = r
+                                        }
+                                    },
+                                    height = metrics.progressHeight,
+                                    seekSlot = seekSlot,
+                                    currentSlot = currentSeekSlot,
+                                )
+                                // 3
+                                TransportRow(
+                                    ui, palette, onPlayPause, onPrevious, onNext, onShowPlayMode, onShowQuality,
+                                    playModeMenuOpen, onDismissPlayMode, onSelectPlayMode,
+                                    qualityMenu, onDismissQuality, onSelectQuality,
+                                    localActions = localActions,
+                                    height = metrics.transportHeight,
+                                    playButtonSize = metrics.playButtonSize,
+                                    playGlyphSize = metrics.playGlyphSize,
+                                    skipGlyphSize = metrics.skipGlyphSize,
+                                )
+                            },
+                        ) { measurables, constraints ->
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val row = Constraints(minWidth = w, maxWidth = w)
+                            val progress = measurables[2].measure(row)
+                            val transport = measurables[3].measure(row)
+                            val token = FullPlayerSpec.LyricsProgressGap.roundToPx()
+                            val upperMaxH = (h - progress.height - transport.height - token).coerceAtLeast(0)
+                            val cover = measurables[0].measure(Constraints(minWidth = w, maxWidth = w, maxHeight = upperMaxH))
+                            val lyricsPage = measurables[1].measure(Constraints.fixed(w, upperMaxH))
+                            val leftover = (h - cover.height - progress.height - transport.height).coerceAtLeast(0)
+                            val coverGap = leftover * 0.45f / 1.45f
+                            layout(w, h) {
+                                // Read here, in placement only: the motion moves rows, it does not recompose them.
+                                val t = lyricsT.value.coerceIn(0f, 1f)
+                                val gap = lerp(coverGap, token.toFloat(), t).roundToInt()
+                                val transportY = (h - transport.height).coerceAtLeast(0)
+                                val progressY = (transportY - gap - progress.height).coerceAtLeast(0)
+                                val restProgressY = (transportY - coverGap.roundToInt() - progress.height).coerceAtLeast(0)
+                                val coverY = (restProgressY - cover.height).coerceIn(0, (upperMaxH - cover.height).coerceAtLeast(0))
+                                cover.place(0, coverY)
+                                lyricsPage.place(0, 0)
+                                progress.place(0, progressY)
+                                transport.place(0, transportY)
                             }
-                        },
-                    )
-                    // 3
-                    TransportRow(
-                        ui, palette, onPlayPause, onPrevious, onNext, onShowPlayMode, onShowQuality,
-                        playModeMenuOpen, onDismissPlayMode, onSelectPlayMode,
-                        qualityMenu, onDismissQuality, onSelectQuality,
-                        localActions = localActions,
-                    )
-                },
-            ) { measurables, constraints ->
-                val w = constraints.maxWidth
-                val h = constraints.maxHeight
-                val row = Constraints(minWidth = w, maxWidth = w)
-                val progress = measurables[2].measure(row)
-                val transport = measurables[3].measure(row)
-                val cover = measurables[0].measure(row)
-                // With the cover, twice as much air above the cover as below the progress bar (the
-                // old 1 : 0.45 weights). In lyrics mode that gap shrinks to a token 4dp: 20dp there
-                // read as a hole against the space above the first line.
-                val token = 4.dp.roundToPx()
-                val lyricsHeight = (h - progress.height - transport.height - token).coerceAtLeast(0)
-                val lyricsPage = measurables[1].measure(Constraints.fixed(w, lyricsHeight))
-                val leftover = (h - cover.height - progress.height - transport.height).coerceAtLeast(0)
-                val coverGap = leftover * 0.45f / 1.45f
-                layout(w, h) {
-                    // Read here, in placement only: the motion moves rows, it does not recompose them.
-                    val t = lyricsT.value.coerceIn(0f, 1f)
-                    val gap = lerp(coverGap, token.toFloat(), t).roundToInt()
-                    val transportY = h - transport.height
-                    val progressY = transportY - gap - progress.height
-                    // The cover's group stays where the cover page has it: the slot it reports is
-                    // where the flying cover lands on the way back, so it must not drift with t.
-                    val restProgressY = transportY - coverGap.roundToInt() - progress.height
-                    cover.place(0, restProgressY - cover.height)
-                    lyricsPage.place(0, 0)
-                    progress.place(0, progressY)
-                    transport.place(0, transportY)
+                        }
+                    }
                 }
+                Spacer(Modifier.height(outerSpacer))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ToolRow(
+                        onShowOutput, onShowLyrics, onShowQueue, lyricsActive = lyrics != null,
+                        bookmarks = if (ui.local) localActions else null,
+                        // A local recording has no lyrics source; an entry would only open a skeleton.
+                        showLyrics = !ui.local,
+                        outputMenu = outputMenu, onDismissOutput = onDismissOutput,
+                        onSelectOutput = onSelectOutput, onOpenSystemOutput = onOpenSystemOutput,
+                        modifier = if (isWide) Modifier.readableWidth() else Modifier,
+                        height = metrics.toolRowHeight,
+                    )
+                }
+                Spacer(Modifier.height(outerSpacer))
             }
-            Spacer(Modifier.height(12.dp))
-            ToolRow(
-                onShowOutput, onShowLyrics, onShowQueue, lyricsActive = lyrics != null,
-                bookmarks = if (ui.local) localActions else null,
-                // A local recording has no lyrics source; an entry would only open a skeleton.
-                showLyrics = !ui.local,
-                outputMenu = outputMenu, onDismissOutput = onDismissOutput,
-                onSelectOutput = onSelectOutput, onOpenSystemOutput = onOpenSystemOutput,
+        }
+    }
+}
+
+@Composable
+private fun PlayerCoverSlot(
+    ui: PlayerUi,
+    surface: PlayerSurfaceLink?,
+    shape: Shape,
+) {
+    if (surface != null) {
+        // The continuous player draws the cover (one image for the mini row,
+        // this page and the lyrics tile); the slot only says where it goes.
+        Spacer(
+            Modifier.fillMaxSize().onGloballyPositioned { coords ->
+                val r = coords.unclippedBoundsInRoot()
+                if (surface.probe.cover != r) surface.probe.cover = r
+            },
+        )
+    } else {
+        Cover(
+            seed = ui.coverSeed,
+            modifier = Modifier.fillMaxSize(),
+            shape = shape,
+            url = ui.coverUrl,
+        )
+    }
+    // The small image above is the one the lists already cached, so it shows at
+    // once. The large rendition fades in over it when it arrives; if it never
+    // does, nothing changes. Keyed by address so a new song starts hidden.
+    val sharpUrl = hdCoverUrl(ui.coverUrl)
+    if (surface == null && !sharpUrl.isNullOrBlank() && sharpUrl != ui.coverUrl) {
+        key(sharpUrl) {
+            SharpCover(
+                url = sharpUrl,
+                modifier = Modifier.fillMaxSize(),
+                shape = shape,
             )
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -427,12 +822,13 @@ private fun PlayerTopBar(
     onSleepFinishTrackChange: ((Boolean) -> Unit)?,
     /** Local recordings: back 15 s / forward 30 s, in the place the heart has for songs. */
     onSkip: ((Long) -> Unit)? = null,
+    height: Dp = FullPlayerSpec.TopBarHeight,
 ) {
     val cs = MaterialTheme.colorScheme
     // Which page of the overflow menu is showing. It is reset when the menu is opened rather than
     // when it closes, so the card does not change size while it fades out.
     var morePage by remember { mutableStateOf(MorePage.MAIN) }
-    Box(Modifier.fillMaxWidth().height(56.dp)) {
+    Box(Modifier.fillMaxWidth().height(height).testTag(PlayerTopBarTag)) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -501,11 +897,24 @@ private fun PlayerTopBar(
  * user's font scale. An empty platform still reserves its line so status changes do not jump.
  */
 @Composable
-private fun TitleBlock(ui: PlayerUi, onFindSources: (() -> Unit)? = null) {
+private fun TitleBlock(
+    ui: PlayerUi,
+    onFindSources: (() -> Unit)? = null,
+    startPadding: Dp = PlayerContentInset,
+    endPadding: Dp = PlayerContentInset,
+    compact: Boolean = false,
+) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = PlayerContentInset)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .heightIn(min = if (compact) 52.dp else FullPlayerSpec.MinTitleHeight)
+            .padding(start = startPadding, end = endPadding)
+            .testTag(PlayerTitleBlockTag),
+    ) {
         Text(
-            ui.title, style = MaterialTheme.typography.headlineSmall, color = cs.onSurface,
+            ui.title,
+            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+            color = cs.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
@@ -538,7 +947,7 @@ private fun TitleBlock(ui: PlayerUi, onFindSources: (() -> Unit)? = null) {
             }
             if (canSwitch) {
                 androidx.compose.material3.TextButton(
-                    onClick = { onFindSources?.invoke() },
+                    onClick = { onFindSources() },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.heightIn(min = 32.dp),
                 ) {
@@ -558,31 +967,65 @@ private fun ProgressBlock(
     dark: Boolean,
     liveProgress: (() -> PlaybackProgress)?,
     modifier: Modifier = Modifier,
+    height: Dp = FullPlayerSpec.ProgressHeight,
+    horizontalPadding: Dp = PlayerContentInset,
+    seekSlot: Any?,
+    currentSlot: () -> Any?,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Read in this row only: a new position recomposes the bar and its times, not the page.
-    val live = liveProgress?.invoke()
-    val positionMs = live?.positionMs ?: ui.positionMs
-    val fraction = live?.fraction ?: ui.progress
     // While a finger is down, the bar draws the finger's position and nothing else. Without this
     // the service keeps reporting the old position during the drag and the thumb snaps backwards
     // under the finger, which reads as "the app did not hear me".
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val shown = dragFraction ?: fraction
-    val dragging = dragFraction != null
-    Column(modifier.fillMaxWidth().height(48.dp).padding(horizontal = PlayerContentInset)) {
+    val drag = remember(seekSlot, ui.durationMs) { mutableStateOf<Float?>(null) }
+    var dragFraction by drag
+    // Composition only learns whether a finger is down (the track thickens), not where it is.
+    val dragging by remember(drag) { androidx.compose.runtime.derivedStateOf { drag.value != null } }
+    // The live position is read where it is drawn, never in this function's body (audit M6): the
+    // fill and the thumb read it while they are placed, the elapsed time in its own small scope.
+    // A tick (twice a second) then re-places two boxes and redraws one text, instead of
+    // recomposing and re-measuring the whole bar.
+    val liveUi = androidx.compose.runtime.rememberUpdatedState(ui)
+    val shownFraction: () -> Float = remember(liveProgress, drag) {
+        { drag.value ?: liveProgress?.invoke()?.fraction ?: liveUi.value.progress }
+    }
+    val shownPositionMs: () -> Long = remember(liveProgress) {
+        { liveProgress?.invoke()?.positionMs ?: liveUi.value.positionMs }
+    }
+    val latestSeek = androidx.compose.runtime.rememberUpdatedState(onSeek)
+    val latestSlot = androidx.compose.runtime.rememberUpdatedState(currentSlot)
+    fun seekIfCurrent(fraction: Float): Boolean {
+        if (seekSlot == null || seekSlot != latestSlot.value() || liveUi.value.durationMs <= 0L) return false
+        latestSeek.value(fraction.coerceIn(0f, 1f))
+        return true
+    }
+    Column(
+        modifier.fillMaxWidth()
+            .height(height)
+            .padding(horizontal = horizontalPadding)
+            .testTag(PlayerProgressBlockTag),
+    ) {
         Box(
             Modifier.fillMaxWidth().height(12.dp)
+                // TalkBack: a slider it can read and set (audit M6). The value is read when the
+                // semantics are asked for; swiping up or down moves it by 5%.
+                .semantics {
+                    contentDescription = "播放进度"
+                    progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(shownFraction(), 0f..1f, steps = 0)
+                    stateDescription = "${formatDuration(shownPositionMs())} / ${formatDuration(liveUi.value.durationMs)}"
+                    setProgress(label = "调整播放进度") { target ->
+                        seekIfCurrent(target)
+                    }
+                }
                 // Tap to jump, drag to scrub. Two detectors because a tap must land immediately
                 // while a drag only claims the pointer once it passes touch slop.
-                .pointerInput(ui.durationMs) {
+                .pointerInput(seekSlot, ui.durationMs) {
                     detectTapGestures { offset ->
                         if (size.width > 0) {
-                            onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                            seekIfCurrent(offset.x / size.width)
                         }
                     }
                 }
-                .pointerInput(ui.durationMs) {
+                .pointerInput(seekSlot, ui.durationMs) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             if (size.width > 0) {
@@ -598,7 +1041,7 @@ private fun ProgressBlock(
                         // Committed once, on release: seeking on every move would fight the
                         // service's own position updates.
                         onDragEnd = {
-                            dragFraction?.let(onSeek)
+                            dragFraction?.let { seekIfCurrent(it) }
                             dragFraction = null
                         },
                         onDragCancel = { dragFraction = null },
@@ -612,22 +1055,17 @@ private fun ProgressBlock(
                     .background(palette.accent.copy(alpha = if (dark) 0.32f else 0.22f)),
             )
             Box(
-                Modifier.fillMaxWidth(shown).height(if (dragging) 6.dp else 4.dp).clip(CircleShape)
+                Modifier.fractionWide(shownFraction).height(if (dragging) 6.dp else 4.dp).clip(CircleShape)
                     .background(palette.accent).testTag(PlayerProgressFillTag),
             )
-            // The thumb is drawn as an offset child so it travels with the filled part.
+            // The thumb travels with the filled part: its right edge on the fill's end, as before.
             Box(
-                Modifier.fillMaxWidth(shown),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(palette.accent))
-            }
+                Modifier.fillMaxWidth().thumbAt(shownFraction)
+                    .size(12.dp).clip(CircleShape).background(palette.accent),
+            )
         }
         Row(Modifier.fillMaxWidth()) {
-            Text(
-                formatDuration(positionMs),
-                style = MaterialTheme.typography.labelSmall.tabular, color = cs.onSurfaceVariant,
-            )
+            ElapsedText(shownPositionMs, color = cs.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             Text(
                 formatDuration(ui.durationMs),
@@ -635,6 +1073,40 @@ private fun ProgressBlock(
             )
         }
     }
+}
+
+/**
+ * As wide as [fraction] of the space offered, read while measuring: a new fraction re-measures
+ * this one box and recomposes nothing. Same size as `fillMaxWidth(fraction)`, which read the value
+ * during composition.
+ */
+private fun Modifier.fractionWide(fraction: () -> Float): Modifier = layout { measurable, constraints ->
+    val width = if (constraints.hasBoundedWidth) {
+        (constraints.maxWidth * fraction().coerceIn(0f, 1f)).roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+    } else constraints.minWidth
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/**
+ * Places the content (the 12dp thumb) so its right edge is at [fraction] of the track, as the old
+ * `fillMaxWidth(fraction)` box with end alignment did: at zero it sits just left of the start, at one
+ * it ends on the track's end. The offset is read while placing, so the thumb moves without a
+ * recomposition.
+ */
+private fun Modifier.thumbAt(fraction: () -> Float): Modifier = layout { measurable, constraints ->
+    val track = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+    val placeable = measurable.measure(constraints.copy(minWidth = 0))
+    layout(track, placeable.height) {
+        val end = (track * fraction().coerceIn(0f, 1f)).roundToInt()
+        placeable.place((end - placeable.width).coerceAtLeast(0), 0)
+    }
+}
+
+/** The elapsed time, in its own scope: a tick redraws this one text and nothing around it. */
+@Composable
+private fun ElapsedText(positionMs: () -> Long, color: androidx.compose.ui.graphics.Color) {
+    Text(formatDuration(positionMs()), style = MaterialTheme.typography.labelSmall.tabular, color = color)
 }
 
 /**
@@ -657,11 +1129,20 @@ private fun TransportRow(
     onDismissQuality: () -> Unit,
     onSelectQuality: (String) -> Unit,
     localActions: LocalPlayerActions? = null,
+    height: Dp = FullPlayerSpec.TransportHeight,
+    playButtonSize: Dp = 72.dp,
+    playGlyphSize: Dp = 32.dp,
+    skipGlyphSize: Dp = 32.dp,
+    horizontalPadding: Dp = 16.dp,
 ) {
     val cs = MaterialTheme.colorScheme
     val mode = playModeOf(ui.shuffle, ui.repeat)
+    val reduced = rememberReducedMotion()
     Row(
-        Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth()
+            .height(height)
+            .padding(horizontal = horizontalPadding)
+            .testTag(PlayerTransportRowTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
@@ -669,8 +1150,12 @@ private fun TransportRow(
         // so nothing has to be decoded from a shade of grey or a dot.
         // The menu is the button's sibling in one Box so the popup anchors to the button itself.
         Box {
-            IconButton(onClick = onShowPlayMode) {
-                Icon(mode.icon(), "播放顺序：${mode.label}", tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+            TactileIconButton(
+                onClick = onShowPlayMode,
+                contentDescription = "播放顺序：${mode.label}",
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(mode.icon(), null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
             }
             PlayModeMenu(
                 expanded = playModeMenuOpen,
@@ -679,41 +1164,66 @@ private fun TransportRow(
                 onSelect = onSelectPlayMode,
             )
         }
-        IconButton(onClick = onPrevious, enabled = ui.hasPrevious) {
+        TactileIconButton(
+            onClick = onPrevious,
+            contentDescription = "上一首",
+            enabled = ui.hasPrevious,
+            modifier = Modifier.size(48.dp),
+        ) {
             Icon(
-                Icons.Outlined.SkipPrevious, "上一首",
+                Icons.Outlined.SkipPrevious, null,
                 tint = if (ui.hasPrevious) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.38f),
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(skipGlyphSize),
             )
         }
+        val playInteraction = remember { MutableInteractionSource() }
+        val playPressed by playInteraction.collectIsPressedAsState()
+        val playScale by animateFloatAsState(
+            targetValue = if (playPressed && !reduced) Motion.Scale.PrimaryButtonPress else 1f,
+            animationSpec = Motion.Heart.press(),
+            label = "transportPlayScale",
+        )
         Box(
-            Modifier.size(72.dp).clip(CircleShape).background(palette.accent),
+            Modifier.size(playButtonSize)
+                .graphicsLayer { scaleX = playScale; scaleY = playScale }
+                .clip(CircleShape)
+                .background(palette.accent)
+                .clickable(
+                    interactionSource = playInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onPlayPause,
+                )
+                .semantics {
+                    contentDescription = if (ui.playing) "暂停" else "播放"
+                },
             contentAlignment = Alignment.Center,
         ) {
-            IconButton(onClick = onPlayPause) {
-                if (ui.buffering || ui.swapSearching) {
-                    // Searching for a replacement is the app working, not the user's turn: the
-                    // button must not look like a live play button while that runs.
-                    // Static arc: an indeterminate spinner never idles and hangs the sheet tests.
-                    ProgressArc(
-                        modifier = Modifier.size(28.dp),
-                        color = palette.onAccent,
-                        strokeWidth = 2.5.dp,
-                    )
-                } else {
-                    Icon(
-                        if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        if (ui.playing) "暂停" else "播放",
-                        tint = palette.onAccent, modifier = Modifier.size(32.dp),
-                    )
-                }
+            if (ui.buffering || ui.swapSearching) {
+                ProgressArc(
+                    modifier = Modifier.size((playGlyphSize.value * 0.875f).dp),
+                    color = palette.onAccent,
+                    strokeWidth = 2.5.dp,
+                )
+            } else {
+                Icon(
+                    if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    null,
+                    tint = palette.onAccent,
+                    modifier = Modifier.size(playGlyphSize),
+                )
             }
         }
-        IconButton(onClick = onNext, enabled = ui.hasNext) {
+        TactileIconButton(
+            onClick = onNext,
+            contentDescription = "下一首",
+            enabled = ui.hasNext,
+            modifier = Modifier.size(48.dp),
+        ) {
             Icon(
-                Icons.Outlined.SkipNext, "下一首",
+                Icons.Outlined.SkipNext, null,
                 tint = if (ui.hasNext) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.38f),
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(skipGlyphSize),
             )
         }
         if (ui.local) {
@@ -749,8 +1259,12 @@ private fun TransportRow(
             }
         } else {
             Box {
-                IconButton(onClick = onShowQuality) {
-                    Icon(Icons.Outlined.HighQuality, "音质选择", tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                TactileIconButton(
+                    onClick = onShowQuality,
+                    contentDescription = "音质选择",
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Outlined.HighQuality, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
                 }
                 QualityMenu(menu = qualityMenu, onDismiss = onDismissQuality, onSelect = onSelectQuality)
             }
@@ -783,11 +1297,12 @@ private fun LyricsTitleBar(
     onToggleTranslation: () -> Unit,
     onRefreshTranslation: () -> Unit,
     onBackToCover: () -> Unit,
+    minHeight: Dp = 64.dp,
 ) {
     val cs = MaterialTheme.colorScheme
     val tileShape = MaterialTheme.shapes.medium
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 24.dp, end = PlayerContentInset),
+        Modifier.fillMaxWidth().heightIn(min = minHeight).padding(start = 24.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -828,10 +1343,10 @@ private fun LyricsTitleBar(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        // One centre line and two disjoint 48dp targets, as before the transition existed.
-        Column(
-            Modifier.width(PlayerActionWidth).graphicsLayer { alpha = LyricsTransition.barAlpha(lyricsT.value) },
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier.graphicsLayer { alpha = LyricsTransition.barAlpha(lyricsT.value) },
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 TranslationChipButton(
@@ -865,9 +1380,15 @@ private fun ToolRow(
     onDismissOutput: () -> Unit,
     onSelectOutput: (String) -> Unit,
     onOpenSystemOutput: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = FullPlayerSpec.ToolRowHeight,
+    horizontalPadding: Dp = 32.dp,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 32.dp),
+        modifier.fillMaxWidth()
+            .height(height)
+            .padding(horizontal = horizontalPadding)
+            .testTag(PlayerToolRowTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
@@ -909,11 +1430,24 @@ private fun ToolIcon(
     // and an active tool's colour eases in rather than switching.
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.86f else 1f, Motion.Heart.press(), label = "toolPress")
+    val scale by animateFloatAsState(if (pressed) Motion.Scale.IconPress else 1f, Motion.Heart.press(), label = "toolPress")
     val tint by animateColorAsState(if (active) cs.onSurface else cs.onSurfaceVariant, Motion.enter(), label = "toolTint")
-    IconButton(onClick = onClick, interactionSource = source) {
+    // Own press scale replaces overlay/ripple feedback so tapping a tool never plays two indications.
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(
-            icon, label,
+            icon, null,
             tint = tint,
             modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale },
         )
@@ -928,6 +1462,7 @@ private fun ToolIcon(
 @Composable
 private fun BookmarkTool(count: Int, onAdd: () -> Unit, onList: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
+    val haptic = tech.musxi.player.ui.theme.rememberHaptics()
     Box(
         Modifier
             .size(48.dp)
@@ -937,7 +1472,9 @@ private fun BookmarkTool(count: Int, onAdd: () -> Unit, onList: (() -> Unit)?) {
                 onClickLabel = "在当前位置加书签",
                 onLongClickLabel = if (onList != null) "查看书签" else null,
                 onClick = onAdd,
-                onLongClick = onList,
+                // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
+                hapticFeedbackEnabled = false,
+                onLongClick = onList?.let { open -> { haptic(tech.musxi.player.ui.theme.Haptic.LONG_PRESS); open() } },
             )
             .semantics { contentDescription = if (count > 0) "书签，已有 $count 个" else "书签" },
         contentAlignment = Alignment.Center,

@@ -12,6 +12,8 @@ data class LocalAudioTransferState(
     val cancelled: Boolean = false,
     val error: LocalAudioError? = null,
     val cleanupFailed: Boolean = false,
+    /** Repository-local identity, published synchronously when a transfer is accepted. */
+    val runId: Long = 0,
 )
 
 data class LocalAudioExportResult(val audioId: String, val bytes: Long)

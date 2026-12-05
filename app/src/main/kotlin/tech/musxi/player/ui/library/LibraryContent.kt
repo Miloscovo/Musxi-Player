@@ -1,4 +1,4 @@
-﻿package tech.musxi.player.ui.library
+package tech.musxi.player.ui.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,7 +57,9 @@ import tech.musxi.core.account.Platform
 import tech.musxi.core.library.PlaylistKind
 import tech.musxi.core.library.PlaylistSummary
 import tech.musxi.core.library.SongSummary
+import tech.musxi.player.ui.components.menuTarget
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.components.CoverOutline
 import tech.musxi.player.ui.components.LoadMorePill
 import tech.musxi.player.ui.components.PlainRow
@@ -66,8 +69,11 @@ import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.RowText
 import tech.musxi.player.ui.components.SectionCard
 import tech.musxi.player.ui.components.SectionTitle
+import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.components.pressableRow
+import tech.musxi.player.ui.shell.MinScrollableRange
 import tech.musxi.player.ui.shell.PageTopBar
+import tech.musxi.player.ui.shell.hasScrollableRange
 import tech.musxi.player.ui.shell.largeTitle
 import tech.musxi.player.ui.shell.rememberTitleProbe
 import tech.musxi.player.ui.theme.Space
@@ -126,6 +132,7 @@ fun LibraryContent(
      * header (title, status, segments) to put first in its own list, so the header scrolls away there too.
      */
     localContent: (@Composable (header: @Composable () -> Unit) -> Unit)? = null,
+    localListState: androidx.compose.foundation.lazy.LazyListState? = null,
     /** The line under the title for local audio, such as "3 个文件夹 · 21 条". */
     localStatus: String? = null,
     /** The recommendation row: open the list, play it all, retry a first read that failed. */
@@ -155,8 +162,15 @@ fun LibraryContent(
     // The title, status line and segments scroll away with the page (spec section 10); once the
     // title is under the shell's top bar, the bar takes over its name.
     val titleProbe = rememberTitleProbe()
-    titleProbe.away = { !showLocal && listState.firstVisibleItemIndex > 0 }
-    PageTopBar("曲库", titleProbe)
+    androidx.compose.runtime.SideEffect {
+        titleProbe.away = { (if (showLocal) localListState else listState)?.firstVisibleItemIndex?.let { it > 0 } == true }
+    }
+    val minCollapseRangePx = with(LocalDensity.current) { MinScrollableRange.toPx() }
+    PageTopBar(
+        title = "曲库",
+        probe = titleProbe,
+        canCollapse = { (if (showLocal) localListState else listState)?.hasScrollableRange(minCollapseRangePx) == true },
+    )
     val header: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(Space.section))
@@ -237,10 +251,10 @@ fun LibraryContent(
     if (showLocal) {
         // The local pages own their list, insets and refresh; nothing of the platform list
         // (its error line, pull-to-refresh) applies to files on the phone. They put the header first.
-        Box(Modifier.fillMaxSize()) { localContent(header) }
+        ReadableWidthBox { localContent(header) }
         return
     }
-    Box(Modifier.fillMaxSize()) {
+    ReadableWidthBox {
         // Pull down anywhere on the list, including the empty state, to re-read from the platform.
         PullToRefreshBox(
             isRefreshing = state.refreshing,
@@ -322,7 +336,9 @@ fun LibraryContent(
                     }
                     if (density == LibraryDensity.LIST) {
                         itemsIndexed(rows, key = { _, item -> "playlist-${item.playlist.key.stableId}" }) { index, item ->
+                            val menuOpen = management?.playlist?.key == item.playlist.key
                             PlaylistReorderRow(item, index, rows, state.revision, state.savingOrder, listState, reorder,
+                                menuOpen = menuOpen,
                                 row = { entry, lifted, offset ->
                                     Box(Modifier.padding(horizontal = Space.page).graphicsLayer {
                                         translationY = offset
@@ -331,7 +347,8 @@ fun LibraryContent(
                                         MaterialTheme.shapes.medium)) {
                                         PlaylistRow(entry.playlist, { onOpenPlaylist(entry.playlist) },
                                             onMenu = { onPlaylistMenu(entry.playlist) },
-                                            menuContent = { managementMenu(entry.playlist) })
+                                            menuContent = { managementMenu(entry.playlist) },
+                                            menuOpen = menuOpen, menuLift = false)
                                     }
                                 }, onMove = onMovePlaylist, enabled = managementEnabled)
                         }
@@ -342,7 +359,7 @@ fun LibraryContent(
                                 // Rows space themselves from below; the first one also takes the padding a
                                 // list row has above its cover when no heading sits above it.
                                 if (index == 0 && !playlistsTitle) Spacer(Modifier.height(RowSpec.vertical))
-                                PlaylistGridRow(row, density.columns, pageInset, { onOpenPlaylist(it) }, onPlaylistMenu, managementMenu)
+                                PlaylistGridRow(row, density.columns, pageInset, { onOpenPlaylist(it) }, onPlaylistMenu, managementMenu, management?.playlist?.key)
                             }
                     }
                     item {
@@ -471,6 +488,7 @@ private fun PlaylistGridRow(
     onOpen: (PlaylistSummary) -> Unit,
     onMenu: (PlaylistSummary) -> Unit,
     menuContent: @Composable (PlaylistSummary) -> Unit,
+    menuKey: tech.musxi.core.library.MediaKey?,
 ) {
     Row(
         pageInset.fillMaxWidth().padding(bottom = Space.inner),
@@ -478,7 +496,9 @@ private fun PlaylistGridRow(
     ) {
         row.forEach { playlist ->
             Box(Modifier.weight(1f)) {
-                PlaylistTile(playlist, Modifier.fillMaxWidth(), { onOpen(playlist) }, { onMenu(playlist) })
+                // Half the 12dp column gap around the tile; its corner follows the cover's 14dp out by as much.
+                PlaylistTile(playlist, Modifier.fillMaxWidth().menuTarget(menuKey == playlist.key, corner = 20.dp, bleed = 6.dp),
+                    { onOpen(playlist) }, { onMenu(playlist) })
                 menuContent(playlist)
             }
         }
@@ -540,9 +560,19 @@ private fun PlaylistRow(playlist: PlaylistSummary, onClick: () -> Unit) {
     PlaylistRow(playlist, onClick, onMenu = null)
 }
 
+/** With [onMenu], a long press anywhere on the row opens the same menu as its "⋯". */
 @Composable
-private fun PlaylistRow(playlist: PlaylistSummary, onClick: () -> Unit, onMenu: (() -> Unit)?, menuContent: @Composable () -> Unit = {}) {
-    PlainRow(onClick = onClick) {
+private fun PlaylistRow(
+    playlist: PlaylistSummary, onClick: () -> Unit, onMenu: (() -> Unit)?,
+    menuContent: @Composable () -> Unit = {}, menuOpen: Boolean = false, menuLift: Boolean = true,
+) {
+    PlainRow(
+        onClick = onClick,
+        onLongClick = onMenu,
+        onLongClickLabel = if (onMenu != null) "歌单操作" else null,
+        menuOpen = menuOpen,
+        menuLift = menuLift,
+    ) {
         Cover(
             seed = playlist.key.stableId,
             modifier = Modifier.size(RowSpec.cover),
@@ -555,7 +585,7 @@ private fun PlaylistRow(playlist: PlaylistSummary, onClick: () -> Unit, onMenu: 
             Spacer(Modifier.size(44.dp))
             Spacer(Modifier.width(RowSpec.trailGap))
             Box {
-                IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onMenu, modifier = Modifier.expandedTouchSlot(RowSpec.action)) {
                     Icon(Icons.Outlined.MoreVert, "歌单操作：${playlist.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 menuContent()

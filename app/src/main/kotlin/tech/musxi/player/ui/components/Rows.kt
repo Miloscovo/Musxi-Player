@@ -66,6 +66,9 @@ fun CardRow(
 /**
  * Frame of one row in a list that lies on the page colour (no card). Same height rule as
  * [CardRow]; the press tile is the app's usual rounded one reaching past the page margin.
+ *
+ * A row that manages something ([onLongClick] non-null) opens its menu on a long press, with the
+ * LongPress haptic, and shows [menuTarget] over the same rounded tile while [menuOpen].
  */
 @Composable
 fun PlainRow(
@@ -73,9 +76,22 @@ fun PlainRow(
     modifier: Modifier = Modifier,
     role: Role = Role.Button,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    menuOpen: Boolean = false,
+    /** False when a parent lifts the row together with something beside it, see [menuLift]. */
+    menuLift: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val press = if (onClick != null) Modifier.pressableRow(onClick = onClick, enabled = enabled, role = role) else Modifier
+    val haptic = rememberHaptics()
+    val longClick = onLongClick?.let { open -> { haptic(Haptic.LONG_PRESS); open() } }
+    val target = if (onLongClick != null) Modifier.menuTarget(menuOpen, RowSpec.pressCorner, lift = menuLift) else Modifier
+    val press = if (onClick != null) {
+        Modifier.pressableRow(
+            onClick = onClick, enabled = enabled, role = role,
+            onLongClick = longClick, onLongClickLabel = onLongClickLabel, decoration = target,
+        )
+    } else Modifier
     Row(
         modifier.fillMaxWidth().then(press)
             .heightIn(min = RowSpec.minHeight).padding(vertical = RowSpec.vertical),

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
 import tech.musxi.player.lockscreen.LockScreenLyricsPhase
 import tech.musxi.player.lockscreen.LockScreenLyricsState
@@ -43,15 +44,18 @@ data class LockScreenLyricsSettingsUi(
     val mode: LockScreenLyricsMode = LockScreenLyricsMode.OFF,
     val overlayGranted: Boolean = false,
     val phase: LockScreenLyricsPhase = LockScreenLyricsPhase.DISABLED,
+    val layout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
 )
 
 fun lockScreenLyricsSettingsUiOf(
     mode: LockScreenLyricsMode,
     state: LockScreenLyricsState,
+    layout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
 ): LockScreenLyricsSettingsUi = LockScreenLyricsSettingsUi(
     mode = mode,
     overlayGranted = state.environment.overlayGranted,
     phase = state.phase,
+    layout = layout,
 )
 
 /** Honest footer for the system permissions card; never claims OEM toggles are confirmed on. */
@@ -72,6 +76,7 @@ class LockScreenLyricsSettingsActions(
     val onOpenOverlayPermission: () -> Unit = {},
     val onOpenAppSettings: () -> Unit = {},
     val onRefreshPermissions: () -> Unit = {},
+    val onSelectLayout: (LockScreenLyricsLayout) -> Unit = {},
 )
 
 /**
@@ -139,6 +144,23 @@ fun LockScreenLyricsSettingsPage(
             }
 
             if (ui.mode == LockScreenLyricsMode.PAGE) {
+                Spacer(Modifier.height(Space.section))
+                SectionGroup(title = "页面风格") {
+                    ChoiceRow(
+                        label = lockScreenLyricsLayoutLabel(LockScreenLyricsLayout.IMMERSIVE_MULTILINE),
+                        subtitle = "时钟在上方，歌词居中自然流动，歌名与控制区收在底部",
+                        selected = ui.layout == LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
+                        onSelect = { actions.onSelectLayout(LockScreenLyricsLayout.IMMERSIVE_MULTILINE) },
+                    )
+                    RowDivider()
+                    ChoiceRow(
+                        label = lockScreenLyricsLayoutLabel(LockScreenLyricsLayout.TOP_HEADER_STAGE),
+                        subtitle = "歌名与歌手收到时钟下方，留出更大的歌词阅读舞台",
+                        selected = ui.layout == LockScreenLyricsLayout.TOP_HEADER_STAGE,
+                        onSelect = { actions.onSelectLayout(LockScreenLyricsLayout.TOP_HEADER_STAGE) },
+                    )
+                }
+
                 Spacer(Modifier.height(Space.section))
                 SectionGroup(
                     title = "系统权限",

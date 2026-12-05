@@ -41,7 +41,7 @@
 
 旧条目使用独立 `fillArtwork(audioIds, expectedRevision, callback): Job`，1～500个唯一 ID，分批时每批取最新 revision；`artworkFill: StateFlow<LocalAudioArtworkState>` 提供 `running/total/processed/currentAudioId/results/completed/cancelled/error`，`cancelArtworkFill()` 或取消 Job 停止。每项结果 `audioId/artworkKey/error`；两个可空值均为空表示无可提取图。有效旧图复用，丢失图片重取；手动图直接保留，不打开音视频来源。OFF时拒绝补取为 `INVALID_TARGET`，执行途中切OFF不再提交新自动图。已完成项取消后保留，取消不回报普通成功callback。补取在IO执行，正常callback回主线程，来源代次和较新观察守卫迟到结果。封面变更只提升普通revision，不改变sourceVersion/进度/书签；轻量 `checkSources` 不提取图片。服务已订阅偏好与封面模式，队列封面/系统媒体信息实时更新，不需重新点播。
 
-本地 MediaItem 带派生图 `artworkUri`，`PlaybackState.coverUrl` 可返回该图片 URI。提取失败降级无封面；API26 超大/未知尺寸视频帧会跳过，最终系统媒体卡片与锁屏显示仍需实机。整理备份保持 v1，不含封面、音视频本体及新增 kind；恢复只合并整理，保留目标库当前 kind/封面。视频原始导出保留扩展名并传对应视频 MIME。
+本地 MediaItem 带派生图 `artworkUri`，`PlaybackState.coverUrl` 可返回该图片 URI。提取失败降级无封面；API26 超大/未知尺寸视频帧会跳过，最终系统媒体卡片与锁屏显示仍需实机。整理备份当前写 v2、兼容读 v1；v2 增加可选 CUE segment，仍不含封面、音视频本体及 kind；恢复只合并整理，保留目标库当前 kind/封面。视频原始导出保留扩展名并传对应视频 MIME。
 
 ## 条目倍速、封面模式、手动封面与书签改名
 
@@ -58,7 +58,7 @@
 | `clearCustomArtwork(audioId,callback)` | 仅清手动选择，自动图存在则回落，否则无图；OFF下自动图仍隐藏，不启动提取 |
 | `renameBookmark(id,name,callback)` | trim后按条目名规则校验，保留音频ID/时间位置/建立顺序，更新revision；未知ID为NOT_FOUND，非法名INVALID_NAME |
 
-条目偏好和书签写入在IO执行、正常callback回主线程；设置setter同步commit，沿既有设置调用约定放IO。图片拒绝超过3200万像素、最长边16384px或总读取24MiB预算的输入；选图提供者只开一次流，复制到受管暂存文件后读取尺寸/EXIF/像素，结束/失败/取消清理，不保存来源URI或持久授权。提取失败不替换原图，取消/删除/较新选择守卫未提交图。速度非法值（含NaN/Inf）拒绝；进度/书签/seek始终媒体时间，定时分钟仍是实际时间，曲末以真实播放器事件为准。快退/快进沿用seekTo，由前端限制到0和已知时长。整理备份v1不保存新倍速/手动图，恢复保留目标库偏好；本轮未另行做画面播放。
+条目偏好和书签写入在IO执行、正常callback回主线程；设置setter同步commit，沿既有设置调用约定放IO。图片拒绝超过3200万像素、最长边16384px或总读取24MiB预算的输入；选图提供者只开一次流，复制到受管暂存文件后读取尺寸/EXIF/像素，结束/失败/取消清理，不保存来源URI或持久授权。提取失败不替换原图，取消/删除/较新选择守卫未提交图。速度非法值（含NaN/Inf）拒绝；进度/书签/seek始终媒体时间，定时分钟仍是实际时间，曲末以真实播放器事件为准。快退/快进沿用seekTo，由前端限制到0和已知时长。整理备份v1/v2均不保存倍速/手动图，恢复保留目标库偏好；本轮未另行做画面播放。
 
 手动裁切值类型位于 `tech.musxi.player.localaudio.LocalArtworkCrop`。四值必须有限，满足 `0≤left<right≤1`、`0≤top<bottom≤1`；按摆正后尺寸向外取整，裁切区短边至少64px，否则 `INVALID_TARGET`。不强制正方形，null不套64px下限。原图区域解码后处理八种EXIF旋转/镜像，最长边≤512px JPEG，不保留原照片元数据；没有方向/系统无法读方向时按原像素，格式不支持区域解码为 `READ_FAILED`，不退回整图裁切。HEIC/WebP方向支持由系统版本/容器决定，尚无设备样本结论。重扫/重关联/补图不覆盖手动选择；恢复默认仍回落自动图，OFF隐藏自动图。接线示例、错误与验证见[11-12裁切交付](backend-requests-20261112.md#交付说明)。
 
@@ -107,6 +107,8 @@
 
 ## 音频导出与整理备份／恢复
 
+12-03 接线：`transfers.value.runId` 在入口受理时同步递增并清除旧结果，覆盖导出、备份、预览和两个恢复重载；入口返回 `Job` 后即可读取本次编号。观察匹配编号的 `running == false` 后再处理终态，用 `clearTransfer(runId)` 确认结果；错号或运行中清除无副作用。并发拒绝通过原 callback 返回 LIMIT_REACHED，不更换编号或覆盖当前状态。取消清理结束才发布 `running == false`，启动前取消也会收束。`item.metadata.suggestedExportMimeType` 可直接传给系统导出选择器，按原文件扩展名建议、未知时 application/octet-stream，视频容器保持视频 MIME，导出不转码。详见[本批接口与验证边界](backend-requests-20261201.md#交付说明)。
+
 全部入口仍在 `MusxiApplication.localAudio`，返回可取消的 `Job`。`transfers: StateFlow<LocalAudioTransferState>` 公开 `running/kind/completedBytes/expectedBytes/completed/cancelled/error/cleanupFailed`，不包含来源或目标 URI。一次只运行一项传输，导入／目录刷新与传输互斥，冲突返回 `LIMIT_REACHED`；普通整理及服务进度保存仍可执行。`cancelTransfer()` 取消当前任务，不取消普通导入。
 
 | 入口 | 语义 |
@@ -123,7 +125,7 @@
 
 复制采用 64 KiB 缓冲并检查取消和字节上限。COPY 导出核对保存的内容摘要，REFERENCE 导出前检查已知大小／修改时间，读完核对已知长度；提示不可靠的同大小替换限制仍在。期间用户删除／重新关联音频时，旧来源的迟到导出不能报告成功，活跃副本／授权保留到任务清理完成。导出失败或取消会尝试删除本次未完成目标；若提供方拒绝清理，`cleanupFailed=true`，界面应提示用户到所选位置检查残留。提供方写入与应用数据库之间没有跨系统原子事务，不能保证断电或进程终止后目标一定自动消失。
 
-**整理备份不包含音频本体。** v1 格式包含条目公开元数据及来源匹配摘要、文件夹／继续偏好、成员顺序、用户别名、进度、游标和书签；不包含原始 URI、读取权限、目录关联、账号、平台数据或活动队列。要迁移副本，需要先导出音频、在目标库导入后再恢复整理。引用源与目录授权必须由用户在目标设备重新选择。备份包含私人名称和收听进度，应由用户自行选择保存位置；格式校验摘要用于发现损坏，不提供加密。
+**整理备份不包含音频本体。** 当前固定写 v2、兼容读 v1；v2 在每个条目追加可选 CUE segment，v1 无此字段。两版均包含条目公开元数据及来源匹配摘要、文件夹／继续偏好、成员顺序、用户别名、进度、游标和书签；不包含原始 URI、读取权限、目录关联、账号、平台数据或活动队列。要迁移副本，需要先导出音频、在目标库导入后再恢复整理。引用源与目录授权必须由用户在目标设备重新选择。备份包含私人名称和收听进度，应由用户自行选择保存位置；格式校验摘要用于发现损坏，不提供加密。
 
 备份上限 32 MiB，流式读写、严格 UTF-8、字段／数量边界和 SHA-256 尾部校验。未知格式、截断、校验不符、重复身份、无效关联或尾随数据拒绝；未知版本返回 `UNSUPPORTED_BACKUP`，损坏返回 `INVALID_BACKUP`，范围超限返回 `LIMIT_REACHED`。不使用 Java 对象反序列化或解压来源提供的路径。
 
@@ -221,7 +223,7 @@ REFERENCE导入／重关联与播放来源探测继续要求权限有效、来�
 - 暂停恢复队列：`playWhenReady=false`，只设置 timeline，不 prepare、不自动请求音频焦点；后续用户点击播放再启动。
 - 调用前先等待 `playback.state.connected`；先等待服务把当前位置存妥，再生成队列。并发准备以最新请求为准，较早结果不能回头覆盖新意图；平台接管和停止会取消未派发的本地准备。
 
-`PlaybackConnection.localQueueState` 公开 `revision/folderId/items/currentIndex/upcoming`；平台旧 `queueState.songs` 在本地播放时为空。`PlaybackState.localAudio` 为当前本地条目，`localError` 为可选 `LocalAudioError`。本地 `queuePlatform/sourcePlatform/sourceKey/original/actualSource` 均不伪造平台身份；平台收藏、换源、音质操作据此隐藏。标题使用本地用户显示名，作者可空。媒体控制器和通知只含公开元数据与不透明队列槽位，不含文档 URI 或受管路径。
+`PlaybackConnection.localQueueState` 公开 `revision/folderId/items/currentIndex/upcoming`；平台旧 `queueState.songs` 在本地播放时为空。`PlaybackState.localAudio` 为当前本地条目，`localError` 为可选 `LocalAudioError`；`localRecovery: LocalAudioRecoveryAction?` 为可选恢复动作。COPY_REQUIRED 优先提示需要复制到 Musxi 才能播放；两者在换曲、重试、成功播放、清空队列或切换平台时一起清除。本地 `queuePlatform/sourcePlatform/sourceKey/original/actualSource` 均不伪造平台身份；平台收藏、换源、音质操作据此隐藏。标题使用本地用户显示名，作者可空。媒体控制器和通知只含公开元数据与不透明队列槽位，不含文档 URI 或受管路径。
 
 队列专用命令：`jumpToLocalQueueIndex(index, expectedRevision, fromStart=false)`、`removeLocalQueueItem`、`moveLocalQueueItem`、`clearLocalQueue`。跳转保持槽位/队列、不用 Replace 伪造跳转；过期 revision 拒绝。队列移除不删除库条目、文件夹归属或原文件。通用暂停/恢复/seek/上下条/循环/随机/输出、既有三种定时策略沿用同一服务。通知“下一条”按继续偏好恢复该音频进度，显式指定位置 seek 尊重请求位置。
 
@@ -253,3 +255,13 @@ REFERENCE导入／重关联与播放来源探测继续要求权限有效、来�
 `clearImport()`／`clearSourceCheck()` 取消当前任务、提升编号并清空结果；所有迟到状态写入和 callback 核对编号，不允许旧任务恢复已关闭结果。取消保留已提交条目，清理当前未提交文件及授权；清理未结束时新任务仍返回 LIMIT_REACHED，显示空闲不代表底层资源已释放。成功／失败回调前释放已完成任务槽位，允许回调启动下一轮。原 cancel 方法保持保留部分结果的语义。
 
 本轮没有新增依赖、调度框架、后台服务、重启任务恢复或页面；第一部分版本与事务保护保留。完整交付与验证见[目录及任务生命周期](backend-local-lifecycle-20261117.md)。
+
+## 文件夹首页封面与管理入口（11-29）
+
+`LocalFolderUi.artworkKey` 只取文件夹手动顺序第一条有效成员的 `LocalAudioRowUi.artworkKey`，自选封面优先；关闭自动读取时仍展示自选图。首条无封面或文件夹为空时使用既有中性文件夹图标，不查找后续成员。首条排序、移出或封面变化随库状态更新；随机模式、播放游标和当前播放曲目不影响文件夹封面。封面派生不增加独立文件夹封面字段。
+
+首页短按打开文件夹，长按或右侧三点打开同一锚定菜单，提供移到最前／最后、重命名与删除；打开菜单时当前条目使用共享透明轮廓、轻微抬起反馈。12-01 CC 前端复核：行改走 `PlainRow` 的按压底板与长按（原实现关闭了按压反馈），菜单去掉平台用的「排序仅保存在 Musxi」说明，首尾移动成功显示「已移到最前／最后」；controller 与 store 调用不变。沿用 Musxi 名称输入和删除确认浮层，以及 controller 的 `renameFolder`／`deleteFolder`；按稳定文件夹 ID 提交，不按列表索引定位。删除只移除文件夹及其目录关联，音频仍留在本地库。详情页原三点菜单和目录管理继续保留。
+
+`moveFolder(id, toStart)` 在SQLite事务内读取最新完整文件夹列表，只移动指定ID，保持其余相对顺序。schema8增加 `folders.sort_position`，从旧库按原创建时间／rowid回填。新建及整理恢复的新文件夹追加到末尾；已有文件夹改名、删除不重排。实际移动仅推进总版本和组织版本，不推进进度版本；已在目标边界时无写入与版本增长。首页按当前位置禁用无效方向，不影响成员顺序、曲目封面、播放模式或活动队列。整理备份写v2、兼容读v1，导出数组携带当前文件夹顺序；恢复遵守原合并规则，已有文件夹保留本机顺序。
+
+11-29续批完整验证 `20261129T022011119Z-31312`：3,207项测试，0失败／错误／跳过；Lint0错误165警告，主包／androidTest编译及1,097条源码路径一致性检查通过。覆盖schema7直升8、旧版本迁移、排序重开保留／版本、恢复追加、首页长按／三点／首尾按钮、平台列表长按与短按区分。浅深色截图经人工查看，材料在 `.local/artifacts/local-folder-followup-20261129/`。最终开发包SHA256 `3e231aa839b62b8dc4c2f230aef6668cfbb338e514ca1c25a1593e0ec12da2bc`；本批未装机，真实手势／重命名／取消与删除确认待手机恢复连接后验证。早先基础批首条自选封面曾装机确认，不能代替本批结果。验证后仅补文档，业务源码未变。

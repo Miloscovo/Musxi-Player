@@ -34,11 +34,24 @@ internal class PlayerFrame(
 ) {
     val full = Rect(0f, 0f, width, height)
 
-    // Unmeasured, the dock's structure gives the row: 8dp spacer, the tab bar's minimum height and 1dp divider below it.
-    val mini: Rect = measuredMini ?: with(density) {
-        val bottom = height - navBottom - 8.dp.toPx() - ShellTabRowHeight.toPx() - 1.dp.toPx()
-        Rect(20.dp.toPx(), bottom - MiniRowHeight.toPx(), width - 20.dp.toPx(), bottom)
+    private val fallbackMini: Rect = with(density) {
+        val bottom = (height - navBottom - 8.dp.toPx() - ShellTabRowHeight.toPx() - 1.dp.toPx()).coerceAtLeast(MiniRowHeight.toPx())
+        val sideInset = ((width - 600.dp.toPx()) / 2f).coerceAtLeast(20.dp.toPx())
+        Rect(sideInset, (bottom - MiniRowHeight.toPx()).coerceAtLeast(0f), (width - sideInset).coerceAtLeast(sideInset + 1f), bottom)
     }
+
+    // Clamp stale bounds during a live split-screen resize so the mini anchor never leaves the
+    // visible window for the frames before ShellDock reports its new layout position.
+    val mini: Rect = measuredMini
+        ?.takeIf { it.width > 1f && it.height > 1f && width > 1f && height > 1f }
+        ?.let { m ->
+            val clampedWidth = m.width.coerceAtMost(width)
+            val left = m.left.coerceIn(0f, (width - clampedWidth).coerceAtLeast(0f))
+            val clampedHeight = m.height.coerceAtMost(height)
+            val top = m.top.coerceIn(0f, (height - clampedHeight).coerceAtLeast(0f))
+            Rect(left, top, left + clampedWidth, top + clampedHeight)
+        }
+        ?: fallbackMini
 
     val miniCover: Rect = with(density) {
         val side = MiniCoverSize.toPx()
@@ -87,6 +100,12 @@ class PlayerProbe internal constructor() {
 
     /** The progress bar's touch area; a vertical drag that starts there scrubs instead of collapsing. */
     internal var scrub by mutableStateOf<Rect?>(null)
+
+    /** True when extreme split-screen height hides the cover and lyrics tile entirely. */
+    internal var hideCover by mutableStateOf(false)
+
+    /** True in wide two-pane mode so the cover stays full-size in the left pane while lyrics show on the right. */
+    internal var coverStaysFull by mutableStateOf(false)
 }
 
 /**

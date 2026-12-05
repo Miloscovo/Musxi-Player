@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import tech.musxi.player.ui.components.readableWidth
 import tech.musxi.player.ui.shell.ShellDock
 import tech.musxi.player.ui.shell.ShellTab
 import tech.musxi.player.ui.theme.Space
@@ -47,7 +48,7 @@ fun SearchSheet(accent: Accent, mode: ThemeMode, state: SearchUiState) {
                 }
                 // The same dock as every other tab: a page without chrome was the last place
                 // where the shell could still look like two different apps.
-                Column(Modifier.padding(horizontal = Space.page)) {
+                Column(Modifier.align(Alignment.CenterHorizontally).readableWidth().padding(horizontal = Space.page)) {
                     ShellDock(
                         mini = sampleMiniPlaying(),
                         selected = ShellTab.SEARCH,

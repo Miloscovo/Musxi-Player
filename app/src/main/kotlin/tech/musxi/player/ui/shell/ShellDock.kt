@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ripple
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tech.musxi.player.ui.components.GlassStyle
 import tech.musxi.player.ui.components.glass
@@ -44,6 +45,7 @@ import tech.musxi.player.ui.components.sheetGlass
 import tech.musxi.player.ui.player.MiniPlayer
 import tech.musxi.player.ui.player.MiniPlayerUi
 import tech.musxi.player.ui.player.MiniRowHeight
+import tech.musxi.player.ui.player.miniRowHeight
 import tech.musxi.player.ui.player.unclippedBoundsInRoot
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.isDarkSurface
@@ -111,18 +113,19 @@ fun ShellDock(
         }
         val folded = collapsed && mini.visible
         if (mini.visible) {
+            val miniHeight = miniRowHeight()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedVisibility(
                     visible = folded,
                     enter = fadeIn(Motion.enter()) + expandHorizontally(Motion.release()),
                     exit = fadeOut(Motion.exit()) + shrinkHorizontally(Motion.release()),
                 ) {
-                    FoldedTab(selected, selected in badges, onExpandTabs)
+                    FoldedTab(selected, selected in badges, miniHeight, onExpandTabs)
                 }
                 Box(Modifier.weight(1f)) {
                     if (onMiniBounds != null) {
                         Spacer(
-                            Modifier.fillMaxWidth().height(MiniRowHeight)
+                            Modifier.fillMaxWidth().height(miniHeight)
                                 .onGloballyPositioned { onMiniBounds(it.unclippedBoundsInRoot()) },
                         )
                     } else {
@@ -169,13 +172,13 @@ fun ShellDock(
  * reads as the same control. A tap brings the three tabs back.
  */
 @Composable
-private fun FoldedTab(tab: ShellTab, badge: Boolean, onExpand: () -> Unit) {
+private fun FoldedTab(tab: ShellTab, badge: Boolean, height: Dp, onExpand: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .padding(start = 6.dp)
-            .size(width = 56.dp, height = MiniRowHeight)
+            .size(width = 56.dp, height = height)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onExpand)
             .semantics { contentDescription = "${tab.label}，展开标签栏" },
         contentAlignment = Alignment.Center,
@@ -183,7 +186,7 @@ private fun FoldedTab(tab: ShellTab, badge: Boolean, onExpand: () -> Unit) {
         Box(
             Modifier.size(width = 48.dp, height = 32.dp).clip(CircleShape)
                 .background(cs.primary.copy(alpha = 0.12f))
-                .indication(interaction, ripple()),
+                .indication(interaction, LocalIndication.current),
             contentAlignment = Alignment.Center,
         ) {
             Icon(tab.selectedIcon, null, tint = cs.primary, modifier = Modifier.size(24.dp))

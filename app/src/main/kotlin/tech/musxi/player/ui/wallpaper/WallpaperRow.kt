@@ -131,6 +131,8 @@ internal fun WallpaperRow(
                     enabled = (hasPicture || onUseOther != null) && !ui.busy,
                     onClickLabel = "壁纸选项",
                     onClick = { menu = true },
+                    // Haptic.LONG_PRESS is played here; the default buzz would double it.
+                    hapticFeedbackEnabled = false,
                     onLongClick = { haptic(Haptic.LONG_PRESS); menu = true },
                 ).semantics {
                     contentDescription = if (hasPicture) "${kind.title}缩略图" else "未设置${kind.title}"

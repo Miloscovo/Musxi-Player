@@ -7,7 +7,9 @@ import tech.musxi.core.account.MembershipLevel
 import tech.musxi.core.cache.CacheMaintenanceState
 import tech.musxi.core.playback.PreferredAudioQuality
 import tech.musxi.core.settings.AppSettings
+import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsColorMode
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.LyricsTranslationPreference
@@ -82,10 +84,20 @@ fun fontSizeLabel(size: LyricsFontSize): String = when (size) {
     LyricsFontSize.LARGE -> "大"
 }
 
+fun lyricsAlignmentLabel(alignment: LyricsAlignment): String = when (alignment) {
+    LyricsAlignment.CENTER -> "居中"
+    LyricsAlignment.START -> "左对齐"
+}
+
 fun lockScreenLyricsModeLabel(mode: LockScreenLyricsMode): String = when (mode) {
     LockScreenLyricsMode.OFF -> "关闭"
     LockScreenLyricsMode.CARD -> "媒体卡片歌词"
     LockScreenLyricsMode.PAGE -> "锁屏歌词页"
+}
+
+fun lockScreenLyricsLayoutLabel(layout: LockScreenLyricsLayout): String = when (layout) {
+    LockScreenLyricsLayout.IMMERSIVE_MULTILINE -> "精致多行沉浸式"
+    LockScreenLyricsLayout.TOP_HEADER_STAGE -> "信息上收 · 大歌词舞台"
 }
 
 fun themeModeLabel(mode: ThemeMode): String = when (mode) {
@@ -164,6 +176,11 @@ fun meUiOf(
         showTranslation = showTranslationOf(settings.lyricsTranslationPreference),
         fontSize = settings.lyricsFontSize,
         lockScreenLyricsMode = settings.effectiveLockScreenLyricsMode,
+        alignment = settings.lyricsAlignment,
+        mainFontWeight = settings.lyricsMainFontWeight,
+        translationFontWeight = settings.lyricsTranslationFontWeight,
+        inactiveBlur = settings.lyricsInactiveBlur,
+        lockScreenLyricsLayout = settings.lockScreenLyricsLayout,
     ),
     appearance = MeAppearanceUi(
         themeMode = settings.themeMode,

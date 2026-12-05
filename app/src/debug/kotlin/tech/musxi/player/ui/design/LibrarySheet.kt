@@ -1,4 +1,4 @@
-﻿package tech.musxi.player.ui.design
+package tech.musxi.player.ui.design
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import tech.musxi.core.account.Platform
 import tech.musxi.core.library.MediaKey
 import tech.musxi.core.library.PlaylistSummary
 import tech.musxi.player.ui.components.pageBackground
+import tech.musxi.player.ui.components.readableWidth
 import tech.musxi.player.ui.library.LibraryContent
 import tech.musxi.player.ui.library.LibraryDensity
 import tech.musxi.player.ui.library.LibraryFilter
@@ -62,7 +64,7 @@ fun LibrarySheet(
                 }
                 // The same dock the app ships: two coexisting chrome layouts in one set of
                 // screenshots was itself flagged as an inconsistency.
-                Column(Modifier.padding(horizontal = Space.page)) {
+                Column(Modifier.align(Alignment.CenterHorizontally).readableWidth().padding(horizontal = Space.page)) {
                     ShellDock(mini = mini, selected = tab, onSelect = {})
                     Spacer(Modifier.height(8.dp))
                 }

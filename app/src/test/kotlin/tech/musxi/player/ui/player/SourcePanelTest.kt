@@ -187,7 +187,10 @@ class SourcePanelTest {
         Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithTag(SheetTag).assertExists()
-        compose.onNodeWithText("晴天（Live）").assertExists()
+        // Exit content is still drawn, but has been removed from the actionable semantics tree.
+        compose.onNodeWithText("晴天（Live）").assertDoesNotExist()
+        compose.onNodeWithText("晴天（Live）", useUnmergedTree = true).performTouchInput { click() }
+        assertEquals(emptyList<Int>(), picked)
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         compose.onNodeWithTag(SheetTag).assertDoesNotExist()

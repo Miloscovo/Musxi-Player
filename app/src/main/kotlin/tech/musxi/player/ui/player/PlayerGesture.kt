@@ -16,6 +16,7 @@ import kotlin.math.abs
 
 /** Receives one axis-locked drag. Velocities are px/s along the locked axis (down and right are positive). */
 internal interface AxisDragHandler {
+    fun onDown() = Unit
     /** Whether a drag on this axis may start from [down] right now; false lets the touch pass to children. */
     fun allows(vertical: Boolean, down: Offset): Boolean
     fun onLock(vertical: Boolean)
@@ -33,41 +34,45 @@ internal interface AxisDragHandler {
 internal fun Modifier.axisLockedDrag(handler: AxisDragHandler): Modifier = pointerInput(handler) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        handler.onDown()
         val tracker = VelocityTracker()
         tracker.addPointerInputChange(down)
         var total = Offset.Zero
         var locked: Boolean? = null
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null) {
-                locked?.let(handler::onCancel)
-                return@awaitEachGesture
-            }
-            if (locked == null && change.isConsumed) return@awaitEachGesture
-            tracker.addPointerInputChange(change)
-            if (change.changedToUpIgnoreConsumed()) {
-                val axis = locked ?: return@awaitEachGesture
-                val velocity = tracker.calculateVelocity()
-                handler.onEnd(axis, if (axis) velocity.y else velocity.x)
-                return@awaitEachGesture
-            }
-            val delta = change.positionChange()
-            val axis = locked
-            if (axis == null) {
-                total += delta
-                if (total.getDistance() >= viewConfiguration.touchSlop) {
-                    val vertical = abs(total.y) > abs(total.x)
-                    if (!handler.allows(vertical, down.position)) return@awaitEachGesture
-                    locked = vertical
-                    handler.onLock(vertical)
-                    handler.onDelta(vertical, if (vertical) total.y else total.x)
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if (locked == null && change.isConsumed) return@awaitEachGesture
+                tracker.addPointerInputChange(change)
+                if (change.changedToUpIgnoreConsumed()) {
+                    val axis = locked ?: return@awaitEachGesture
+                    locked = null
+                    if (change.isConsumed) handler.onCancel(axis) else {
+                        val velocity = tracker.calculateVelocity()
+                        handler.onEnd(axis, if (axis) velocity.y else velocity.x)
+                    }
+                    return@awaitEachGesture
+                }
+                val delta = change.positionChange()
+                val axis = locked
+                if (axis == null) {
+                    total += delta
+                    if (total.getDistance() >= viewConfiguration.touchSlop) {
+                        val vertical = abs(total.y) > abs(total.x)
+                        if (!handler.allows(vertical, down.position)) return@awaitEachGesture
+                        locked = vertical
+                        handler.onLock(vertical)
+                        handler.onDelta(vertical, if (vertical) total.y else total.x)
+                        change.consume()
+                    }
+                } else {
+                    handler.onDelta(axis, if (axis) delta.y else delta.x)
                     change.consume()
                 }
-            } else {
-                handler.onDelta(axis, if (axis) delta.y else delta.x)
-                change.consume()
             }
+        } finally {
+            locked?.let(handler::onCancel)
         }
     }
 }

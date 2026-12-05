@@ -77,6 +77,8 @@ data class PlayerUi(
     val localVideo: Boolean = false,
     /** Why the local file did not play; only read beside [PlayerStatus.FAILED] while [local]. */
     val localError: LocalAudioError? = null,
+    /** Backend recovery action for local playback failures (e.g. COPY_REQUIRED for DSF). */
+    val localRecovery: tech.musxi.core.localaudio.LocalAudioRecoveryAction? = null,
     /** Normal third line while [local]: the folder the queue came from, or "本地音频". */
     val localSourceLine: String? = null,
 ) {
@@ -138,6 +140,7 @@ fun playerUiOf(
         local = local,
         localVideo = local && state.localAudio?.kind == tech.musxi.core.localaudio.LocalMediaKind.VIDEO,
         localError = state.localError.takeIf { local },
+        localRecovery = state.localRecovery.takeIf { local },
         localSourceLine = if (local) localSourceLineOf(localFolderName) else null,
     )
 }
@@ -178,7 +181,7 @@ fun thirdLineOf(ui: PlayerUi): String = when (ui.status) {
     // not, because the swap under way is the news and the reason is for the panel to explain.
     // A local file is about the file: no source, account or platform wording.
     PlayerStatus.FAILED -> when {
-        ui.local -> localAudioErrorText(ui.localError)
+        ui.local -> localAudioErrorText(ui.localError, ui.localRecovery)
         ui.swapSearching -> "当前音源不可用 · 正在换源"
         else -> withFailureReason("暂无可用音源", ui.failureReason)
     }

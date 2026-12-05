@@ -208,11 +208,10 @@ internal fun coverSaveNotice(result: Result<Unit>): String? = when {
 internal fun CoverCropOverlay(host: CoverCropHost) {
     val request = host.request
     // Kept so the sheet slides out showing the picture it showed.
-    val last = remember { arrayOfNulls<CoverCropRequest>(1) }
-    if (request != null) last[0] = request
+    val shownRequest = tech.musxi.player.ui.components.rememberLastNonNull(request)
     CoverCropSheet(
         visible = request != null,
-        uri = (request ?: last[0])?.uri,
+        uri = shownRequest?.uri,
         saving = host.saving,
         onDismiss = host::close,
         onConfirm = host::confirm,

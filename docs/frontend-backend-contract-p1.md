@@ -12,6 +12,10 @@ P1 可以独立于正式前端推进。现提供随机/循环、持久队列显�
 
 ## 接口与状态
 
+12-03 本地失败增量：`PlaybackState.localRecovery: LocalAudioRecoveryAction?` 随 `localError` 由服务传入。值为 COPY_REQUIRED 时提示需要复制到 Musxi 才能播放；换曲、重试、成功播放、清空队列或切换平台时同时清除，未知枚举回退 null。见[本批交付](backend-requests-20261201.md#交付说明)。
+
+11-28增量：[全局播放模式记忆](backend-playback-mode-memory-20261128.md)覆盖下文早期冷启动默认与快照模式优先的描述。正式菜单使用 `setPlaybackMode(repeat, shuffle, callback)` 原子提交；独立偏好优先，未选择时兼容旧快照，空服务默认 ALL／false。旧的单维度接口继续兼容标准 MediaSession 命令。
+
 ```kotlin
 import tech.musxi.playback.PlaybackRepeatMode
 

@@ -10,8 +10,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import tech.musxi.player.ui.design.LargeFontBatch
 import tech.musxi.player.ui.design.TrackListSheet
-import tech.musxi.player.ui.library.NumberStyle
-import tech.musxi.player.ui.library.TrackRowStyle
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.ThemeMode
 import java.io.File
@@ -34,16 +32,6 @@ class TrackListSheetTest {
 
     @Test fun tracksDark() = capture("library_detail_tracks_mist_dark", ThemeMode.DARK)
 
-    /** Recorded alternate: zero-padded numbers freeze the inner edge as well. */
-    @Test fun zeroPadded() = capture(
-        "library_detail_zeropad_mist_light", ThemeMode.LIGHT, numberStyle = NumberStyle.ZERO_PAD,
-    )
-
-    /** Recorded alternate: a 40dp cover per row, flush by construction, louder on the page. */
-    @Test fun coverRows() = capture(
-        "library_detail_cover_mist_light", ThemeMode.LIGHT, rowStyle = TrackRowStyle.COVER,
-    )
-
     /** Font scale 2.0: rows grow with the text instead of clipping the second line. */
     @Test @Config(qualifiers = "w360dp-h1600dp-xhdpi")
     fun tracksLargeFont() = capture("library_detail_tracks_largefont_light", ThemeMode.LIGHT, largeFont = true)
@@ -51,16 +39,14 @@ class TrackListSheetTest {
     private fun capture(
         name: String,
         mode: ThemeMode,
-        rowStyle: TrackRowStyle = TrackRowStyle.NUMBERED,
-        numberStyle: NumberStyle = NumberStyle.FLUSH_SMALL,
         largeFont: Boolean = false,
     ) {
         val out = File("build/design/$name.png")
         captureRoboImage(out.path) {
             if (largeFont) {
-                LargeFontBatch { TrackListSheet(Accent.MIST, mode, rowStyle, numberStyle) }
+                LargeFontBatch { TrackListSheet(Accent.MIST, mode) }
             } else {
-                TrackListSheet(Accent.MIST, mode, rowStyle, numberStyle)
+                TrackListSheet(Accent.MIST, mode)
             }
         }
         if (!out.exists()) return

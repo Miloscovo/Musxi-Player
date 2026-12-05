@@ -102,9 +102,40 @@ class MotionTokensGuardTest {
         }.toList()
     }
 
+    private val combinedClickable = Regex("""\bcombinedClickable\s*\(""")
+
+    /**
+     * Spec section 5: one user action plays at most one haptic, and only from Haptics.kt. A
+     * combinedClickable with a long press buzzes by itself unless told not to, so every one that
+     * takes onLongClick must switch that off and play Haptic.LONG_PRESS (or nothing) itself.
+     */
+    private fun systemLongPressBuzz(file: File, root: File): List<String> {
+        val text = file.readText()
+        return combinedClickable.findAll(text).mapNotNull { match ->
+            val lineStart = text.lastIndexOf('\n', match.range.first) + 1
+            val before = text.substring(lineStart, match.range.first).trimStart()
+            if (before.startsWith("//") || before.startsWith("*") || before.startsWith("import")) return@mapNotNull null
+            var depth = 0
+            var end = match.range.last
+            while (end < text.length) {
+                when (text[end]) {
+                    '(' -> depth++
+                    ')' -> { depth--; if (depth == 0) break }
+                }
+                end++
+            }
+            val call = text.substring(match.range.first, minOf(end + 1, text.length))
+            if ("onLongClick" !in call.replace("onLongClickLabel", "") || "hapticFeedbackEnabled = false" in call) null
+            else {
+                val line = text.substring(0, match.range.first).count { it == '\n' } + 1
+                "${file.relativeTo(root).invariantSeparatorsPath}:$line: combinedClickable long press keeps the system buzz"
+            }
+        }.toList()
+    }
+
     @Test fun featureCodeTakesMotionAndHapticsOnlyFromTheTheme() {
         val (root, sources) = featureSources()
-        val hits = sources.flatMap { lineHits(it, root) + defaultSpecCalls(it, root) }
+        val hits = sources.flatMap { lineHits(it, root) + defaultSpecCalls(it, root) + systemLongPressBuzz(it, root) }
         assertTrue(
             "Use Motion.kt / Haptics.kt tokens instead of raw or default values:\n" + hits.joinToString("\n"),
             hits.isEmpty(),
@@ -122,5 +153,16 @@ class MotionTokensGuardTest {
         )
         samples.forEach { sample -> assertTrue(sample, forbidden.any { it.containsMatchIn(sample) }) }
         assertTrue(needsSpec.containsMatchIn("val c by animateColorAsState(target, label = \"x\")"))
+        val probe = File.createTempFile("guard", ".kt")
+        try {
+            probe.writeText("val m = Modifier.combinedClickable(\n    onClick = {},\n    onLongClick = { open() },\n)\n")
+            assertTrue(systemLongPressBuzz(probe, probe.parentFile!!).size == 1)
+            probe.writeText("val m = Modifier.combinedClickable(onClick = {}, hapticFeedbackEnabled = false, onLongClick = {})\n")
+            assertTrue(systemLongPressBuzz(probe, probe.parentFile!!).isEmpty())
+            probe.writeText("val m = Modifier.combinedClickable(onClick = {}, onLongClickLabel = \"x\")\n")
+            assertTrue(systemLongPressBuzz(probe, probe.parentFile!!).isEmpty())
+        } finally {
+            probe.delete()
+        }
     }
 }

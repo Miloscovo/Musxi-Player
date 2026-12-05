@@ -235,9 +235,7 @@ fun LyricsMatchSheetOverlay(
     onUnbind: (original: MediaKey) -> Unit = {},
     onDismiss: () -> Unit = {},
 ) {
-    val last = remember { arrayOfNulls<LyricsMatchUi>(1) }
-    if (visible) last[0] = ui
-    val shown = if (visible) ui else last[0]
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(if (visible) ui else null)
     MusxiSheet(
         visible = visible,
         onDismiss = onDismiss,

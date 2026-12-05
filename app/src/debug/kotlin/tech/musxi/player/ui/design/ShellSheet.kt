@@ -39,7 +39,6 @@ import tech.musxi.player.ui.shell.MeTabActions
 import tech.musxi.player.ui.shell.meAccountKey
 import tech.musxi.player.ui.player.MiniPlayer
 import tech.musxi.player.ui.player.MiniPlayerUi
-import tech.musxi.player.ui.player.ProgressStyle
 import tech.musxi.player.ui.shell.BarShape
 import tech.musxi.player.ui.shell.ShellBottomBar
 import tech.musxi.player.ui.shell.ShellDock
@@ -62,7 +61,6 @@ fun ShellSheet(
     mini: MiniPlayerUi,
     tab: ShellTab = ShellTab.LIBRARY,
     barShape: BarShape = BarShape.WIDE_PILL,
-    progressStyle: ProgressStyle = ProgressStyle.RING,
     extraRound: Boolean = false,
     tonalButton: Boolean = true,
     dock: Boolean = true,
@@ -85,7 +83,6 @@ fun ShellSheet(
                 ) {
                     MiniPlayer(
                         ui = mini, onExpand = {}, onPlayPause = {}, onPrevious = {}, onNext = {},
-                        style = progressStyle,
                         shape = if (extraRound) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.large,
                         tonalButton = tonalButton,
                     )

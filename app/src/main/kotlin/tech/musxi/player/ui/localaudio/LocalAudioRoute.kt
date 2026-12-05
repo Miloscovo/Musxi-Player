@@ -3,12 +3,14 @@ package tech.musxi.player.ui.localaudio
 import tech.musxi.player.localaudio.LocalArtworkCrop
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -41,6 +45,7 @@ import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -49,7 +54,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +65,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,10 +75,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import tech.musxi.core.localaudio.LocalAudioBatchAction
 import tech.musxi.core.localaudio.LocalAudioBatchResult
 import tech.musxi.core.localaudio.LocalAudioError
 import tech.musxi.core.localaudio.LocalAudioFolder
+import tech.musxi.core.localaudio.LocalAudioProgressFilter
+import tech.musxi.core.localaudio.LocalAudioQueryToken
+import tech.musxi.core.localaudio.LocalAudioRecoveryAction
+import tech.musxi.core.localaudio.LocalAudioRestorePreview
+import tech.musxi.core.localaudio.LocalAudioSearchPage
+import tech.musxi.core.localaudio.LocalAudioVersionToken
 import tech.musxi.core.localaudio.LocalImportMode
 import tech.musxi.player.localaudio.LocalAudioPickers
 import tech.musxi.player.ui.components.AnchoredMenu
@@ -117,6 +133,7 @@ fun LocalAudioHomeRoute(
 ) {
     val state by controller.library.collectAsStateWithLifecycle()
     val imports by controller.imports.collectAsStateWithLifecycle()
+    val transfers by controller.transfers.collectAsStateWithLifecycle()
     val restore by controller.restoreState.collectAsStateWithLifecycle()
     val autoArtwork by controller.autoArtwork.collectAsStateWithLifecycle()
     val index = remember(state, autoArtwork) { LocalLibraryIndex(state, autoArtwork) }
@@ -125,6 +142,64 @@ fun LocalAudioHomeRoute(
     var restoringHere by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var menuId by remember { mutableStateOf<String?>(null) }
+    var managedFolder by remember { mutableStateOf<LocalAudioFolder?>(null) }
+    var renameVisible by remember { mutableStateOf(false) }
+    var deleteVisible by remember { mutableStateOf(false) }
+    var restorePreview by remember { mutableStateOf<LocalAudioRestorePreview?>(null) }
+    var activeTransferRunId by remember { mutableStateOf(0L) }
+    val transferOwner = rememberLocalTaskOwner(controller)
+    val pageIsCurrent = rememberUpdatedState(tech.musxi.player.ui.nav.LocalNavPageOnTop.current)
+
+    LaunchedEffect(transfers, activeTransferRunId) {
+        // The shell acknowledges cancellation, including when this route is absent.
+        if (activeTransferRunId > 0L && transfers.runId == activeTransferRunId && !transfers.running &&
+            (transfers.cancelled || transfers.kind == null)) {
+            activeTransferRunId = 0L
+            saving = false
+            restorePreview = null
+        }
+    }
+
+    val pick = rememberLocalPicker(
+        onNoPicker = { onNotice(NO_PICKER) },
+        onPicked = { target, uris, flags ->
+            if (uris.size != 1) {
+                onNotice("只能选择一个文件")
+                return@rememberLocalPicker
+            }
+            val uri = uris.single()
+            when (target.kind) {
+                PickKind.BACKUP_ORGANIZATION -> {
+                    runTrackedTransfer(
+                        controller = controller,
+                        start = { done -> controller.backupOrganization(uri, flags, done) },
+                        onFinish = { result, cancelled, cleanupFailed ->
+                            if (transferOwner.active) onNotice(backupResultNotice(result, cancelled, cleanupFailed))
+                        },
+                    )
+                }
+                PickKind.RESTORE_ORGANIZATION -> {
+                    val busy = controller.imports.value.running ||
+                        controller.sourceChecks.value.running ||
+                        controller.transfers.value.running
+                    runTrackedTransfer(
+                        controller = controller,
+                        start = { done -> controller.previewOrganization(uri, done) },
+                        onFinish = { result, cancelled, _ ->
+                            if (!transferOwner.active || !pageIsCurrent.value) return@runTrackedTransfer
+                            result.onSuccess { preview ->
+                                restorePreview = preview
+                            }.onFailure {
+                                onNotice(previewFailureNotice(result, cancelled, busy))
+                            }
+                        },
+                    )
+                }
+                else -> Unit
+            }
+        },
+    )
 
     val ui = LocalHomeUi(
         loading = !state.ready && state.error == null,
@@ -138,6 +213,7 @@ fun LocalAudioHomeRoute(
             else -> null
         },
         importing = if (imports.running) importProgressText(imports) else null,
+        transferring = if (transfers.running) transferProgressText(transfers) else null,
     )
     LocalAudioHome(
         ui = ui,
@@ -165,9 +241,80 @@ fun LocalAudioHomeRoute(
             }
         },
         onCancelImport = controller::cancelImport,
+        onCancelTransfer = controller::cancelTransfer,
+        onBackupOrganization = { pick(PickTarget(PickKind.BACKUP_ORGANIZATION)) },
+        onRestoreOrganization = { pick(PickTarget(PickKind.RESTORE_ORGANIZATION)) },
+        transferBusy = imports.running || transfers.running,
         bottomInset = bottomInset,
         nowPlayingFolderId = nowPlayingFolderId,
+        artworkFile = controller::artworkFile,
+        menuFolderId = menuId,
+        onFolderLongClick = { if (!saving) menuId = it },
+        folderMenu = { row ->
+            // Rows and order as in the playlist menu (PlaylistManagementMenu); the platform's
+            // "排序仅保存在 Musxi" is left out, since everything about a local folder is kept here.
+            AnchoredMenu(expanded = menuId == row.id, onDismiss = { menuId = null }, align = MenuAlign.END, preferAbove = false) {
+                MenuHeader(row.name)
+                val move: (Boolean) -> Unit = { toStart ->
+                    menuId = null
+                    saving = true
+                    controller.moveFolder(row.id, toStart) { result ->
+                        saving = false
+                        // A folder sent to the end of a long list leaves the screen; say where it went.
+                        if (result.isSuccess) onNotice(if (toStart) "已移到最前" else "已移到最后")
+                        else onNotice(localErrorText(result.localError()))
+                    }
+                }
+                MenuItem("移到最前", onClick = { move(true) },
+                    enabled = !saving && index.folders.firstOrNull()?.id != row.id)
+                MenuItem("移到最后", onClick = { move(false) },
+                    enabled = !saving && index.folders.lastOrNull()?.id != row.id)
+                MenuDivider()
+                MenuItem("重命名文件夹", icon = Icons.Outlined.DriveFileRenameOutline, enabled = !saving, onClick = {
+                    menuId = null
+                    index.folder(row.id)?.let { managedFolder = it; renameVisible = true }
+                })
+                MenuItem("删除文件夹", icon = Icons.Outlined.DeleteOutline, iconTint = MaterialTheme.colorScheme.error, enabled = !saving, onClick = {
+                    menuId = null
+                    index.folder(row.id)?.let { managedFolder = it; deleteVisible = true }
+                })
+            }
+        },
     )
+    managedFolder?.let { folder ->
+        LocalNameDialog(
+            title = "重命名文件夹", initial = folder.name, confirmLabel = "保存", saving = saving,
+            visible = renameVisible, onDismiss = { renameVisible = false },
+            onConfirm = { name ->
+                if (renameVisible && !saving) {
+                    if (name.trim() == folder.name) renameVisible = false
+                    else {
+                        saving = true
+                        controller.renameFolder(folder.id, name) { result ->
+                            saving = false; renameVisible = false
+                            if (result.isFailure) onNotice(localErrorText(result.localError()))
+                        }
+                    }
+                }
+            },
+        )
+        LocalConfirmDialog(
+            title = "删除文件夹「${folder.name}」？",
+            text = "音频保留在本地库，此文件夹的手机文件夹关联一并移除。",
+            confirmLabel = "删除", danger = true, saving = saving,
+            visible = deleteVisible, onDismiss = { deleteVisible = false },
+            onConfirm = {
+                if (deleteVisible && !saving) {
+                    saving = true
+                    controller.deleteFolder(folder.id) { result ->
+                        saving = false; deleteVisible = false
+                        if (result.isSuccess) onNotice("已删除文件夹，音频仍在本地库")
+                        else onNotice(localErrorText(result.localError()))
+                    }
+                }
+            },
+        )
+    }
     LocalNameDialog(
         title = "新建文件夹",
         initial = "",
@@ -184,6 +331,33 @@ fun LocalAudioHomeRoute(
             }
         },
     )
+    val shownPreview = tech.musxi.player.ui.components.rememberLastNonNull(restorePreview)
+    val previewVisible = restorePreview != null
+    shownPreview?.let { preview ->
+        RestorePreviewDialog(
+            preview = preview,
+            saving = saving,
+            visible = previewVisible,
+            onDismiss = { if (!saving) restorePreview = null },
+            onConfirm = {
+                if (!previewVisible || saving) return@RestorePreviewDialog
+                saving = true
+                val expectedVersion = preview.expectedVersion ?: LocalAudioVersionToken(preview.expectedRevision)
+                val runId = runTrackedTransfer(
+                    controller = controller,
+                    start = { done -> controller.restoreOrganization(preview.backupId, expectedVersion, done) },
+                    onFinish = { result, cancelled, _ ->
+                        if (!transferOwner.active) return@runTrackedTransfer
+                        activeTransferRunId = 0L
+                        saving = false
+                        restorePreview = null
+                        onNotice(restoreResultNotice(result, cancelled))
+                    },
+                )
+                if (runId > 0L) activeTransferRunId = runId
+            },
+        )
+    }
 }
 
 /**
@@ -207,14 +381,50 @@ private const val RESUME_TITLE = "上次的本地播放列表"
 private const val RESUME_DETAIL = "恢复后先暂停，从上次停下的地方接着听"
 
 /** What a system picker was opened for; kept across activity recreation, so ids only, never URIs. */
-internal enum class PickKind { IMPORT_FILES, RELINK, LINK_DIRECTORY, IMPORT_DIRECTORY, REAUTHORIZE, ARTWORK }
+internal enum class PickKind {
+    IMPORT_FILES,
+    RELINK,
+    LINK_DIRECTORY,
+    IMPORT_DIRECTORY,
+    REAUTHORIZE,
+    ARTWORK,
+    EXPORT_AUDIO,
+    BACKUP_ORGANIZATION,
+    RESTORE_ORGANIZATION,
+    IMPORT_CUE_SHEET,
+    IMPORT_CUE_AUDIO,
+}
 
-/** [id] is the folder for imports and links, the recording for a relink or a cover, the link for reauthorizing. */
-internal data class PickTarget(val kind: PickKind, val id: String, val mode: LocalImportMode)
+/** [id] is the folder for imports and links, the recording for a relink/cover/export, the link for reauthorizing. */
+internal data class PickTarget(
+    val kind: PickKind,
+    val id: String = "",
+    val mode: LocalImportMode = LocalImportMode.COPY,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+)
 
 private val PickTargetSaver = Saver<PickTarget?, ArrayList<String>>(
-    save = { target -> target?.let { arrayListOf(it.kind.name, it.id, it.mode.name) } },
-    restore = { PickTarget(PickKind.valueOf(it[0]), it[1], LocalImportMode.valueOf(it[2])) },
+    save = { target ->
+        target?.let {
+            arrayListOf(
+                it.kind.name,
+                it.id,
+                it.mode.name,
+                it.fileName.orEmpty(),
+                it.mimeType.orEmpty(),
+            )
+        }
+    },
+    restore = { list ->
+        PickTarget(
+            kind = PickKind.valueOf(list[0]),
+            id = list[1],
+            mode = LocalImportMode.valueOf(list[2]),
+            fileName = list.getOrNull(3)?.takeIf { it.isNotEmpty() },
+            mimeType = list.getOrNull(4)?.takeIf { it.isNotEmpty() },
+        )
+    },
 )
 
 /**
@@ -242,12 +452,7 @@ private fun rememberLocalPicker(
         if (uris.isNotEmpty()) latest(target, uris, data.flags)
     }
     return { target ->
-        val intent = when (target.kind) {
-            PickKind.IMPORT_FILES -> LocalAudioPickers.files()
-            PickKind.RELINK -> LocalAudioPickers.files(allowMultiple = false)
-            PickKind.ARTWORK -> LocalAudioPickers.image()
-            else -> LocalAudioPickers.directory()
-        }
+        val intent = pickerIntentFor(target)
         pending = target
         try {
             launcher.launch(intent)
@@ -258,6 +463,22 @@ private fun rememberLocalPicker(
     }
 }
 
+internal fun pickerIntentFor(target: PickTarget): Intent = when (target.kind) {
+    PickKind.IMPORT_FILES -> LocalAudioPickers.files()
+    PickKind.RELINK -> LocalAudioPickers.files(allowMultiple = false)
+    PickKind.ARTWORK -> LocalAudioPickers.image()
+    PickKind.EXPORT_AUDIO -> LocalAudioPickers.exportAudio(
+        fileName = target.fileName ?: "audio.bin",
+        mimeType = target.mimeType ?: "application/octet-stream",
+    )
+    PickKind.BACKUP_ORGANIZATION -> LocalAudioPickers.exportOrganization()
+    PickKind.RESTORE_ORGANIZATION -> LocalAudioPickers.restoreOrganization()
+    PickKind.IMPORT_CUE_SHEET -> LocalAudioPickers.cue()
+    // ColorOS / OEM DocumentsUI hides .flac behind audio/* when MediaStore has not indexed the file.
+    PickKind.IMPORT_CUE_AUDIO -> LocalAudioPickers.files(showAllFileTypes = true, allowMultiple = true)
+    else -> LocalAudioPickers.directory()
+}
+
 /** A dialog the folder page can show; one at a time. */
 private sealed interface FolderDialog {
     data object RenameFolder : FolderDialog
@@ -266,14 +487,16 @@ private sealed interface FolderDialog {
     data class RenameAudio(val id: String) : FolderDialog
     data class DeleteAudios(val ids: List<String>) : FolderDialog
     data class RemoveAudios(val ids: List<String>) : FolderDialog
+    data class ConfirmSort(val option: LocalRuleSortOption) : FolderDialog
     /** "新建文件夹" from an add-to list: create it, then put the recordings in. */
     class NewFolderThen(val then: (LocalAudioFolder) -> Unit) : FolderDialog
 }
 
 /** Which page of a row's or the folder's menu is showing. */
-private sealed interface MenuPage {
+internal sealed interface MenuPage {
     data object Root : MenuPage
     data object Folders : MenuPage
+    data object Sort : MenuPage
     data class Link(val id: String) : MenuPage
 }
 
@@ -281,6 +504,17 @@ private val SelectionSaver = listSaver<MutableState<Set<String>>, String>(
     save = { it.value.toList() },
     restore = { mutableStateOf(it.toSet()) },
 )
+
+/**
+ * Hosts [LocalSelectionBar] inside [GlassHost]'s overlay so it renders as regular glass over the
+ * recorded folder page instead of sitting inside recorded content.
+ */
+@Stable
+class LocalSelectionBarHost {
+    internal var content by mutableStateOf<(@Composable BoxScope.() -> Unit)?>(null)
+}
+
+val LocalSelectionBarOverlay = staticCompositionLocalOf<LocalSelectionBarHost?> { null }
 
 /**
  * One folder, or with a null [folderId] the 未归入文件夹 list. Long press picks several; while
@@ -296,14 +530,19 @@ fun LocalAudioFolderRoute(
     onBack: () -> Unit,
     onNotice: (String) -> Unit,
     onSelectionChange: (Boolean) -> Unit,
+    onCueCompletion: (String) -> Unit = onNotice,
 ) {
     val state by controller.library.collectAsStateWithLifecycle()
     val imports by controller.imports.collectAsStateWithLifecycle()
+    val transfers by controller.transfers.collectAsStateWithLifecycle()
+    val cuePreviewState by controller.cuePreview.collectAsStateWithLifecycle()
     val autoArtwork by controller.autoArtwork.collectAsStateWithLifecycle()
     val index = remember(state, autoArtwork) { LocalLibraryIndex(state, autoArtwork) }
     val folder = folderId?.let(index::folder)
     val unfiled = folderId == null
-    fun busyNow() = controller.imports.value.running || controller.sourceChecks.value.running
+    fun busyNow() = controller.imports.value.running ||
+        controller.sourceChecks.value.running ||
+        controller.transfers.value.running
 
     // A folder deleted here or elsewhere leaves the page once; popping twice would leave the tab.
     var left by remember { mutableStateOf(false) }
@@ -323,6 +562,59 @@ fun LocalAudioFolderRoute(
     var batchMenu by remember { mutableStateOf<LocalBatchAction?>(null) }
     var dialog by remember { mutableStateOf<FolderDialog?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val taskOwner = rememberLocalTaskOwner(controller)
+    val cueSession = remember(controller, folderId) { CueSession() }
+    DisposableEffect(controller, cueSession) {
+        onDispose {
+            val ownedPreview = cueSession.previewRevision
+            cueSession.clear()
+            if (ownedPreview != null && controller.cuePreview.value.revision == ownedPreview) controller.clearCuePreview()
+        }
+    }
+
+    LaunchedEffect(imports, cueSession.importRunId) {
+        if (cueSession.importRunId == imports.runId && imports.cancelled && !imports.running) {
+            cueSession.importRunId = null
+            saving = false
+            onNotice("已取消导入")
+        }
+    }
+
+    fun previewCue(cue: Uri) {
+        controller.previewCue(cue, cueSession.audioUris, cueSession.bindings)
+        cueSession.previewRevision = controller.cuePreview.value.revision
+    }
+
+    fun closeCue() {
+        val ownedPreview = cueSession.previewRevision
+        cueSession.clear()
+        if (ownedPreview != null && controller.cuePreview.value.revision == ownedPreview) controller.clearCuePreview()
+    }
+
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchProgress by rememberSaveable { mutableStateOf(LocalAudioProgressFilter.ANY) }
+    var searchBookmarkedOnly by rememberSaveable { mutableStateOf(false) }
+    var searchReloadNonce by remember { mutableIntStateOf(0) }
+    var searchItemIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchTotal by remember { mutableIntStateOf(0) }
+    var searchNextOffset by remember { mutableStateOf<Int?>(null) }
+    var searchToken by remember { mutableStateOf<LocalAudioQueryToken?>(null) }
+    var searchLastPage by remember { mutableStateOf<LocalAudioSearchPage?>(null) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchLoadingMore by remember { mutableStateOf(false) }
+    var searchAnswered by remember { mutableStateOf(false) }
+    var searchStale by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchLoadMoreError by remember { mutableStateOf<String?>(null) }
+    val searchGeneration = remember { intArrayOf(0) }
+    val lastDebouncedQuery = remember { arrayOf("") }
+    val searchFilter = LocalSearchFilter(
+        query = searchQuery,
+        progress = searchProgress,
+        bookmarkedOnly = searchBookmarkedOnly,
+    )
+
     // A chosen cover is framed by the shell's sheet (see CoverCropHost for why not here).
     val coverCrop = LocalCoverCropHost.current
 
@@ -331,9 +623,110 @@ fun LocalAudioFolderRoute(
     // Rows that disappear (deleted, moved away) drop out of the picked set.
     val picked = remember(rows, selected) { rows.map { it.id }.filter { it in selected } }
 
+    fun resetSearchState() {
+        searchGeneration[0]++
+        searchItemIds = emptyList()
+        searchTotal = 0
+        searchNextOffset = null
+        searchToken = null
+        searchLastPage = null
+        searchLoading = false
+        searchLoadingMore = false
+        searchAnswered = false
+        searchStale = false
+        searchError = null
+        searchLoadMoreError = null
+        controller.clearSearch()
+    }
+
+    LaunchedEffect(searchOpen, searchFilter, searchReloadNonce, folderId, unfiled) {
+        if (!searchOpen || !searchFilter.hasCriteria) {
+            lastDebouncedQuery[0] = ""
+            resetSearchState()
+            return@LaunchedEffect
+        }
+        val gen = ++searchGeneration[0]
+        val textChanged = searchFilter.query != lastDebouncedQuery[0]
+        if (textChanged && searchFilter.query.isNotBlank()) {
+            delay(LOCAL_SEARCH_DEBOUNCE_MS)
+        }
+        lastDebouncedQuery[0] = searchFilter.query
+        if (gen != searchGeneration[0]) return@LaunchedEffect
+        searchLoading = true
+        searchLoadingMore = false
+        searchError = null
+        searchLoadMoreError = null
+        searchStale = false
+        val request = buildLocalSearchQuery(searchFilter, folderId = folderId, unfiledOnly = unfiled)
+        controller.search(request) { result ->
+            if (gen != searchGeneration[0]) return@search
+            searchLoading = false
+            result.onSuccess { page ->
+                searchItemIds = page.items.map { it.id }
+                searchTotal = page.total
+                searchNextOffset = page.nextOffset
+                searchToken = page.token
+                searchLastPage = page
+                searchAnswered = true
+                searchStale = false
+                searchError = null
+            }.onFailure {
+                val err = result.localError()
+                if (err == LocalAudioError.STALE_STATE) {
+                    // Keep whatever results are already on screen; never auto-retry in a loop.
+                    searchStale = true
+                } else {
+                    searchError = localErrorText(err)
+                    searchAnswered = true
+                }
+            }
+        }
+    }
+
+    fun loadMoreSearch() {
+        val token = searchToken ?: return
+        val next = searchNextOffset ?: return
+        val staleNow = searchStale || (searchLastPage?.let { !it.isCurrent(state) } == true)
+        if (searchLoading || searchLoadingMore || staleNow) return
+        val gen = searchGeneration[0]
+        searchLoadingMore = true
+        searchLoadMoreError = null
+        val request = buildLocalSearchQuery(
+            filter = searchFilter,
+            folderId = folderId,
+            unfiledOnly = unfiled,
+            offset = next,
+            expectedToken = token,
+        )
+        controller.search(request) { result ->
+            if (gen != searchGeneration[0]) return@search
+            searchLoadingMore = false
+            result.onSuccess { page ->
+                searchItemIds = (searchItemIds + page.items.map { it.id }).distinct()
+                searchTotal = page.total
+                searchNextOffset = page.nextOffset
+                searchToken = page.token ?: searchToken
+                searchLastPage = page
+                searchStale = false
+            }.onFailure {
+                val err = result.localError()
+                if (err == LocalAudioError.STALE_STATE) {
+                    searchStale = true
+                } else {
+                    searchLoadMoreError = localErrorText(err)
+                }
+            }
+        }
+    }
+
     fun endSelection() { selecting = false; selected = emptySet() }
     LaunchedEffect(selecting) { onSelectionChange(selecting) }
-    DisposableEffect(Unit) { onDispose { onSelectionChange(false) } }
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.clearSearch()
+            onSelectionChange(false)
+        }
+    }
     BackHandler(enabled = selecting) { endSelection() }
 
     fun fail(result: Result<*>, busy: Boolean = false) = onNotice(localErrorText(result.localError(), busy))
@@ -357,7 +750,7 @@ fun LocalAudioFolderRoute(
                         val error = result.localError()
                         onNotice(
                             if (error == LocalAudioError.LIMIT_REACHED || error == null) localErrorText(error, busy)
-                            else localImportErrorText(error, target.mode),
+                            else localImportErrorText(error, target.mode, result.localRecovery()),
                         )
                     }
                 }
@@ -368,7 +761,7 @@ fun LocalAudioFolderRoute(
                             when {
                                 error == LocalAudioError.LIMIT_REACHED && !busy -> "文件夹里的音频超过 500 个，请选择其中的子文件夹"
                                 error == LocalAudioError.LIMIT_REACHED || error == null -> localErrorText(error, busy)
-                                else -> localImportErrorText(error, target.mode)
+                                else -> localImportErrorText(error, target.mode, result.localRecovery())
                             },
                         )
                     }
@@ -388,7 +781,11 @@ fun LocalAudioFolderRoute(
                             onNotice(
                                 if (result.localError() == LocalAudioError.SOURCE_CHANGED) "这个手机文件夹已用另一种保存方式关联到此文件夹"
                                 else if (result.localError() == LocalAudioError.LIMIT_REACHED) "关联的手机文件夹已达上限"
-                                else localImportErrorText(result.localError() ?: LocalAudioError.STORAGE_FAILED, target.mode),
+                                else localImportErrorText(
+                                    result.localError() ?: LocalAudioError.STORAGE_FAILED,
+                                    target.mode,
+                                    result.localRecovery(),
+                                ),
                             )
                         }
                     }
@@ -415,6 +812,49 @@ fun LocalAudioFolderRoute(
                             )
                         }
                     }
+                }
+                PickKind.EXPORT_AUDIO -> {
+                    if (uris.size != 1) {
+                        onNotice("只能选择一个文件")
+                    } else {
+                        runTrackedTransfer(
+                            controller = controller,
+                            start = { done -> controller.exportAudio(target.id, uris.single(), flags, done) },
+                            onFinish = { result, cancelled, cleanupFailed ->
+                                if (taskOwner.active) onNotice(exportResultNotice(result, cancelled, cleanupFailed))
+                            },
+                        )
+                    }
+                }
+                PickKind.BACKUP_ORGANIZATION, PickKind.RESTORE_ORGANIZATION -> Unit
+                PickKind.IMPORT_CUE_SHEET -> {
+                    if (folderId == null || target.id != folderId) return@rememberLocalPicker
+                    if (uris.size != 1) {
+                        onNotice("只能选择一个 CUE 文件")
+                        return@rememberLocalPicker
+                    }
+                    val cueUri = uris.single()
+                    val audio = cueSession.audioUris.filter { it != cueUri }
+                    cueSession.cueUri = cueUri
+                    cueSession.audioUris = audio
+                    cueSession.audioCount = audio.size
+                    cueSession.bindings = emptyMap()
+                    cueSession.active = true
+                    previewCue(cueUri)
+                }
+                PickKind.IMPORT_CUE_AUDIO -> {
+                    if (target.id != folderId) return@rememberLocalPicker
+                    val cueUri = cueSession.cueUri ?: return@rememberLocalPicker
+                    val filtered = uris.filter { it != cueUri }.distinct()
+                    if (filtered.size > MAX_CUE_AUDIO_CANDIDATES) {
+                        onNotice("一次最多选择 $MAX_CUE_AUDIO_CANDIDATES 个候选音频")
+                        return@rememberLocalPicker
+                    }
+                    cueSession.audioUris = filtered
+                    cueSession.audioFlags = flags
+                    cueSession.audioCount = filtered.size
+                    cueSession.bindings = emptyMap()
+                    previewCue(cueUri)
                 }
             }
         },
@@ -497,6 +937,41 @@ fun LocalAudioFolderRoute(
         next(0)
     }
 
+    val searchRows = remember(index, searchItemIds) { searchItemIds.mapNotNull(index::row) }
+    val searchPageStale = searchStale || (searchLastPage?.let { !it.isCurrent(state) } == true)
+    val searchUi = LocalFolderSearchUi(
+        open = searchOpen,
+        filter = searchFilter,
+        loading = searchLoading,
+        loadingMore = searchLoadingMore,
+        rows = searchRows,
+        total = searchTotal,
+        hasMore = searchNextOffset != null && searchToken != null,
+        stale = searchPageStale,
+        errorText = searchError,
+        loadMoreError = searchLoadMoreError,
+        answered = searchAnswered,
+    )
+
+    fun sortFolderBy(targetFolder: LocalAudioFolder, option: LocalRuleSortOption) {
+        saving = true
+        controller.withFreshVersionToken(
+            dependsOnProgress = option.dependsOnProgress,
+            stillValid = { it.ready && it.folders.any { f -> f.id == targetFolder.id } },
+            command = { token, done ->
+                controller.sortFolder(targetFolder.id, option.sort, option.descending, token, done)
+            },
+        ) { result ->
+            saving = false
+            dialog = null
+            result.onSuccess { sortResult ->
+                onNotice(sortFolderNotice(option, sortResult))
+            }.onFailure {
+                onNotice(organizeFailureText(result, busy = false))
+            }
+        }
+    }
+
     val folderUi = folder?.let(index::folderUi) ?: LocalFolderUi(
         id = UNFILED_ID, name = "未归入文件夹", count = rows.size, subtitle = "", continuePlayback = true,
         linkedDirectories = 0, unavailable = rows.count { it.unavailable },
@@ -509,6 +984,7 @@ fun LocalAudioFolderRoute(
         selecting = selecting,
         playingId = nowPlayingAudioId,
         importing = if (imports.running) importProgressText(imports) else null,
+        transferring = if (transfers.running) transferProgressText(transfers) else null,
     )
     val otherFolders = remember(index, folderId) { index.folders.filter { it.id != folderId } }
 
@@ -532,6 +1008,20 @@ fun LocalAudioFolderRoute(
                 unfiled = unfiled,
                 onFolderMore = if (folder != null) ({ folderPage = MenuPage.Root; folderMenu = true }) else null,
                 onCancelImport = controller::cancelImport,
+                onCancelTransfer = controller::cancelTransfer,
+                search = searchUi,
+                onOpenSearch = { searchOpen = true },
+                onSearchQueryChange = { raw -> searchQuery = sanitizeLocalSearchText(raw) },
+                onCloseSearch = {
+                    searchOpen = false
+                    searchQuery = ""
+                    searchProgress = LocalAudioProgressFilter.ANY
+                    searchBookmarkedOnly = false
+                },
+                onSelectProgressFilter = { searchProgress = it },
+                onToggleBookmarkedOnly = { searchBookmarkedOnly = !searchBookmarkedOnly },
+                onLoadMoreSearch = ::loadMoreSearch,
+                onRetrySearch = { searchReloadNonce++ },
                 addMenu = {
                     if (folder != null) {
                         ImportMenu(
@@ -557,6 +1047,7 @@ fun LocalAudioFolderRoute(
                             onPage = { folderPage = it },
                             onDismiss = { folderMenu = false },
                             onRename = { folderMenu = false; dialog = FolderDialog.RenameFolder },
+                            onSort = { option -> folderMenu = false; dialog = FolderDialog.ConfirmSort(option) },
                             onToggleFromStart = {
                                 controller.setContinuePlayback(folder.id, !folder.continuePlayback) { r -> if (r.isFailure) fail(r) }
                             },
@@ -578,7 +1069,7 @@ fun LocalAudioFolderRoute(
                     }
                 },
                 rowMenu = { id ->
-                    val row = rows.firstOrNull { it.id == id }
+                    val row = rows.firstOrNull { it.id == id } ?: index.row(id)
                     val item = index.item(id)
                     if (row != null && item != null) {
                         RowMenu(
@@ -630,6 +1121,14 @@ fun LocalAudioFolderRoute(
                                 rowMenu = null
                                 coverCrop?.restore(id)
                             },
+                            onExport = if (row.canExport) ({
+                                rowMenu = null
+                                if (busyNow()) onNotice(localErrorText(LocalAudioError.LIMIT_REACHED, busy = true))
+                                else {
+                                    val (fileName, mimeType) = suggestedExportTarget(item)
+                                    pick(PickTarget(PickKind.EXPORT_AUDIO, id = id, fileName = fileName, mimeType = mimeType))
+                                }
+                            }) else null,
                             onDelete = { rowMenu = null; dialog = FolderDialog.DeleteAudios(listOf(id)) },
                         )
                     }
@@ -637,59 +1136,65 @@ fun LocalAudioFolderRoute(
             )
         }
 
-        if (selecting) {
+        val selectionOverlay = LocalSelectionBarOverlay.current
+        val selectionBarContent: @Composable BoxScope.() -> Unit = {
+            LocalSelectionBar(
+                count = picked.size,
+                inFolder = folderId != null,
+                onAction = { action ->
+                    when {
+                        picked.size > MAX_LOCAL_BATCH -> onNotice("一次最多整理 $MAX_LOCAL_BATCH 条")
+                        action == LocalBatchAction.ADD || action == LocalBatchAction.MOVE -> batchMenu = action
+                        action == LocalBatchAction.REMOVE -> dialog = FolderDialog.RemoveAudios(picked)
+                        action == LocalBatchAction.CHECK -> checkSources(picked)
+                        action == LocalBatchAction.DELETE -> dialog = FolderDialog.DeleteAudios(picked)
+                    }
+                },
+            )
+            // Anchored to the bar: it opens above it, where the thumb already is.
+            val target = batchMenu
+            AnchoredMenu(
+                expanded = target != null,
+                onDismiss = { batchMenu = null },
+                align = MenuAlign.START,
+                preferAbove = true,
+                maxHeight = 360.dp,
+            ) {
+                MenuHeader(if (target == LocalBatchAction.MOVE) "移到文件夹" else "加入文件夹", "已选 ${picked.size} 条")
+                otherFolders.forEach { f ->
+                    MenuItem(f.name, icon = Icons.Outlined.Folder, onClick = {
+                        batchMenu = null
+                        organize(target ?: LocalBatchAction.ADD, picked, f)
+                    })
+                }
+                if (otherFolders.isNotEmpty()) MenuDivider()
+                MenuItem("新建文件夹", icon = Icons.Outlined.CreateNewFolder, onClick = {
+                    val action = target ?: LocalBatchAction.ADD
+                    val ids = picked
+                    batchMenu = null
+                    dialog = FolderDialog.NewFolderThen { created -> organize(action, ids, created) }
+                })
+            }
+        }
+        if (selectionOverlay != null) {
+            SideEffect { selectionOverlay.content = if (selecting) selectionBarContent else null }
+            DisposableEffect(selectionOverlay) {
+                onDispose { selectionOverlay.content = null }
+            }
+        } else if (selecting) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = Space.page)
                     .padding(bottom = 12.dp),
-            ) {
-                LocalSelectionBar(
-                    count = picked.size,
-                    inFolder = folderId != null,
-                    onAction = { action ->
-                        when {
-                            picked.size > MAX_LOCAL_BATCH -> onNotice("一次最多整理 $MAX_LOCAL_BATCH 条")
-                            action == LocalBatchAction.ADD || action == LocalBatchAction.MOVE -> batchMenu = action
-                            action == LocalBatchAction.REMOVE -> dialog = FolderDialog.RemoveAudios(picked)
-                            action == LocalBatchAction.CHECK -> checkSources(picked)
-                            action == LocalBatchAction.DELETE -> dialog = FolderDialog.DeleteAudios(picked)
-                        }
-                    },
-                )
-                // Anchored to the bar: it opens above it, where the thumb already is.
-                val target = batchMenu
-                AnchoredMenu(
-                    expanded = target != null,
-                    onDismiss = { batchMenu = null },
-                    align = MenuAlign.START,
-                    preferAbove = true,
-                    maxHeight = 360.dp,
-                ) {
-                    MenuHeader(if (target == LocalBatchAction.MOVE) "移到文件夹" else "加入文件夹", "已选 ${picked.size} 条")
-                    otherFolders.forEach { f ->
-                        MenuItem(f.name, icon = Icons.Outlined.Folder, onClick = {
-                            batchMenu = null
-                            organize(target ?: LocalBatchAction.ADD, picked, f)
-                        })
-                    }
-                    if (otherFolders.isNotEmpty()) MenuDivider()
-                    MenuItem("新建文件夹", icon = Icons.Outlined.CreateNewFolder, onClick = {
-                        val action = target ?: LocalBatchAction.ADD
-                        val ids = picked
-                        batchMenu = null
-                        dialog = FolderDialog.NewFolderThen { created -> organize(action, ids, created) }
-                    })
-                }
-            }
+                content = selectionBarContent,
+            )
         }
     }
 
     // Keep the last shown dialog across the 160ms exit animation so the card fades out cleanly.
-    val lastDialog = remember { arrayOfNulls<FolderDialog>(1) }
-    if (dialog != null) lastDialog[0] = dialog
-    val shownDialog = dialog ?: lastDialog[0]
+    val shownDialog = tech.musxi.player.ui.components.rememberLastNonNull(dialog)
     val dialogVisible = dialog != null
     when (val d = shownDialog) {
         null -> Unit
@@ -798,7 +1303,118 @@ fun LocalAudioFolderRoute(
                 }
             },
         )
+        is FolderDialog.ConfirmSort -> folder?.let { f ->
+            LocalConfirmDialog(
+                title = "按规则排序？",
+                text = "将「${f.name}」里的全部音频${d.option.label}，会覆盖原有的手动顺序，无法撤销。",
+                confirmLabel = "排序",
+                danger = false,
+                saving = saving,
+                visible = dialogVisible,
+                onDismiss = { dialog = null },
+                onConfirm = {
+                    if (!dialogVisible || saving) return@LocalConfirmDialog
+                    sortFolderBy(f, d.option)
+                },
+            )
+        }
     }
+
+    if (folderId != null) {
+        LocalCueImportDialog(
+            visible = cueSession.active,
+            previewState = cuePreviewState.takeIf { it.revision == cueSession.previewRevision }
+                ?: tech.musxi.core.localaudio.CuePreviewState(),
+            hasAudioSelection = cueSession.audioCount > 0,
+            audioCount = cueSession.audioCount,
+            mode = importMode,
+            importing = saving && cueSession.active,
+            onPickCue = { pick(PickTarget(PickKind.IMPORT_CUE_SHEET, folderId, importMode)) },
+            onPickAudio = { pick(PickTarget(PickKind.IMPORT_CUE_AUDIO, folderId, importMode)) },
+            onBindFile = { fileIndex, candidateIndex ->
+                val cueUri = cueSession.cueUri ?: return@LocalCueImportDialog
+                val nextBindings = cueSession.bindings + (fileIndex to candidateIndex)
+                cueSession.bindings = nextBindings
+                previewCue(cueUri)
+            },
+            onToggleMode = {
+                importMode = if (importMode == LocalImportMode.COPY) LocalImportMode.REFERENCE else LocalImportMode.COPY
+            },
+            onRefreshPreview = {
+                val cueUri = cueSession.cueUri ?: return@LocalCueImportDialog
+                previewCue(cueUri)
+            },
+            onDismiss = {
+                if (!saving) closeCue()
+            },
+            onCancelImport = {
+                if (cueSession.importRunId == controller.imports.value.runId) controller.cancelImport()
+            },
+            onConfirm = {
+                val cueUri = cueSession.cueUri ?: return@LocalCueImportDialog
+                val revision = cueSession.previewRevision ?: return@LocalCueImportDialog
+                if (revision != controller.cuePreview.value.revision || !canCommitCuePreview(controller.cuePreview.value) ||
+                    saving || busyNow()) return@LocalCueImportDialog
+                saving = true
+                val chosenMode = importMode
+                val beforeRun = controller.imports.value.runId
+                controller.importCue(
+                    folderId = folderId,
+                    cue = cueUri,
+                    audioUris = cueSession.audioUris,
+                    expectedPreviewRevision = revision,
+                    expectedVersion = controller.library.value.organizationToken,
+                    bindings = cueSession.bindings,
+                    mode = chosenMode,
+                    grantedFlags = cueSession.audioFlags,
+                ) { result ->
+                    onCueCompletion(cueImportResultNotice(result, chosenMode, busyNow()))
+                    if (!taskOwner.active || !cueSession.active || cueSession.previewRevision != revision) return@importCue
+                    cueSession.importRunId = null
+                    saving = false
+                    if (result.isSuccess) {
+                        closeCue()
+                    } else if (result.localError() == LocalAudioError.STALE_STATE &&
+                        controller.cuePreview.value.revision == revision) {
+                        previewCue(cueUri)
+                    }
+                }
+                if (saving) cueSession.importRunId = controller.imports.value.runId.takeIf { it != beforeRun }
+            },
+        )
+    }
+}
+
+/** In-memory CUE selection state: URIs never leave RAM or enter saved instance state. */
+private class CueSession {
+    var active by mutableStateOf(false)
+    var cueUri: Uri? = null
+    var audioUris: List<Uri> = emptyList()
+    var audioFlags: Int = 0
+    var audioCount by mutableIntStateOf(0)
+    var bindings: Map<Int, Int> = emptyMap()
+    var previewRevision by mutableStateOf<Long?>(null)
+    var importRunId by mutableStateOf<Long?>(null)
+
+    fun clear() {
+        active = false
+        cueUri = null
+        audioUris = emptyList()
+        audioFlags = 0
+        audioCount = 0
+        bindings = emptyMap()
+        previewRevision = null
+        importRunId = null
+    }
+}
+
+private class LocalTaskOwner(var active: Boolean = true)
+
+@Composable
+private fun rememberLocalTaskOwner(controller: LocalAudioController): LocalTaskOwner {
+    val owner = remember(controller) { LocalTaskOwner() }
+    DisposableEffect(owner) { onDispose { owner.active = false } }
+    return owner
 }
 
 /** Placeholder id for the 未归入文件夹 list's header; it is never sent to the backend. */
@@ -820,6 +1436,7 @@ internal fun batchNotice(batch: LocalAudioBatchResult, folderName: String): Stri
 internal fun singleCheckNotice(result: tech.musxi.core.localaudio.LocalAudioSourceCheckResult?): String = when {
     result == null -> localErrorText(null)
     !result.applied -> "检查期间来源有变化，请重新检查"
+    result.recoveryAction == LocalAudioRecoveryAction.COPY_REQUIRED -> COPY_REQUIRED_IMPORT_TEXT
     result.error == null && result.availability == tech.musxi.core.localaudio.LocalAudioAvailability.AVAILABLE -> "来源可用"
     else -> result.availability?.let { availabilityText(it) } ?: localErrorText(result.error)
 }
@@ -842,6 +1459,8 @@ private fun ImportMenu(
             enabled = !busy, onClick = { onPick(PickKind.LINK_DIRECTORY) })
         MenuItem("一次性导入整个文件夹", icon = Icons.Outlined.DriveFolderUpload, supporting = wait,
             enabled = !busy, onClick = { onPick(PickKind.IMPORT_DIRECTORY) })
+        MenuItem("导入 CUE 分轨", icon = Icons.Outlined.Album, supporting = wait ?: "单 FLAC 整轨分曲",
+            enabled = !busy, onClick = { onPick(PickKind.IMPORT_CUE_SHEET) })
         MenuDivider()
         // Tapping switches the mode and leaves the menu open, so the choice is seen before picking.
         ImportModeRow(mode, onToggleMode)
@@ -880,9 +1499,9 @@ private fun ImportModeRow(mode: LocalImportMode, onToggle: () -> Unit) {
     }
 }
 
-/** The folder's "⋯": rename, the from-start switch, linked phone folders, delete. */
+/** The folder's "⋯": rename, sort, the from-start switch, linked phone folders, delete. */
 @Composable
-private fun FolderMenu(
+internal fun FolderMenu(
     expanded: Boolean,
     folder: LocalAudioFolder,
     links: List<tech.musxi.core.localaudio.LocalAudioDirectoryLink>,
@@ -891,6 +1510,7 @@ private fun FolderMenu(
     onPage: (MenuPage) -> Unit,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
+    onSort: (LocalRuleSortOption) -> Unit = {},
     onToggleFromStart: () -> Unit,
     onRefresh: (tech.musxi.core.localaudio.LocalAudioDirectoryLink) -> Unit,
     onReauthorize: (tech.musxi.core.localaudio.LocalAudioDirectoryLink) -> Unit,
@@ -910,25 +1530,38 @@ private fun FolderMenu(
             MenuItem("取消关联", icon = Icons.Outlined.LinkOff, onClick = { onUnlink(link) })
             MenuDivider()
             MenuItem("返回", icon = Icons.AutoMirrored.Outlined.ArrowBack, onClick = { onPage(MenuPage.Root) })
-        } else {
-        MenuItem("重命名文件夹", icon = Icons.Outlined.DriveFileRenameOutline, onClick = onRename)
-        MenuItem(
-            "每次从头播放",
-            icon = Icons.Outlined.Replay,
-            supporting = "点一条时不接着上次的位置",
-            onClick = onToggleFromStart,
-            trailing = { Switch(checked = !folder.continuePlayback, onCheckedChange = null, modifier = Modifier.scale(0.7f)) },
-        )
-        if (links.isNotEmpty()) {
-            MenuDivider()
-            MenuHeader("已关联的手机文件夹")
-            links.forEach { l ->
-                MenuItem(l.name, icon = Icons.Outlined.Link, supporting = directoryStatus(l),
-                    trailing = { MenuChevron() }, onClick = { onPage(MenuPage.Link(l.id)) })
+        } else if (page == MenuPage.Sort) {
+            MenuHeader("按规则排序", "会覆盖当前手动顺序")
+            LocalRuleSortOption.entries.forEach { option ->
+                MenuItem(option.label, onClick = { onSort(option) })
             }
-        }
-        MenuDivider()
-        MenuItem("删除文件夹", icon = Icons.Outlined.DeleteOutline, iconTint = MaterialTheme.colorScheme.error, onClick = onDelete)
+            MenuDivider()
+            MenuItem("返回", icon = Icons.AutoMirrored.Outlined.ArrowBack, onClick = { onPage(MenuPage.Root) })
+        } else {
+            MenuItem("重命名文件夹", icon = Icons.Outlined.DriveFileRenameOutline, onClick = onRename)
+            MenuItem(
+                "按规则排序",
+                icon = Icons.AutoMirrored.Outlined.Sort,
+                trailing = { MenuChevron() },
+                onClick = { onPage(MenuPage.Sort) },
+            )
+            MenuItem(
+                "每次从头播放",
+                icon = Icons.Outlined.Replay,
+                supporting = "点一条时不接着上次的位置",
+                onClick = onToggleFromStart,
+                trailing = { Switch(checked = !folder.continuePlayback, onCheckedChange = null, modifier = Modifier.scale(0.7f)) },
+            )
+            if (links.isNotEmpty()) {
+                MenuDivider()
+                MenuHeader("已关联的手机文件夹")
+                links.forEach { l ->
+                    MenuItem(l.name, icon = Icons.Outlined.Link, supporting = directoryStatus(l),
+                        trailing = { MenuChevron() }, onClick = { onPage(MenuPage.Link(l.id)) })
+                }
+            }
+            MenuDivider()
+            MenuItem("删除文件夹", icon = Icons.Outlined.DeleteOutline, iconTint = MaterialTheme.colorScheme.error, onClick = onDelete)
         }
     }
 }
@@ -954,6 +1587,7 @@ private fun RowMenu(
     onDelete: () -> Unit,
     onPickArtwork: (() -> Unit)? = null,
     onClearArtwork: () -> Unit = {},
+    onExport: (() -> Unit)? = null,
 ) {
     AnchoredMenu(expanded = expanded, onDismiss = onDismiss, align = MenuAlign.END, preferAbove = false, maxHeight = 420.dp) {
         if (page == MenuPage.Folders) {
@@ -975,6 +1609,7 @@ private fun RowMenu(
         // A picked cover can be changed again or dropped; otherwise only changed.
         if (onPickArtwork != null) MenuItem("更换封面", icon = Icons.Outlined.Image, onClick = onPickArtwork)
         if (onPickArtwork != null && row.artworkCustom) MenuItem("恢复默认封面", icon = Icons.Outlined.HideImage, onClick = onClearArtwork)
+        if (row.canExport && onExport != null) MenuItem("导出音频", icon = Icons.Outlined.Upload, onClick = onExport)
         MenuDivider()
         // Only a 使用原文件 recording has a source to point elsewhere; a copy is its own source.
         if (row.canRelink) {

@@ -116,8 +116,8 @@ class TranslationButtonTest {
             .fetchSemanticsNode().boundsInRoot
         val favorite = compose.onNodeWithContentDescription("取消收藏").assertHeightIsEqualTo(48.dp)
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(translation.center.x, favorite.center.x, 0.01f)
-        assertTrue("Touch targets overlap", translation.bottom <= favorite.top)
+        assertEquals(translation.center.y, favorite.center.y, 0.01f)
+        assertTrue("Touch targets overlap", translation.right <= favorite.left)
         compose.onNodeWithText("晴天").assertIsDisplayed()
         compose.onNodeWithText("网易云音乐").assertIsDisplayed()
     }

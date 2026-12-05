@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.musxi.accounts.AccountVerification
 import tech.musxi.core.account.AccountError
 import tech.musxi.core.account.AccountPhase
 import tech.musxi.core.account.AccountProfile
@@ -158,5 +159,100 @@ class AccountViewModelTest {
             state(AccountPhase.REAUTH_REQUIRED, platform = Platform.NETEASE).toRowUi(),
         )
         assertEquals(Platform.NETEASE, solidActionPlatform(rows))
+    }
+
+    @Test fun connectedRowSurfacesRecentVerificationFailureAndClearsAfterNewerSuccess() {
+        val unverified = state(AccountPhase.CONNECTED, name = "阿青").toRowUi(
+            AccountVerification(
+                lastVerifiedAtEpochMs = null,
+                lastFailure = AccountError.NETWORK,
+                lastFailureAtEpochMs = 100L,
+            ),
+        )
+        assertEquals("最近一次验证未完成：暂时无法验证", unverified.lastFailureNote)
+
+        val failedAfterVerify = state(AccountPhase.CONNECTED, name = "阿青").toRowUi(
+            AccountVerification(
+                lastVerifiedAtEpochMs = 100L,
+                lastFailure = AccountError.TIMEOUT,
+                lastFailureAtEpochMs = 200L,
+            ),
+        )
+        assertEquals("最近一次验证未完成：确认超时，可重试", failedAfterVerify.lastFailureNote)
+
+        val failedAtSameTimestamp = state(AccountPhase.CONNECTED, name = "阿青").toRowUi(
+            AccountVerification(
+                lastVerifiedAtEpochMs = 200L,
+                lastFailure = AccountError.PLATFORM,
+                lastFailureAtEpochMs = 200L,
+            ),
+        )
+        assertEquals("最近一次验证未完成：平台暂无响应", failedAtSameTimestamp.lastFailureNote)
+
+        val clearedByNewerVerify = state(AccountPhase.CONNECTED, name = "阿青").toRowUi(
+            AccountVerification(
+                lastVerifiedAtEpochMs = 300L,
+                lastFailure = AccountError.NETWORK,
+                lastFailureAtEpochMs = 200L,
+            ),
+        )
+        assertNull(clearedByNewerVerify.lastFailureNote)
+
+        val healthy = state(AccountPhase.CONNECTED, name = "阿青").toRowUi(
+            AccountVerification(lastVerifiedAtEpochMs = 300L),
+        )
+        assertNull(healthy.lastFailureNote)
+    }
+
+    @Test fun reauthRequiredSurfacesLastFailureNote() {
+        val expired = state(AccountPhase.REAUTH_REQUIRED).toRowUi(
+            AccountVerification(
+                lastFailure = AccountError.EXPIRED,
+                lastFailureAtEpochMs = 100L,
+            ),
+        )
+        assertEquals("上次失败原因：需要重新登录", expired.lastFailureNote)
+
+        val rejected = state(AccountPhase.REAUTH_REQUIRED).toRowUi(
+            AccountVerification(
+                lastFailure = AccountError.REJECTED,
+                lastFailureAtEpochMs = 100L,
+            ),
+        )
+        assertEquals("上次失败原因：平台拒绝了这次登录", rejected.lastFailureNote)
+    }
+
+    @Test fun retryableErrorSurfacesVerificationFailureOnlyWhenCurrentErrorIsNull() {
+        val noCurrentError = state(AccountPhase.RETRYABLE_ERROR, name = "阿青", error = null).toRowUi(
+            AccountVerification(
+                lastFailure = AccountError.OPEN_FAILED,
+                lastFailureAtEpochMs = 100L,
+            ),
+        )
+        assertEquals("上次失败原因：没能打开发起登录的应用", noCurrentError.lastFailureNote)
+
+        val withCurrentError = state(AccountPhase.RETRYABLE_ERROR, name = "阿青", error = AccountError.NETWORK).toRowUi(
+            AccountVerification(
+                lastFailure = AccountError.NETWORK,
+                lastFailureAtEpochMs = 100L,
+            ),
+        )
+        assertNull(withCurrentError.lastFailureNote)
+    }
+
+    @Test fun otherPhasesDoNotSurfaceVerificationFailureNote() {
+        val verification = AccountVerification(
+            lastFailure = AccountError.NETWORK,
+            lastFailureAtEpochMs = 100L,
+        )
+        listOf(
+            AccountPhase.DISCONNECTED,
+            AccountPhase.PREPARING,
+            AccountPhase.WAITING_CONFIRMATION,
+            AccountPhase.VERIFYING,
+            AccountPhase.REVALIDATING,
+        ).forEach { phase ->
+            assertNull("$phase should not show lastFailureNote", state(phase).toRowUi(verification).lastFailureNote)
+        }
     }
 }

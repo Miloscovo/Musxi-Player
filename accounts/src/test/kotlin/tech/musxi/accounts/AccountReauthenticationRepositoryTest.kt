@@ -31,6 +31,7 @@ class AccountReauthenticationRepositoryTest {
         var verification: (Session) -> Session = { it }
         var saves = 0
         var clears = 0
+        var creates = 0
         var saveFailure: Exception? = null
         override fun load(): Any? = saved
         override fun verify(session: Any): Any = verification(session as Session)
@@ -38,7 +39,10 @@ class AccountReauthenticationRepositoryTest {
         override fun clear() { clears++; saved = null }
         override fun identity(session: Any) = Identity((session as Session).id, "Fixture")
         override fun membership(session: Any) = Membership()
-        override fun create() = LoginRequest(Any(), Intent(Intent.ACTION_VIEW))
+        override fun create(): LoginRequest {
+            creates++
+            return LoginRequest(Any(), Intent(Intent.ACTION_VIEW))
+        }
         override fun poll(request: LoginRequest) = PollResult.Complete(candidate)
         override fun importBrowserSession(header: String): Any = candidate
     }
@@ -83,6 +87,45 @@ class AccountReauthenticationRepositoryTest {
         repository.refreshProfile(platform); settle()
         assertEquals(AccountPhase.REAUTH_REQUIRED, state(platform).phase)
         drivers.getValue(platform).verification = { it }
+    }
+
+    @Test fun officialConnectionsAreAcceptedOnceWhileAwaitingConfirmation() {
+        listOf(Platform.QQ, Platform.KUGOU).forEach { platform ->
+            val driver = drivers.getValue(platform)
+            driver.saved = null
+            repository.restore(platform); settle()
+            assertEquals(AccountPhase.DISCONNECTED, state(platform).phase)
+            var launches = 0
+
+            assertTrue(repository.connectOfficial(platform) { launches++ }); settle()
+            assertEquals(AccountPhase.WAITING_CONFIRMATION, state(platform).phase)
+            assertFalse(repository.connectOfficial(platform) { launches++ })
+            assertFalse(repository.reauthenticateOfficial(platform) { launches++ })
+            settle()
+
+            assertEquals(1, driver.creates)
+            assertEquals(1, launches)
+            assertEquals(AccountPhase.WAITING_CONFIRMATION, state(platform).phase)
+        }
+    }
+
+    @Test fun officialReauthenticationIsAcceptedOnceAndKeepsExistingAccount() {
+        listOf(Platform.QQ, Platform.KUGOU).forEach { platform ->
+            val driver = drivers.getValue(platform)
+            var launches = 0
+
+            assertTrue(repository.reauthenticateOfficial(platform) { launches++ }); settle()
+            assertEquals(AccountPhase.WAITING_CONFIRMATION, state(platform).phase)
+            assertSame(driver.original, driver.saved)
+            assertFalse(repository.connectOfficial(platform) { launches++ })
+            assertFalse(repository.reauthenticateOfficial(platform) { launches++ })
+            settle()
+
+            assertEquals(1, driver.creates)
+            assertEquals(1, launches)
+            assertSame(driver.original, driver.saved)
+            assertEquals(AccountPhase.WAITING_CONFIRMATION, state(platform).phase)
+        }
     }
 
     @Test fun kugouBackgroundAuthorizationReturnsOnceOnlyAfterCandidateSaved() {

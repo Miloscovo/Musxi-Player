@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import tech.musxi.core.library.MediaKey
+import tech.musxi.player.ui.components.menuLift
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.rememberHaptics
@@ -77,6 +78,8 @@ internal fun PlaylistReorderRow(
     row: @Composable BoxScope.(PlaylistRowItem, Boolean, Float) -> Unit,
     onMove: (MediaKey, MediaKey?, Long) -> Unit,
     enabled: Boolean,
+    /** This row's menu is open: the row and its handle lift together (the row draws only its tile). */
+    menuOpen: Boolean = false,
 ) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
@@ -97,7 +100,8 @@ internal fun PlaylistReorderRow(
         steps < 0 && index in target + steps until target -> rowHeightPx
         else -> 0f
     }
-    Box(Modifier.fillMaxWidth().height(rowHeight).offset { IntOffset(0, shift.roundToInt()) }.zIndex(if (lifted) 1f else 0f)) {
+    Box(Modifier.fillMaxWidth().height(rowHeight).offset { IntOffset(0, shift.roundToInt()) }
+        .zIndex(if (lifted || menuOpen) 1f else 0f).menuLift(menuOpen)) {
         row(item, lifted, if (lifted) state.offset else 0f)
         Box(Modifier.align(Alignment.CenterEnd).padding(end = Space.page + 44.dp).size(44.dp).pointerInput(item.playlist.key, index, enabled) {
             var active = false

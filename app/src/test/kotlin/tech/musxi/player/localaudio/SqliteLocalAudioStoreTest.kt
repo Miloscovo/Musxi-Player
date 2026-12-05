@@ -17,6 +17,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import tech.musxi.core.localaudio.LocalAudioAvailability
+import tech.musxi.core.localaudio.LocalAudioFolder
+import tech.musxi.core.localaudio.LocalAudioBackup
 import tech.musxi.core.localaudio.LocalAudioError
 import tech.musxi.core.localaudio.LocalAudioFailure
 import tech.musxi.core.localaudio.LocalAudioItem
@@ -242,6 +244,77 @@ class SqliteLocalAudioStoreTest {
 
         assertEquals(listOf(c.id, a.id, b.id), store.read().members.map { it.audioId })
         assertEquals(listOf(0, 1, 2), store.read().members.map { it.position })
+    }
+
+    @Test fun movingAFolderPersistsWithoutChangingItsMemberships() {
+        val first = store.createFolder("第一")
+        val second = store.createFolder("第二")
+        val third = store.createFolder("第三")
+        val fourth = store.createFolder("第四")
+        val a = store.importAudio(second.id, metadata("a.mp3"), copySource("copy-move-a"))
+        val b = store.importAudio(second.id, metadata("b.mp3"), copySource("copy-move-b"))
+
+        store.moveFolder(third.id, toStart = true)
+        store.moveFolder(second.id, toStart = false)
+
+        assertEquals(listOf(third.id, first.id, fourth.id, second.id),
+            store.read().folders.map { it.id })
+        assertEquals(listOf(a.id to 0, b.id to 1),
+            store.read().members.map { it.audioId to it.position })
+
+        store.close()
+        store = SqliteLocalAudioStore(context, dbName)
+
+        assertEquals(listOf(third.id, first.id, fourth.id, second.id),
+            store.read().folders.map { it.id })
+        assertEquals(listOf(a.id, b.id), store.read().members.map { it.audioId })
+    }
+
+    @Test fun edgeFolderMovesDoNotChangeVersionsAndOtherFolderEditsKeepOrder() {
+        val first = store.createFolder("第一")
+        val second = store.createFolder("第二")
+        val third = store.createFolder("第三")
+        val before = store.read()
+
+        store.moveFolder(first.id, toStart = true)
+        store.moveFolder(third.id, toStart = false)
+
+        assertEquals(before, store.read())
+        store.moveFolder(third.id, toStart = true)
+
+        val moved = store.read()
+        assertEquals(listOf(third.id, first.id, second.id), moved.folders.map { it.id })
+        assertEquals(before.revision + 1, moved.revision)
+        assertEquals(before.organizationRevision + 1, moved.organizationRevision)
+        assertEquals(before.progressRevision, moved.progressRevision)
+
+        store.renameFolder(first.id, "改名")
+        val created = store.createFolder("新建")
+        assertEquals(listOf(third.id, first.id, second.id, created.id),
+            store.read().folders.map { it.id })
+    }
+
+    @Test fun restoredFoldersAppendWithoutDisturbingThePersistedOrder() {
+        val first = store.createFolder("第一")
+        val second = store.createFolder("第二")
+        store.moveFolder(second.id, toStart = true)
+        val restoredFirst = LocalAudioFolder(LocalAudioLimits.newId(), "恢复一")
+        val restoredSecond = LocalAudioFolder(LocalAudioLimits.newId(), "恢复二")
+        val backup = LocalAudioBackup(
+            id = LocalAudioLimits.newId(),
+            createdAtMs = 1L,
+            items = emptyList(),
+            folders = listOf(restoredFirst, restoredSecond),
+            members = emptyList(),
+            progress = emptyList(),
+            cursors = emptyList(),
+            bookmarks = emptyList(),
+        )
+
+        store.restoreOrganization(backup, store.read().revision)
+
+        assertEquals(listOf(second.id, first.id, restoredFirst.id, restoredSecond.id),
+            store.read().folders.map { it.id })
     }
 
     @Test fun progressAndCursorSurviveAReopen() {
@@ -479,6 +552,16 @@ class SqliteLocalAudioStoreTest {
         assertEquals(2, migrated.items.size)
         assertEquals(artwork, migrated.items.first { it.id == legacy.audioId }.artworkKey)
         assertEquals(LocalMediaKind.VIDEO, migrated.items.first { it.id != legacy.audioId }.kind)
+    }
+
+    @Test fun versionTwoMigrationPreservesLegacyFolderOrder() {
+        installLegacyLibrary(
+            version = 2,
+            extraFolders = listOf("同时间后插入" to 1L, "后创建" to 3L),
+        )
+
+        assertEquals(listOf("旧分组", "同时间后插入", "后创建"),
+            store.read().folders.map { it.name })
     }
 
     @Test fun versionOneLibraryMigratesThroughEveryStepToTheCurrentSchema() {
@@ -736,7 +819,11 @@ class SqliteLocalAudioStoreTest {
      * Writes a hand-made on-disk library exactly as the given schema version created it, so the
      * upgrade path runs against a real legacy file instead of a database this build just created.
      */
-    private fun installLegacyLibrary(version: Int, artworkKey: String? = null): LegacyLibrary {
+    private fun installLegacyLibrary(
+        version: Int,
+        artworkKey: String? = null,
+        extraFolders: List<Pair<String, Long>> = emptyList(),
+    ): LegacyLibrary {
         store.close()
         context.deleteDatabase(dbName)
         val file = context.getDatabasePath(dbName)
@@ -778,6 +865,14 @@ class SqliteLocalAudioStoreTest {
             db.insertOrThrow("folders", null, ContentValues().apply {
                 put("id", folderId); put("name", "旧分组"); put("continue_playback", 1); put("created_at_ms", 1L)
             })
+            for ((name, createdAtMs) in extraFolders) {
+                db.insertOrThrow("folders", null, ContentValues().apply {
+                    put("id", LocalAudioLimits.newId())
+                    put("name", name)
+                    put("continue_playback", 1)
+                    put("created_at_ms", createdAtMs)
+                })
+            }
             db.insertOrThrow("audio", null, ContentValues().apply {
                 put("id", audioId); put("mode", LocalImportMode.REFERENCE.name); put("identity", "doc-old")
                 put("location", "content://com.android.externalstorage.documents/document/doc-old")

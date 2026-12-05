@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tech.musxi.core.account.AccountPhase
 import tech.musxi.core.account.Platform
 import tech.musxi.player.ui.components.SectionCard
 import tech.musxi.player.ui.me.MeAccountRow
@@ -99,9 +101,32 @@ fun AccountDetailPage(
                                 onDismiss = dialogs::dismissMenu,
                                 onReverify = { actions.onReverify(platform) },
                                 onSignOut = { dialogs.requestSignOut(platform) },
+                                onRelogin = { actions.onRelogin(platform) },
                             )
                         },
                     )
+                }
+                row.lastFailureNote?.let { note ->
+                    Spacer(Modifier.height(Space.sibling))
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.error,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                if (row.phase == AccountPhase.RETRYABLE_ERROR) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { actions.onRelogin(platform) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            "仍无法恢复？重新登录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
                 }
                 // Netease's primary login is the web page; the scanner stays reachable, quietly, for
                 // the phones where the page will not load. Only offered while there is nothing to cancel.

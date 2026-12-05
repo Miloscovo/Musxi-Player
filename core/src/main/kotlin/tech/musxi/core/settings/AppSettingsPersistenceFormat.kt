@@ -12,9 +12,15 @@ object AppSettingsPersistenceFormat {
     const val LYRICS_FONT_SIZE = "settings.lyrics-font-size"
     const val LYRICS_COLOR_MODE = "settings.lyrics-color-mode"
     const val LYRICS_TRANSLATION_PREFERENCE = "settings.lyrics-translation-preference"
+    const val LYRICS_MAIN_FONT_WEIGHT = "settings.lyrics-main-font-weight"
+    const val LYRICS_TRANSLATION_FONT_WEIGHT = "settings.lyrics-translation-font-weight"
+    const val LYRICS_ALIGNMENT = "settings.lyrics-alignment"
+    const val LYRICS_INACTIVE_BLUR = "settings.lyrics-inactive-blur"
     const val ACCENT = "settings.accent"
     const val MEDIA_CARD_LYRICS = "settings.media-card-lyrics"
     const val LOCK_SCREEN_LYRICS_MODE = "settings.lockscreen-lyrics-mode"
+    const val LOCK_SCREEN_LYRICS_LAYOUT = "settings.lockscreen-lyrics-layout"
+    const val PLAYBACK_MODE = "settings.playback-mode"
 
     /**
      * Local artwork policy, stored as the mode name ("AUTO" / "OFF").
@@ -40,11 +46,17 @@ object AppSettingsPersistenceFormat {
         LYRICS_FONT_SIZE,
         LYRICS_COLOR_MODE,
         LYRICS_TRANSLATION_PREFERENCE,
+        LYRICS_MAIN_FONT_WEIGHT,
+        LYRICS_TRANSLATION_FONT_WEIGHT,
+        LYRICS_ALIGNMENT,
+        LYRICS_INACTIVE_BLUR,
         ACCENT,
         MEDIA_CARD_LYRICS,
         LOCK_SCREEN_LYRICS_MODE,
+        LOCK_SCREEN_LYRICS_LAYOUT,
         LOCAL_ARTWORK_MODE,
         RECOMMENDATIONS_ENABLED,
+        PLAYBACK_MODE,
     )
 
     fun encode(settings: AppSettings): Map<String, String> = mapOf(
@@ -56,11 +68,17 @@ object AppSettingsPersistenceFormat {
         LYRICS_FONT_SIZE to settings.lyricsFontSize.name,
         LYRICS_COLOR_MODE to settings.lyricsColorMode.name,
         LYRICS_TRANSLATION_PREFERENCE to settings.lyricsTranslationPreference.name,
+        LYRICS_MAIN_FONT_WEIGHT to settings.lyricsMainFontWeight.toString(),
+        LYRICS_TRANSLATION_FONT_WEIGHT to settings.lyricsTranslationFontWeight.toString(),
+        LYRICS_ALIGNMENT to settings.lyricsAlignment.name,
+        LYRICS_INACTIVE_BLUR to settings.lyricsInactiveBlur.toString(),
         ACCENT to settings.accent,
         MEDIA_CARD_LYRICS to (settings.effectiveLockScreenLyricsMode == LockScreenLyricsMode.CARD).toString(),
         LOCK_SCREEN_LYRICS_MODE to settings.effectiveLockScreenLyricsMode.name,
+        LOCK_SCREEN_LYRICS_LAYOUT to settings.lockScreenLyricsLayout.name,
         LOCAL_ARTWORK_MODE to settings.localArtworkMode,
         RECOMMENDATIONS_ENABLED to settings.recommendationsEnabled.toString(),
+        PLAYBACK_MODE to (settings.playbackMode?.let { "${it.repeatMode}:${it.shuffleEnabled}" } ?: ""),
     )
 
     fun decode(
@@ -98,10 +116,22 @@ object AppSettingsPersistenceFormat {
                 LyricsTranslationPreference.entries,
                 defaults.lyricsTranslationPreference,
             ),
+            lyricsMainFontWeight = lyricsFontWeightValue(values[LYRICS_MAIN_FONT_WEIGHT], defaults.lyricsMainFontWeight),
+            lyricsTranslationFontWeight = lyricsFontWeightValue(
+                values[LYRICS_TRANSLATION_FONT_WEIGHT],
+                defaults.lyricsTranslationFontWeight,
+            ),
+            lyricsAlignment = enumValue(values[LYRICS_ALIGNMENT], LyricsAlignment.entries, defaults.lyricsAlignment),
+            lyricsInactiveBlur = booleanValue(values[LYRICS_INACTIVE_BLUR], defaults.lyricsInactiveBlur),
             // Names are opaque to core: only an absent key falls back.
             accent = values[ACCENT] ?: defaults.accent,
             mediaCardLyrics = mode == LockScreenLyricsMode.CARD,
             lockScreenLyricsMode = mode.takeIf { it == LockScreenLyricsMode.PAGE },
+            lockScreenLyricsLayout = enumValue(
+                values[LOCK_SCREEN_LYRICS_LAYOUT],
+                LockScreenLyricsLayout.entries,
+                defaults.lockScreenLyricsLayout,
+            ),
             // Unlike accent, the accepted values are a closed set, so anything unexpected
             // reads as AUTO: a corrupted key must never silently hide local artwork forever.
             localArtworkMode = localArtworkModeValue(values[LOCAL_ARTWORK_MODE]),
@@ -109,6 +139,11 @@ object AppSettingsPersistenceFormat {
                 values[RECOMMENDATIONS_ENABLED],
                 defaults.recommendationsEnabled,
             ),
+            playbackMode = values[PLAYBACK_MODE]?.let { stored ->
+                val parts = stored.split(':')
+                if (parts.size == 2 && parts[0] in setOf("OFF", "ONE", "ALL") && parts[1] in setOf("true", "false"))
+                    tech.musxi.core.playback.PlaybackModePreference(parts[0], parts[1] == "true") else null
+            },
         )
     }
 
@@ -117,6 +152,9 @@ object AppSettingsPersistenceFormat {
         value?.trim()?.equals("false", ignoreCase = true) == true -> false
         else -> fallback
     }
+
+    private fun lyricsFontWeightValue(value: String?, fallback: Int): Int =
+        value?.trim()?.toIntOrNull()?.takeIf(AppSettings::isValidLyricsFontWeight) ?: fallback
 
     private fun qualityValue(
         value: String?,

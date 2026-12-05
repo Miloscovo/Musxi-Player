@@ -90,4 +90,24 @@ class PlaybackProgressTest {
         assertEquals(lyricsWithoutWordProgress(line), lyricsWithoutWordProgress(later))
         assertNotEquals(lyricsWithoutWordProgress(line), lyricsWithoutWordProgress(line.copy(activeIndex = 4)))
     }
+
+    /** The shell holds the document only: moving to the next line is not a new document. */
+    @Test fun theShellsLyricsDocumentIgnoresTheActiveLine() {
+        val line = LyricsState(activeIndex = 3, activeWordIndex = 1, activeWordProgress = 0.2f)
+        assertEquals(lyricsDocumentOf(line), lyricsDocumentOf(line.copy(activeIndex = 4, activeWordIndex = 0)))
+        assertEquals(-1, lyricsDocumentOf(line).activeIndex)
+        assertNotEquals(lyricsDocumentOf(line), lyricsDocumentOf(line.copy(offsetMs = 200)))
+    }
+
+    @Test fun theDocumentAndTheActiveLineTravelApart() = runBlocking {
+        val reports = flowOf(
+            LyricsState(activeIndex = 0),
+            LyricsState(activeIndex = 0, activeWordIndex = 2, activeWordProgress = 0.5f),
+            LyricsState(activeIndex = 1),
+            LyricsState(activeIndex = 2),
+            LyricsState(activeIndex = 2, plainText = "new"),
+        )
+        assertEquals(2, reports.documentOnly().toList().size)
+        assertEquals(listOf(0, 1, 2), reports.activeLineOnly().toList())
+    }
 }

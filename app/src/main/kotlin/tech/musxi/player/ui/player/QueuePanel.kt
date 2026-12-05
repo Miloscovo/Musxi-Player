@@ -1,4 +1,4 @@
-﻿package tech.musxi.player.ui.player
+package tech.musxi.player.ui.player
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.Icon
@@ -51,6 +53,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,6 +68,7 @@ import tech.musxi.player.ui.components.MenuItem
 import tech.musxi.player.ui.components.PlayingBars
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.SectionTitle
+import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.model.formatDuration
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
@@ -164,7 +171,9 @@ fun ColumnScope.QueueSheetBody(
         commit(pending)
         pending = PendingRemoval(row.key, row.title)
     }
-    val queueSnapshot = ui.items.toList()
+    // A copy only when the list itself changes (audit M3), not on every recomposition. The copy is
+    // the effect key below: a queue command that edits the rows in place still restarts it.
+    val queueSnapshot = remember(ui.items) { ui.items.toList() }
     // Read by the handle's gesture, which must not restart when the list recomposes mid-drag (a new
     // pointerInput key would cancel it and lose the release). A queue change still cancels it below.
     val liveUi = androidx.compose.runtime.rememberUpdatedState(ui)
@@ -215,9 +224,30 @@ fun ColumnScope.QueueSheetBody(
                     is QueueEntry.Row -> {
                         val index = entry.slot
                         val row = ui.items[index]
+                        // Which row is carried changes once per drag; where the finger is changes on
+                        // every move. Only the first is read here (audit M3): the offset is a lambda
+                        // the row reads while it is drawn, so a move re-draws the rows that shift
+                        // and recomposes none of them.
                         val lifted = index == draggingIndex
-                        val shift = if (draggingIndex < 0 || lifted || entry.played) 0f
-                        else makeWayOffset(index, draggingIndex, dragOffset, rowHeightPx)
+                        val played = entry.played
+                        val showHandle = !shuffled && !played
+                        val upPos = if (showHandle) (playOrder[index]?.minus(1) ?: -1) else -1
+                        val moveUp = if (upPos > 0) {
+                            val target = order.upcoming[upPos - 1]
+                            { onMove(index, target, liveUi.value.revision) }
+                        } else null
+                        val moveDown = if (upPos in 0 until order.upcoming.lastIndex) {
+                            val target = order.upcoming[upPos + 1]
+                            { onMove(index, target, liveUi.value.revision) }
+                        } else null
+                        val offset: () -> Float = {
+                            val carried = draggingIndex
+                            when {
+                                carried < 0 || played -> 0f
+                                carried == index -> dragOffset
+                                else -> makeWayOffset(index, carried, dragOffset, rowHeightPx)
+                            }
+                        }
                         QueueLine(
                             row = row,
                             number = if (shuffled) playOrder[index] ?: (index + 1) else index + 1,
@@ -225,9 +255,9 @@ fun ColumnScope.QueueSheetBody(
                             editing = ui.editing,
                             showCover = showCover,
                             rowHeight = rowHeight,
-                            showHandle = !shuffled && !entry.played,
+                            showHandle = showHandle,
                             lifted = lifted,
-                            offsetPx = if (lifted) dragOffset else shift,
+                            offsetPx = offset,
                             onClick = { onSelect(index) },
                             onLongClick = {
                                 haptic(Haptic.LONG_PRESS)
@@ -237,11 +267,15 @@ fun ColumnScope.QueueSheetBody(
                                 haptic(Haptic.CONFIRM)
                                 remove(row)
                             },
+                            onMoveUp = moveUp,
+                            onMoveDown = moveDown,
                             menu = {
                                 QueueRowMenu(
                                     expanded = menuFor == row.key,
                                     onDismiss = { menuFor = null },
                                     onPlayNext = actions.onPlayNext?.takeIf { index != ui.currentIndex }?.let { act -> { act(index) } },
+                                    onMoveUp = moveUp?.takeIf { ui.editing },
+                                    onMoveDown = moveDown?.takeIf { ui.editing },
                                     onAddToPlaylist = actions.onAddToPlaylist?.let { act -> { act(index) } },
                                     onRemove = { remove(row) },
                                 )
@@ -464,7 +498,7 @@ private fun NowPlayingCard(row: QueueRowUi, showCover: Boolean, onClick: () -> U
             )
         }
         Spacer(Modifier.width(12.dp))
-        PlayingBars(accent, tallest = 14.dp)
+        PlayingBars(accent, tallest = 14.dp, onPage = false)
         Spacer(Modifier.width(8.dp))
     }
     Spacer(Modifier.height(8.dp))
@@ -491,10 +525,13 @@ private fun QueueLine(
     rowHeight: Dp,
     showHandle: Boolean,
     lifted: Boolean,
-    offsetPx: Float,
+    /** Vertical offset while a drag is on (the carried row, or a neighbour making way); read while drawing. */
+    offsetPx: () -> Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onSwipeRemove: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
     menu: @Composable () -> Unit,
     /** The handle was grabbed; false refuses the drag (editing is off). */
     onHandleStart: () -> Boolean,
@@ -508,6 +545,9 @@ private fun QueueLine(
     // Swipe left to remove: the row follows the finger, and past a third of its width it leaves.
     val swipe = remember(row.key) { Animatable(0f) }
     val dim = if (played) 0.55f else 1f
+    // Composition only learns whether the row has left its place, not how far (audit M3): the
+    // distance is read by the layer and the draw blocks below, so a swipe frame recomposes nothing.
+    val swiped by remember(swipe) { androidx.compose.runtime.derivedStateOf { swipe.value < 0f } }
     Box(Modifier.fillMaxWidth().height(rowHeight)) {
         // What a swipe uncovers: the remove mark, at the right edge, in the error colour.
         Box(
@@ -517,7 +557,7 @@ private fun QueueLine(
             },
             contentAlignment = Alignment.CenterEnd,
         ) {
-            if (swipe.value < 0f) {
+            if (swiped) {
                 Icon(
                     Icons.Outlined.DeleteOutline, null,
                     tint = cs.onErrorContainer,
@@ -531,15 +571,15 @@ private fun QueueLine(
                     .fillMaxSize()
                     .graphicsLayer {
                         translationX = swipe.value
-                        translationY = offsetPx
+                        translationY = offsetPx()
                         // The carried row sits above its neighbours, a little larger, with a shadow.
                         shadowElevation = if (lifted) 12.dp.toPx() else 0f
                         if (lifted) {
-                            scaleX = 1.02f
-                            scaleY = 1.02f
+                            scaleX = Motion.MenuTarget.Scale
+                            scaleY = Motion.MenuTarget.Scale
                         }
                     }
-                    .background(if (lifted || swipe.value != 0f) cs.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent)
+                    .background(if (lifted || swiped) cs.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent)
                     .pointerInput(row.key, editing) {
                         if (!editing) return@pointerInput
                         detectHorizontalDragGestures(
@@ -563,8 +603,18 @@ private fun QueueLine(
                         }
                     }
                     .then(
-                        if (editing) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier,
+                        // onLongClick plays Haptic.LONG_PRESS itself; the default buzz would double it.
+                        if (editing) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false) else Modifier,
                     )
+                    .semantics {
+                        if (editing && showHandle) {
+                            val a11yActions = buildList {
+                                if (onMoveUp != null) add(CustomAccessibilityAction("上移") { onMoveUp(); true })
+                                if (onMoveDown != null) add(CustomAccessibilityAction("下移") { onMoveDown(); true })
+                            }
+                            if (a11yActions.isNotEmpty()) customActions = a11yActions
+                        }
+                    }
                     .padding(horizontal = Space.page),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -637,12 +687,18 @@ private fun QueueLine(
                         onDragCancel = { if (active) end.value(true); active = false },
                     )
                 }
-                Box(Modifier.size(40.dp).then(handle), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .expandedTouchSlot(RowSpec.action)
+                        .then(if (showHandle) Modifier.semantics { contentDescription = "拖动排序" } else Modifier)
+                        .then(handle),
+                    contentAlignment = Alignment.Center,
+                ) {
                     if (showHandle) {
                         Icon(
-                            Icons.Filled.DragHandle, "拖动排序",
+                            Icons.Filled.DragHandle, null,
                             tint = cs.onSurfaceVariant.copy(alpha = if (editing) 0.55f else 0.25f),
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(RowSpec.actionGlyph),
                         )
                     }
                 }
@@ -657,12 +713,20 @@ private fun QueueRowMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onPlayNext: (() -> Unit)?,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
     onAddToPlaylist: (() -> Unit)?,
     onRemove: () -> Unit,
 ) {
     AnchoredMenu(expanded = expanded, onDismiss = onDismiss, preferAbove = false) {
         if (onPlayNext != null) {
             MenuItem("下一首播放", onClick = { onDismiss(); onPlayNext() }, icon = Icons.Outlined.SkipNext)
+        }
+        if (onMoveUp != null) {
+            MenuItem("上移", onClick = { onDismiss(); onMoveUp() }, icon = Icons.Outlined.ArrowUpward)
+        }
+        if (onMoveDown != null) {
+            MenuItem("下移", onClick = { onDismiss(); onMoveDown() }, icon = Icons.Outlined.ArrowDownward)
         }
         if (onAddToPlaylist != null) {
             MenuItem("加入歌单", onClick = { onDismiss(); onAddToPlaylist() }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd)

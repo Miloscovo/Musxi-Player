@@ -78,7 +78,7 @@ internal fun FavoriteButton(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
+        targetValue = if (pressed) Motion.Scale.HeartPress else 1f,
         animationSpec = Motion.Heart.press(),
         label = "heartPress",
     )

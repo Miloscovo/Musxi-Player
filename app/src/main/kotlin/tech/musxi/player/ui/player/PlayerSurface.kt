@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -82,6 +84,7 @@ internal fun PlayerSurface(
      * so the shell can walk the tabs from the mini row as from the tab bar.
      */
     sideSwipe: Modifier = Modifier,
+    currentSlot: () -> Any? = { ui.queueIndex },
     page: @Composable (PlayerSurfaceLink) -> Unit,
 ) {
     if (!mini.visible && !progress.busy) return
@@ -98,31 +101,44 @@ internal fun PlayerSurface(
     if (progress.covering) SystemBarIcons(if (wallpaper != null) MaterialTheme.colorScheme.background else palette.backdropTop)
     val radius = MaterialTheme.shapes.extraLarge.radiusPx(density)
     val dockFill = dockColor()
-    swipe.haptic = rememberHaptics()
-    swipe.reduced = rememberReducedMotion()
-    swipe.density = density.density
-    swipe.hasPrevious = ui.hasPrevious
-    swipe.hasNext = ui.hasNext
-    swipe.previous = previous
-    swipe.next = next
-    swipe.onNext = onNext
-    swipe.onPrevious = onPrevious
-    swipe.verticalDrag = pull
-    swipe.interactive = { progress.p.value > 0.95f && coverShown }
+    val haptic = rememberHaptics()
+    val reduced = rememberReducedMotion()
+    SideEffect {
+        swipe.haptic = haptic
+        swipe.reduced = reduced
+        swipe.density = density.density
+        swipe.hasPrevious = ui.hasPrevious
+        swipe.hasNext = ui.hasNext
+        swipe.previous = previous
+        swipe.next = next
+        swipe.onNext = onNext
+        swipe.onPrevious = onPrevious
+        swipe.verticalDrag = pull
+        swipe.interactive = { progress.p.value > 0.95f && coverShown }
+        swipe.miniInteractive = { progress.p.value < 0.05f && mini.visible }
+        swipe.currentSlot = currentSlot
+    }
     // Task 2: one spring for the cover flying to the lyrics tile and for the page around it.
     val lyricsT = rememberLyricsFraction(!coverShown)
     LaunchedEffect(ui.queueIndex) { swipe.indexChanged(ui.queueIndex) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val frame = remember(w, h, navBottom, density.density, miniRect) {
             PlayerFrame(w.toFloat(), h.toFloat(), navBottom, density, miniRect)
         }
-        progress.travel = frame.travel
-        swipe.slot = frame.slot
-        swipe.coverWidth = probe.coverOr(frame).width
-        pull.origin = { frame.surface(progress.p.value).topLeft }
+        SideEffect {
+            progress.travel = frame.travel
+            swipe.slot = frame.slot
+            // The measured slot is reported after composition. Read it when the gesture commits.
+            swipe.coverWidth = { probe.coverOr(frame).width }
+            swipe.miniWidth = frame.mini.width.coerceAtLeast(1f)
+            swipe.coverHit = { down ->
+                !probe.coverStaysFull || probe.coverOr(frame).contains(down + frame.surface(progress.p.value).topLeft)
+            }
+            pull.origin = { frame.surface(progress.p.value).topLeft }
+        }
         val shape = remember(frame, radius) { SurfaceShape(radius, frame.mini.height, frame.full.height) }
         val top = palette.backdropTop
         val bottom = palette.backdropBottom
@@ -167,7 +183,7 @@ internal fun PlayerSurface(
                 if (miniShown) {
                     CompositionLocalProvider(LocalNowPlayingAccent provides nowPlaying) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = PlayerMotion.miniAlpha(progress.p.value) }) {
-                            Box(Modifier.placeAt(frame.mini)) {
+                            Box(Modifier.placeAt(frame.mini).graphicsLayer { translationX = swipe.miniOffset }) {
                                 MiniPlayer(
                                     ui = mini,
                                     onExpand = progress::expand,
@@ -184,7 +200,7 @@ internal fun PlayerSurface(
                     }
                 }
                 val current = remember(ui.coverSeed, ui.coverUrl) { CoverRef(ui.coverSeed, ui.coverUrl) }
-                PlayerCoverStack(progress, swipe, frame, probe, ui.queueIndex, current, lyricsT)
+                PlayerCoverStack(progress, swipe, frame, probe, ui.queueIndex, current, previous, next, lyricsT)
                 if (progress.busy) {
                     val link = remember(palette, probe, nested, lyricsT) { PlayerSurfaceLink(palette, probe, nested, lyricsT) }
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = PlayerMotion.fullAlpha(progress.p.value) }) {

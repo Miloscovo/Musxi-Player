@@ -26,6 +26,10 @@ open class MusxiApplication : Application(), PlaybackHost {
     override val dsfPlaybackEnabled: Boolean get() = true
     val settingsRepository get() = accounts.settingsRepository
     val settings get() = settingsRepository.settings
+    override fun currentPlaybackMode() = settings.value.playbackMode
+    override fun savePlaybackMode(mode: tech.musxi.core.playback.PlaybackModePreference) {
+        settingsRepository.setPlaybackMode(mode)
+    }
     override val mediaCardLyrics by lazy {
         combine(playback.state, lyrics.state, settings, sourceSelection.state) { playback, lyrics, settings, selection ->
             val waiting = selection.phase in setOf(tech.musxi.core.playback.SourceSelectionPhase.SEARCHING,

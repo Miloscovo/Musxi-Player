@@ -13,6 +13,9 @@ import tech.musxi.core.playback.QualityOptions
 
 /** Supplied by Application; authentication and platform IO remain outside the player module. */
 interface PlaybackHost {
+    /** Synchronous in-memory read; saves run on the service IO dispatcher and may throw. */
+    fun currentPlaybackMode(): tech.musxi.core.playback.PlaybackModePreference? = null
+    fun savePlaybackMode(mode: tech.musxi.core.playback.PlaybackModePreference) = Unit
     /** Already-fetched, identity-fenced lyrics; the service owns the playback clock and timers. */
     val mediaCardLyrics: Flow<MediaCardLyricsState>
         get() = kotlinx.coroutines.flow.flowOf(MediaCardLyricsState())

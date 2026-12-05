@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.fail
 import org.junit.Test
 import tech.musxi.core.playback.PreferredAudioQuality
@@ -29,6 +30,44 @@ class AppSettingsRepositoryTest {
         )
         assertEquals(expected, repository.settings.value)
         assertEquals(expected, persistence.saved)
+    }
+
+    @Test
+    fun lyricsAppearanceCommandsPersistWithoutChangingLockScreenMode() {
+        val initial = AppSettings(themeMode = ThemeMode.DARK, lockScreenLyricsMode = LockScreenLyricsMode.PAGE)
+        val persistence = MemoryPersistence(initial)
+        val repository = AppSettingsRepository(persistence)
+
+        repository.setLyricsMainFontWeight(100)
+        repository.setLyricsTranslationFontWeight(900)
+        repository.setLyricsAlignment(LyricsAlignment.START)
+        repository.setLyricsInactiveBlur(true)
+        repository.setLockScreenLyricsLayout(LockScreenLyricsLayout.TOP_HEADER_STAGE)
+
+        val expected = initial.copy(
+            lyricsMainFontWeight = 100,
+            lyricsTranslationFontWeight = 900,
+            lyricsAlignment = LyricsAlignment.START,
+            lyricsInactiveBlur = true,
+            lockScreenLyricsLayout = LockScreenLyricsLayout.TOP_HEADER_STAGE,
+        )
+        assertEquals(expected, repository.settings.value)
+        assertEquals(expected, AppSettingsRepository(persistence).settings.value)
+    }
+
+    @Test
+    fun invalidLyricsFontWeightsAreRejectedBeforeSaving() {
+        val persistence = MemoryPersistence()
+        val repository = AppSettingsRepository(persistence)
+        val before = repository.settings.value
+
+        for (weight in listOf(0, 150, 1_000)) {
+            assertThrows(IllegalArgumentException::class.java) { repository.setLyricsMainFontWeight(weight) }
+            assertThrows(IllegalArgumentException::class.java) { repository.setLyricsTranslationFontWeight(weight) }
+        }
+
+        assertSame(before, repository.settings.value)
+        assertNull(persistence.saved)
     }
 
     @Test
@@ -158,6 +197,23 @@ class AppSettingsRepositoryTest {
         repository.migrateLegacyDefaultQuality("BEST")
 
         assertEquals(AppSettings(defaultQuality = PreferredAudioQuality.BEST), persistence.saved)
+    }
+
+    @Test
+    fun playbackModePersistsAsOneChoiceAndFailedSaveKeepsThePreviousSnapshot() {
+        val persistence = MemoryPersistence()
+        val repository = AppSettingsRepository(persistence)
+        val selected = tech.musxi.core.playback.PlaybackModePreference("ALL", true)
+        repository.setPlaybackMode(selected)
+        repository.setAccent("TEAL")
+        assertEquals(selected, AppSettingsRepository(persistence).settings.value.playbackMode)
+        persistence.failWrites = true
+        try {
+            repository.setPlaybackMode(tech.musxi.core.playback.PlaybackModePreference("ONE", false))
+            fail("Expected storage failure")
+        } catch (_: IllegalStateException) { }
+        assertEquals(selected, repository.settings.value.playbackMode)
+        assertEquals(selected, persistence.saved?.playbackMode)
     }
 
     private class MemoryPersistence(

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.PI
@@ -38,6 +39,14 @@ object Motion {
     /** A selection indicator sliding to a new segment or tab (iOS segmented control, response 0.25s). */
     fun <T> indicator(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = stiffnessFor(0.25f))
 
+    /** Shared feedback for the playlist or local folder whose menu is open. */
+    object MenuTarget {
+        const val Scale = 1.02f
+        const val FillAlpha = 0.07f
+        const val BorderAlpha = 0.18f
+        val BorderWidth = 1.dp
+    }
+
     /** Floating menu growing out of its anchor (scale 0.85 → 1 plus fade). */
     fun <T> menu(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 600f)
 
@@ -64,6 +73,12 @@ object Motion {
 
     /** A progress bar easing between the steps a backend reports (a download's 256 KB chunks). */
     fun <T> progress(): TweenSpec<T> = tween(durationMillis = 250, easing = Curve)
+
+    /** Unified iOS-style press grey overlay timing (P3-1). */
+    object Press {
+        fun enter(): TweenSpec<Float> = tween(durationMillis = 60, easing = LinearOutSlowInEasing)
+        fun exit(): TweenSpec<Float> = tween(durationMillis = 140, easing = Curve)
+    }
 
     /**
      * The favourite heart's own small effects. Its colour and sync dot use [enter]; the settle after
@@ -92,6 +107,19 @@ object Motion {
     /** Push transition: the page underneath travels this share of the width and is dimmed this much. */
     const val PushUnderlayShift = 0.3f
     const val PushUnderlayDim = 0.1f
+
+    /** Shared scale tokens so press/overlay scale factors are defined once (P3-8). */
+    object Scale {
+        const val MenuEnter = 0.85f
+        const val MenuDismiss = 0.92f
+        const val DialogDismiss = 0.92f
+        const val FloatingButton = 0.85f
+        const val IconPress = 0.86f
+        const val HeartPress = 0.88f
+        const val PrimaryButtonPress = 0.92f
+        const val MiniPlayPress = 0.90f
+        const val InactiveLyric = 0.92f
+    }
 }
 
 /** Release decisions shared by every draggable surface (spec sections 7–9). */
@@ -112,6 +140,10 @@ object Gestures {
 
     /** A cover swipe changes song past this share of the cover width, or on a fling. */
     const val CoverSwipeFraction = 0.3f
+
+    /** Mini-bar track swipe thresholds (P3-2): smaller drag room on a compact row, MeiloX #6 fling speed. */
+    const val MiniSwipeFlingDpPerSecond = 500f
+    const val MiniSwipeMaxDistanceDp = 88f
 
     /** Drag resistance past the first or last song. */
     const val RubberBand = 0.5f

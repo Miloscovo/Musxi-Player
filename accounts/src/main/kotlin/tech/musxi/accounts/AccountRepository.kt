@@ -231,18 +231,21 @@ class AccountRepository internal constructor(
         } catch (failure: Exception) { fail(platform, token, failure); null }
     }
 
-    /** Launch callback must be invoked by the currently visible Activity; URI stays out of state. */
-    fun connectOfficial(platform: Platform, launch: (Intent) -> Unit) {
-        connectOfficial(platform, reauthenticate = false, launch)
+    /**
+     * Returns whether the request was accepted for asynchronous launch.
+     * Launch callback must be invoked by the currently visible Activity; URI stays out of state.
+     */
+    fun connectOfficial(platform: Platform, launch: (Intent) -> Unit): Boolean {
+        return connectOfficial(platform, reauthenticate = false, launch)
     }
 
-    fun reauthenticateOfficial(platform: Platform, launch: (Intent) -> Unit) {
-        connectOfficial(platform, reauthenticate = true, launch)
+    fun reauthenticateOfficial(platform: Platform, launch: (Intent) -> Unit): Boolean {
+        return connectOfficial(platform, reauthenticate = true, launch)
     }
 
-    private fun connectOfficial(platform: Platform, reauthenticate: Boolean, launch: (Intent) -> Unit) {
+    private fun connectOfficial(platform: Platform, reauthenticate: Boolean, launch: (Intent) -> Unit): Boolean {
         require(platform != Platform.NETEASE)
-        val token = begin(platform, reauthenticate) ?: return
+        val token = begin(platform, reauthenticate) ?: return false
         accountQueues.getValue(platform).execute {
             try {
                 if (!coordinator.isCurrent(platform, token)) return@execute
@@ -265,6 +268,7 @@ class AccountRepository internal constructor(
                 schedulePoll(platform, token)
             } catch (failure: Exception) { fail(platform, token, failure) }
         }
+        return true
     }
 
     /** One browser attempt at a time. Cookie data is forwarded directly into the platform module. */

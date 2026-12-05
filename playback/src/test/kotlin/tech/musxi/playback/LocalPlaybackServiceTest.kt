@@ -231,6 +231,98 @@ class LocalPlaybackServiceTest {
         assertEquals(PlaybackException.ERROR_CODE_IO_NO_PERMISSION, observation.media3ErrorCode)
     }
 
+    @Test fun nestedReferenceDsfFailureReachesConnectionAndSuccessClearsRecovery() {
+        val connection = connectedPlaybackConnection()
+        val audio = LocalAudioItem(LocalAudioLimits.newId(), LocalAudioMetadata("reference.dsf"),
+            LocalImportMode.REFERENCE, addedAtMs = 0)
+        assertEquals(0, apply(QueueCommandMailbox.Action.LocalReplace(
+            LocalAudioPlaybackQueue(null, listOf(LocalAudioQueueEntry(audio, "a".repeat(64), 0)), 0, 0), false)))
+        emit { it.onPlayerError(PlaybackException("DSF reference failed",
+            IllegalStateException("decoder", LocalAudioFailure(LocalAudioError.READ_FAILED,
+                LocalAudioRecoveryAction.COPY_REQUIRED)), PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) }
+        idleConnection(connection)
+        assertEquals(LocalAudioError.READ_FAILED, connection.state.value.localError)
+        assertEquals(LocalAudioRecoveryAction.COPY_REQUIRED, connection.state.value.localRecovery)
+
+        emit { it.onIsPlayingChanged(true) }
+        idleConnection(connection)
+        assertNull(connection.state.value.localError)
+        assertNull(connection.state.value.localRecovery)
+        assertNull(connection.state.value.failure)
+    }
+
+    @Test fun directTimelineClearPublishesClearedLocalRecovery() {
+        val connection = connectedPlaybackConnection()
+        emit { it.onPlayerError(PlaybackException("Copy needed",
+            LocalAudioFailure(LocalAudioError.READ_FAILED, LocalAudioRecoveryAction.COPY_REQUIRED),
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) }
+        idleConnection(connection)
+        assertEquals(LocalAudioRecoveryAction.COPY_REQUIRED, connection.state.value.localRecovery)
+        player.clearMediaItems()
+        idleConnection(connection)
+        assertNull(connection.state.value.localError)
+        assertNull(connection.state.value.localRecovery)
+    }
+
+    @Test fun localRecoveryClearsOnTrackChangeRetryPlatformSwitchAndClear() {
+        val connection = connectedPlaybackConnection()
+        fun failCopyRequired() {
+            emit { it.onPlayerError(PlaybackException("DSF reference failed",
+                LocalAudioFailure(LocalAudioError.READ_FAILED, LocalAudioRecoveryAction.COPY_REQUIRED),
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) }
+            idleConnection(connection)
+            assertEquals(LocalAudioRecoveryAction.COPY_REQUIRED, connection.state.value.localRecovery)
+        }
+        failCopyRequired()
+        player.seekToNextMediaItem()
+        shadowOf(Looper.getMainLooper()).idle()
+        idleConnection(connection)
+        assertNull(connection.state.value.localRecovery)
+
+        failCopyRequired()
+        call("retryFromCommand", arrayOf(Boolean::class.javaPrimitiveType!!), false)
+        idleConnection(connection)
+        assertNull(connection.state.value.localRecovery)
+
+        failCopyRequired()
+        val song = SongSummary(MediaKey(Platform.NETEASE, "1"), "平台音乐", emptyList(), "", 100_000)
+        assertEquals(0, apply(QueueCommandMailbox.Action.Replace(
+            PlaybackQueue(listOf(song), 0, 1), playWhenReady = false)))
+        idleConnection(connection)
+        assertNull(connection.state.value.localRecovery)
+
+        assertEquals(0, apply(QueueCommandMailbox.Action.LocalReplace(queue, false)))
+        failCopyRequired()
+        assertEquals(0, apply(QueueCommandMailbox.Action.Clear))
+        idleConnection(connection)
+        assertNull(connection.state.value.localRecovery)
+    }
+
+    @Test fun plainLocalFailureDoesNotInheritRecoveryAndUnknownExtrasStayNull() {
+        val connection = connectedPlaybackConnection()
+        emit { it.onPlayerError(PlaybackException("Copy needed",
+            LocalAudioFailure(LocalAudioError.READ_FAILED, LocalAudioRecoveryAction.COPY_REQUIRED),
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) }
+        idleConnection(connection)
+        assertEquals(LocalAudioRecoveryAction.COPY_REQUIRED, connection.state.value.localRecovery)
+
+        emit { it.onPlayerError(PlaybackException("Plain local failure",
+            LocalAudioFailure(LocalAudioError.READ_FAILED), PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) }
+        idleConnection(connection)
+        assertEquals(LocalAudioError.READ_FAILED, connection.state.value.localError)
+        assertNull(connection.state.value.localRecovery)
+
+        val session = field("session") as MediaSession
+        session.setSessionExtras(android.os.Bundle().apply {
+            putString(MusxiPlaybackService.EXTRA_LOCAL_FAILURE, LocalAudioError.READ_FAILED.name)
+            putString(MusxiPlaybackService.EXTRA_LOCAL_RECOVERY, "FUTURE_ACTION")
+        })
+        shadowOf(Looper.getMainLooper()).idle()
+        idleConnection(connection)
+        assertEquals(LocalAudioError.READ_FAILED, connection.state.value.localError)
+        assertNull(connection.state.value.localRecovery)
+    }
+
     @Test fun platformRiskStopsOnTheSameSlotAndKeepsItsReasonUntilManualChoice() {
         val original = SongSummary(MediaKey(Platform.NETEASE, "1"), "Track", listOf("Artist"), "Album", 120_000)
         val next = original.copy(key = MediaKey(Platform.NETEASE, "2"), title = "Next")
@@ -434,7 +526,7 @@ class LocalPlaybackServiceTest {
         recreate()
         assertEquals(0, player.mediaItemCount)
         app.restoreCallback!!(Result.success(LocalAudioPlaybackQueue(queue.folderId, queue.entries, 1,
-            25L * 60 * 60 * 1000, true, "ALL", true, listOf(1, 0), useStoredProgress = true)))
+            25L * 60 * 60 * 1000, true, "ALL", true, listOf(1, 0), useStoredProgress = true, restorePlaybackModes = true)))
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(2, player.mediaItemCount)
         assertEquals(1, player.currentMediaItemIndex)
@@ -553,7 +645,7 @@ class LocalPlaybackServiceTest {
         val segmented = LocalAudioPlaybackQueue(null,
             listOf(entry("第一分曲", 0, LocalAudioSegment(0, 4_000_000, 1)),
                 entry("第二分曲", 0, LocalAudioSegment(4_000_000, 8_000_000, 2))),
-            0, 0, repeatMode = "ONE")
+            0, 0, repeatMode = "ONE", restorePlaybackModes = true)
         assertEquals(0, apply(QueueCommandMailbox.Action.LocalReplace(segmented, false)))
 
         player.seekToNextMediaItem()
@@ -599,10 +691,161 @@ class LocalPlaybackServiceTest {
         player = field("player") as ExoPlayer
     }
 
+    @Test fun firstLaunchDefaultsToListRepeatWithoutSavingAnExplicitPreference() {
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        assertFalse(player.shuffleModeEnabled)
+        assertNull(app.playbackMode)
+        assertEquals(0, app.playbackModeWrites)
+    }
+
+    @Test fun explicitModeSurvivesClearServiceRecreationAndEveryPlatformAndLocalTakeover() {
+        selectMode("ALL", true).get()
+        assertEquals(PlaybackModePreference("ALL", true), app.playbackMode)
+        assertEquals(1, app.playbackModeWrites)
+        for (platform in Platform.entries) {
+            val id = when (platform) {
+                Platform.NETEASE -> "1"
+                Platform.QQ -> "003OUlho2HcRHC"
+                Platform.KUGOU -> "a".repeat(32) + "_0_0"
+            }
+            val song = SongSummary(MediaKey(platform, id), "平台", emptyList(), "", 100_000)
+            assertEquals(0, apply(QueueCommandMailbox.Action.Replace(PlaybackQueue(listOf(song), 0, 1), playWhenReady = false)))
+            assertTrue(player.shuffleModeEnabled)
+            assertEquals(0, apply(QueueCommandMailbox.Action.LocalReplace(queue, false)))
+            assertTrue(player.shuffleModeEnabled)
+            assertFalse(player.playWhenReady)
+        }
+        assertEquals(0, apply(QueueCommandMailbox.Action.Clear))
+        recreate()
+        assertEquals(0, player.mediaItemCount)
+        assertTrue(player.shuffleModeEnabled)
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        assertEquals(1, app.playbackModeWrites)
+    }
+
+    @Test fun newerGlobalModeWinsOverBothOldQueueSnapshotsWithoutRewritingThePreference() {
+        selectMode("ONE", false).get()
+        val song = SongSummary(MediaKey(Platform.NETEASE, "1"), "平台", emptyList(), "", 100_000)
+        assertEquals(0, apply(QueueCommandMailbox.Action.Replace(PlaybackQueue(listOf(song), 0, 1),
+            positionMs = 1234, playWhenReady = false, repeatMode = "ALL", shuffleEnabled = true)))
+        assertEquals(Player.REPEAT_MODE_ONE, player.repeatMode)
+        assertFalse(player.shuffleModeEnabled)
+        recreate()
+        app.restoreCallback!!(Result.success(LocalAudioPlaybackQueue(queue.folderId, queue.entries, 1, 7000,
+            repeatMode = "ALL", shuffleEnabled = true, shuffleOrder = listOf(1, 0), restorePlaybackModes = true)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Player.REPEAT_MODE_ONE, player.repeatMode)
+        assertFalse(player.shuffleModeEnabled)
+        assertEquals(7000, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(1, app.playbackModeWrites)
+    }
+
+    @Test fun legacyPlatformRestorationKeepsModesWithoutCreatingGlobalIntentAndFreshLocalQueueInherits() {
+        val song = SongSummary(MediaKey(Platform.QQ, "003OUlho2HcRHC"), "平台", emptyList(), "", 100_000)
+        assertEquals(0, apply(QueueCommandMailbox.Action.Replace(PlaybackQueue(listOf(song), 0, 1),
+            playWhenReady = false, repeatMode = "OFF", shuffleEnabled = true)))
+        assertEquals(0, apply(QueueCommandMailbox.Action.LocalReplace(queue, false)))
+        assertEquals(Player.REPEAT_MODE_OFF, player.repeatMode)
+        assertTrue(player.shuffleModeEnabled)
+        assertNull(app.playbackMode)
+    }
+
+    @Test fun failedModeWriteLeavesLiveAndDurableStateUnchanged() {
+        selectMode("ONE", false).get()
+        app.playbackModeFailure = true
+        val changed = selectMode("ALL", true)
+        assertThrows(java.util.concurrent.ExecutionException::class.java) { changed.get() }
+        assertEquals(Player.REPEAT_MODE_ONE, player.repeatMode)
+        assertFalse(player.shuffleModeEnabled)
+        assertEquals(PlaybackModePreference("ONE", false), app.playbackMode)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test fun rapidPartialCommandsAreSerializedAndKeepBothLatestValues() {
+        val first = modeFuture("ONE", null)
+        val second = modeFuture(null, true)
+        awaitModes(first, second)
+        first.get(); second.get()
+        assertEquals(PlaybackModePreference("ONE", true), app.playbackMode)
+        assertEquals(Player.REPEAT_MODE_ONE, player.repeatMode)
+        assertTrue(player.shuffleModeEnabled)
+        assertEquals(2, app.playbackModeWrites)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test fun rapidWholeModeChoicesPersistInOrderWithoutChangingSongPositionOrQueue() {
+        val before = localQueueSnapshot.value.items.map { it.id }
+        val first = modeFuture("ONE", false)
+        val second = modeFuture("ALL", true)
+        val third = modeFuture("ALL", false)
+        awaitModes(first, second, third)
+        first.get(); second.get(); third.get()
+        assertEquals(PlaybackModePreference("ALL", false), app.playbackMode)
+        assertEquals(listOf(PlaybackModePreference("ONE", false), PlaybackModePreference("ALL", true),
+            PlaybackModePreference("ALL", false)), app.modeHistory)
+        assertEquals(9000, player.currentPosition)
+        assertEquals(before, localQueueSnapshot.value.items.map { it.id })
+        assertFalse(player.playWhenReady)
+        recreate()
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        assertFalse(player.shuffleModeEnabled)
+    }
+
+    @Test fun standardMediaSessionModeCommandsAlsoPersist() {
+        val sessionPlayer = (field("session") as MediaSession).player
+        sessionPlayer.repeatMode = Player.REPEAT_MODE_ONE
+        sessionPlayer.shuffleModeEnabled = true
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+        while (app.playbackMode != PlaybackModePreference("ONE", true) && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.yield()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(PlaybackModePreference("ONE", true), app.playbackMode)
+        assertFalse(player.playWhenReady)
+    }
+
+    private fun selectMode(repeat: String, shuffle: Boolean): com.google.common.util.concurrent.ListenableFuture<*> =
+        modeFuture(repeat, shuffle).also { awaitModes(it) }
+
+    private fun modeFuture(repeat: String?, shuffle: Boolean?) = call("changePlaybackMode",
+        arrayOf(String::class.java, java.lang.Boolean::class.java), repeat, shuffle) as com.google.common.util.concurrent.ListenableFuture<*>
+
+    private fun awaitModes(vararg futures: com.google.common.util.concurrent.ListenableFuture<*>) {
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+        while (futures.any { !it.isDone } && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.yield()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Mode command timed out", futures.all { it.isDone })
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun emit(event: (Player.Listener) -> Unit) {
         val listeners = player.javaClass.getDeclaredField("listeners").apply { isAccessible = true }.get(player) as ListenerSet<Player.Listener>
         listeners.sendEvent(-1) { event(it) }
+    }
+
+    private fun connectedPlaybackConnection(): PlaybackConnection {
+        val intent = android.content.Intent(androidx.media3.session.MediaSessionService.SERVICE_INTERFACE)
+        shadowOf(app).setComponentNameAndServiceForBindService(
+            android.content.ComponentName(app, MusxiPlaybackService::class.java), service.onBind(intent))
+        val connection = PlaybackConnection(app)
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+        while (!connection.state.value.connected && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.yield()
+        }
+        assertTrue("Connection timed out", connection.state.value.connected)
+        return connection
+    }
+
+    private fun idleConnection(connection: PlaybackConnection) {
+        repeat(3) { shadowOf(Looper.getMainLooper()).idle() }
+        assertTrue(connection.state.value.connected)
     }
 
     private fun apply(action: QueueCommandMailbox.Action): Int {
@@ -623,6 +866,17 @@ class LocalPlaybackServiceTest {
 }
 
 class LocalPlaybackTestApplication : Application(), PlaybackHost {
+    @Volatile var playbackMode: PlaybackModePreference? = null
+    var playbackModeWrites = 0
+    var playbackModeFailure = false
+    val modeHistory = mutableListOf<PlaybackModePreference>()
+    override fun currentPlaybackMode() = playbackMode
+    override fun savePlaybackMode(mode: PlaybackModePreference) {
+        check(!playbackModeFailure) { "Storage failed" }
+        playbackMode = mode
+        playbackModeWrites++
+        modeHistory += mode
+    }
     data class Position(val folder: String?, val id: String, val position: Long, val completed: Boolean)
     val positions = mutableListOf<Position>()
     val resolved = mutableListOf<String>()

@@ -303,6 +303,7 @@ class AppLocalAudioRepositoryTest {
         repository.importFiles(folder.id, listOf(docs.add("1.mp3"), docs.add("2.mp3", byteArrayOf(4, 5)))).join()
         val prepared = repository.preparePlayback(folder.id)
         val saved = saved(prepared).copy(index = 1, repeatMode = "ALL", shuffleEnabled = true, shuffleOrder = listOf(1, 0))
+        assertFalse(prepared.restorePlaybackModes)
         val id = prepared.entries[1].audio.id
         repository.renameAudio(id, "新的显示名").join()
         repository.saveProgress(folder.id, LocalAudioProgress(id, 25L * 60 * 60 * 1000, false, 1)).join()
@@ -311,6 +312,7 @@ class AppLocalAudioRepositoryTest {
         assertEquals("新的显示名", restored.entries[1].audio.title)
         assertEquals(25L * 60 * 60 * 1000, restored.positionMs)
         assertEquals("ALL", restored.repeatMode)
+        assertTrue(restored.restorePlaybackModes)
         assertTrue(restored.shuffleEnabled)
         assertEquals(listOf(1, 0), restored.shuffleOrder)
     }

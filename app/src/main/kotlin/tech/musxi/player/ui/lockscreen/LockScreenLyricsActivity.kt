@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
@@ -82,6 +83,7 @@ class LockScreenLyricsActivity : LockScreenLyricsHostActivity() {
 
     @Suppress("DEPRECATION")
     private fun configureEdgeToEdge() {
+        window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = AndroidColor.TRANSPARENT
         window.navigationBarColor = AndroidColor.TRANSPARENT
@@ -173,6 +175,11 @@ private fun LockScreenLyricsRoute(
         accentCurrent = settings.lyricsColorMode == LyricsColorMode.COVER,
         wallpaper = wallpaperLook,
         dark = dark,
+        layout = settings.lockScreenLyricsLayout,
+        lyricsAlignment = settings.lyricsAlignment,
+        lyricsMainFontWeight = settings.lyricsMainFontWeight,
+        lyricsTranslationFontWeight = settings.lyricsTranslationFontWeight,
+        lyricsInactiveBlur = settings.lyricsInactiveBlur,
     )
 }
 

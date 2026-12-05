@@ -157,6 +157,41 @@ class AppCueImportTest {
         assertTrue(File(temporary.root, "audio").listFiles().orEmpty().none { it.extension == "audio" || it.extension == "tmp" })
     }
 
+    @Test fun confirmedImportSurvivesClosingPreviewDuringCopy() = runBlocking {
+        preview()
+        documents.blockCopy = true
+        var result: Result<List<LocalAudioItem>>? = null
+        val job = repository.importCue(folder.id, cue, listOf(audio), repository.cuePreview.state.value.revision,
+            repository.state.value.organizationToken) { result = it }
+        try {
+            assertTrue(documents.entered.await(10, TimeUnit.SECONDS))
+            repository.cuePreview.clear()
+        } finally {
+            documents.release.countDown()
+        }
+        job.join()
+        assertEquals(2, result!!.getOrThrow().size)
+        assertNull(repository.cuePreview.state.value.preview)
+        assertEquals(2, store.read().items.size)
+    }
+
+    @Test fun artworkBatchCallbackCanStartTheNextBatchAfterProgressChanges() = runBlocking {
+        preview()
+        val items = commit().getOrThrow()
+        val version = repository.state.value.organizationToken
+        repository.saveProgress(folder.id, LocalAudioProgress(items.first().id, 5_000, false, 10)).join()
+        var next: Job? = null
+        var nextResult: Result<List<LocalAudioArtworkResult>>? = null
+        repository.fillArtwork(listOf(items.first().id), version) { first ->
+            first.getOrThrow()
+            next = repository.fillArtwork(listOf(items.last().id), repository.state.value.organizationToken) {
+                nextResult = it
+            }
+        }.join()
+        checkNotNull(next).join()
+        assertEquals(items.last().id, nextResult!!.getOrThrow().single().audioId)
+    }
+
     @Test fun savedQueueAndBookmarksUseTrackRelativePositions() = runBlocking {
         preview()
         val items = commit().getOrThrow()

@@ -11,6 +11,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import tech.musxi.core.settings.LockScreenLyricsLayout
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.player.ui.design.LockScreenSheet
 import tech.musxi.player.ui.design.lockScreenBilingual
@@ -43,6 +45,22 @@ class LockScreenSheetTest {
 
     @Test fun localDark() = capture("lockscreen_local_dark", ThemeMode.DARK, lockScreenLocal(), progress = 0.18f)
 
+    @Test fun stageLight() = capture(
+        "lockscreen_stage_light", ThemeMode.LIGHT, lockScreenBilingual(),
+        layout = LockScreenLyricsLayout.TOP_HEADER_STAGE,
+    )
+
+    @Test fun stageDark() = capture(
+        "lockscreen_stage_dark", ThemeMode.DARK, lockScreenBilingual(),
+        layout = LockScreenLyricsLayout.TOP_HEADER_STAGE,
+    )
+
+    @Test fun timedStartAlignedBlurDark() = capture(
+        "lockscreen_timed_start_blur_dark", ThemeMode.DARK, lockScreenTimed(),
+        lyricsAlignment = LyricsAlignment.START, lyricsMainFontWeight = 700,
+        lyricsTranslationFontWeight = 300, lyricsInactiveBlur = true,
+    )
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun capture(
         name: String,
@@ -50,10 +68,25 @@ class LockScreenSheetTest {
         ui: LockScreenUi,
         progress: Float = 0.44f,
         fontSize: LyricsFontSize = LyricsFontSize.MEDIUM,
+        layout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
+        lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
+        lyricsMainFontWeight: Int = 500,
+        lyricsTranslationFontWeight: Int = 400,
+        lyricsInactiveBlur: Boolean = false,
     ) {
         val out = File("build/design/$name.png")
         captureRoboImage(out.path, RoborazziOptions(taskType = RoborazziTaskType.Record)) {
-            LockScreenSheet(mode, ui, progress, fontSize)
+            LockScreenSheet(
+                mode = mode,
+                ui = ui,
+                progress = progress,
+                fontSize = fontSize,
+                layout = layout,
+                lyricsAlignment = lyricsAlignment,
+                lyricsMainFontWeight = lyricsMainFontWeight,
+                lyricsTranslationFontWeight = lyricsTranslationFontWeight,
+                lyricsInactiveBlur = lyricsInactiveBlur,
+            )
         }
         assertTrue("$name was not written", out.exists())
         val bitmap = BitmapFactory.decodeFile(out.path)

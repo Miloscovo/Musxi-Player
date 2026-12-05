@@ -89,6 +89,7 @@ class SqliteLocalAudioStore(
             // adds an optional CUE slice without changing existing whole-file rows. Version 6
             // splits organization and progress epochs while preserving the legacy counter.
             // Version 7 adds the per-file failure count from the last complete directory scan.
+            // Version 8 adds an explicit folder order while retaining legacy creation order.
             // Every statement is additive, so an upgraded library keeps all existing rows; the
             // steps always run in order, so a version-1 library reaches the current schema too.
             // Any other on-disk version must fail loudly instead of serving a library this build
@@ -101,6 +102,7 @@ class SqliteLocalAudioStore(
             if (oldVersion < 4) MIGRATION_4.forEach { db.execSQL(it) }
             if (oldVersion < 5) MIGRATION_5.forEach { db.execSQL(it) }
             if (oldVersion < 7) db.execSQL("ALTER TABLE directories ADD COLUMN last_refresh_failures INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion < 8) MIGRATION_8.forEach { db.execSQL(it) }
             if (oldVersion < 6) {
                 // Seed both epochs from the old counter, never reset an existing library.
                 val seed = currentRevision(db, LocalAudioError.STORAGE_FAILED)
@@ -150,7 +152,7 @@ class SqliteLocalAudioStore(
             organizationRevision = currentRevision(db, error, ORGANIZATION_REVISION_KEY),
             progressRevision = currentRevision(db, error, PROGRESS_REVISION_KEY),
             folders = db.rawQuery(
-                "SELECT id, name, continue_playback FROM folders ORDER BY created_at_ms, rowid",
+                "SELECT id, name, continue_playback FROM folders ORDER BY sort_position, rowid",
                 null,
             ).use { c -> buildList { while (c.moveToNext()) add(readFolder(c)) } },
             items = db.rawQuery(
@@ -199,6 +201,7 @@ class SqliteLocalAudioStore(
             put("name", folder.name)
             put("continue_playback", if (folder.continuePlayback) 1 else 0)
             put("created_at_ms", now())
+            put("sort_position", nextFolderPosition(db))
         })
         changed = true
         folder
@@ -217,6 +220,31 @@ class SqliteLocalAudioStore(
         write {
             requireFolder(id)
             db.update("folders", ContentValues().apply { put("continue_playback", if (enabled) 1 else 0) }, "id = ?", arrayOf(id))
+            changed = true
+        }
+    }
+
+    override fun moveFolder(id: String, toStart: Boolean) {
+        write {
+            requireFolder(id)
+            val current = db.rawQuery(
+                "SELECT id FROM folders ORDER BY sort_position, rowid",
+                null,
+            ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            val index = current.indexOf(id)
+            if (index == if (toStart) 0 else current.lastIndex) return@write
+            val reordered = current.toMutableList().apply {
+                removeAt(index)
+                add(if (toStart) 0 else size, id)
+            }
+            reordered.forEachIndexed { position, folderId ->
+                db.update(
+                    "folders",
+                    ContentValues().apply { put("sort_position", position) },
+                    "id = ?",
+                    arrayOf(folderId),
+                )
+            }
             changed = true
         }
     }
@@ -928,6 +956,7 @@ class SqliteLocalAudioStore(
                     put("name", folder.name)
                     put("continue_playback", if (folder.continuePlayback) 1 else 0)
                     put("created_at_ms", now())
+                    put("sort_position", nextFolderPosition(db))
                 })
                 addedFolders++
                 changed = true
@@ -1347,6 +1376,15 @@ class SqliteLocalAudioStore(
     private fun readFolder(c: Cursor): LocalAudioFolder =
         LocalAudioFolder(c.getString(0), c.getString(1), c.getInt(2) != 0)
 
+    private fun nextFolderPosition(db: SQLiteDatabase): Int {
+        val last = db.rawQuery("SELECT COALESCE(MAX(sort_position), -1) FROM folders", null).use { c ->
+            c.moveToFirst()
+            c.getInt(0)
+        }
+        if (last == Int.MAX_VALUE) throw LocalAudioFailure(LocalAudioError.STORAGE_FAILED)
+        return last + 1
+    }
+
     private fun readItem(c: Cursor): LocalAudioItem {
         val startUs = longOrNull(c, "segment_start_us")
         val endUs = longOrNull(c, "segment_end_us")
@@ -1608,7 +1646,7 @@ class SqliteLocalAudioStore(
 
     companion object {
         const val DB_NAME = "local-audio-v1.db"
-        private const val SCHEMA_VERSION = 7
+        private const val SCHEMA_VERSION = 8
         private const val REVISION_KEY = "revision"
         private const val ORGANIZATION_REVISION_KEY = "organization_revision"
         private const val PROGRESS_REVISION_KEY = "progress_revision"
@@ -1624,7 +1662,8 @@ class SqliteLocalAudioStore(
                 "id TEXT NOT NULL PRIMARY KEY, " +
                 "name TEXT NOT NULL, " +
                 "continue_playback INTEGER NOT NULL, " +
-                "created_at_ms INTEGER NOT NULL)"
+                "created_at_ms INTEGER NOT NULL, " +
+                "sort_position INTEGER NOT NULL DEFAULT 0)"
         private const val AUDIO_TABLE =
             "CREATE TABLE audio (" +
                 "id TEXT NOT NULL PRIMARY KEY, " +
@@ -1678,6 +1717,7 @@ class SqliteLocalAudioStore(
             "CREATE INDEX members_audio ON members(audio_id)",
             "CREATE INDEX members_order ON members(folder_id, position)",
             "CREATE INDEX bookmarks_audio ON bookmarks(audio_id)",
+            "CREATE INDEX folders_order ON folders(sort_position)",
         )
 
         /** Schema-2 directory tables; created by both [onCreate] and the version-1 upgrade. */
@@ -1737,6 +1777,19 @@ class SqliteLocalAudioStore(
             "ALTER TABLE audio ADD COLUMN segment_start_us INTEGER",
             "ALTER TABLE audio ADD COLUMN segment_end_us INTEGER",
             "ALTER TABLE audio ADD COLUMN segment_track_number INTEGER",
+        )
+
+        /**
+         * Schema 8. The correlated count assigns the old `created_at_ms, rowid` ordinal to every
+         * existing folder, so migration preserves the order visible before this column existed.
+         */
+        private val MIGRATION_8 = listOf(
+            "ALTER TABLE folders ADD COLUMN sort_position INTEGER NOT NULL DEFAULT 0",
+            "UPDATE folders SET sort_position = (" +
+                "SELECT COUNT(*) FROM folders AS earlier " +
+                "WHERE earlier.created_at_ms < folders.created_at_ms " +
+                "OR (earlier.created_at_ms = folders.created_at_ms AND earlier.rowid < folders.rowid))",
+            "CREATE INDEX folders_order ON folders(sort_position)",
         )
 
         /** A new database is created directly at the current version, never upgraded afterwards. */
