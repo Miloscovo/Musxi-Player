@@ -342,13 +342,18 @@ class LocalPlaybackServiceTest {
         val revision = queueSnapshot.value.revision
         val session = field("session") as MediaSession
         val looper = shadowOf(Looper.getMainLooper())
-        val deadline = System.nanoTime() + 5_000_000_000L
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20)
         val failureKey = MusxiPlaybackService.EXTRA_FAILURE_REASON
-        // ExoPlayer delivers the resolver error from its load thread to the service's main looper.
+        // ExoPlayer delivers the resolver error from its real load thread to the paused main looper.
+        // Give queued work a little virtual time without hitting the separate foreground deadline.
+        var ticks = 100
         while (session.sessionExtras.getString(failureKey) == null && System.nanoTime() < deadline) {
-            looper.idle()
+            if (ticks-- > 0) looper.idleFor(java.time.Duration.ofMillis(10)) else looper.idle()
             Thread.sleep(5)
         }
+        assertNotNull("Platform failure not published; resolver calls=${originalRequests.get()}, " +
+            "player error=${player.playerError?.errorCode}, playback wanted=${field("playbackWanted")}",
+            session.sessionExtras.getString(failureKey))
         fun assertOriginalStopped() {
             assertEquals(FailureReason.PLATFORM_RISK.name, session.sessionExtras.getString(failureKey))
             assertEquals(false, field("playbackWanted"))
