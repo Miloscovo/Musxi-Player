@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -86,6 +90,16 @@ class LocalAudioScreensTest {
         capture("local_audio_home_dark")
     }
 
+    @Test fun homeMenuTargetLight() {
+        show { LocalAudioHome(home, {}, {}, {}, {}, {}, menuFolderId = "a") }
+        capture("local_audio_home_target_light")
+    }
+
+    @Test fun homeMenuTargetDark() {
+        show(ThemeMode.DARK) { LocalAudioHome(home, {}, {}, {}, {}, {}, menuFolderId = "a") }
+        capture("local_audio_home_target_dark")
+    }
+
     @Test fun homeEmpty() {
         show { LocalAudioHome(LocalHomeUi(), {}, {}, {}, {}, {}) }
         compose.onNodeWithText("还没有本地音频").assertExists()
@@ -134,5 +148,19 @@ class LocalAudioScreensTest {
         }
         compose.onNodeWithText("添加音频").assertExists()
         capture("local_audio_folder_empty")
+    }
+
+    @Test fun homeMoreButtonMeets48dpTouchTarget() {
+        show { LocalAudioHome(home, {}, {}, {}, {}, {}) }
+        compose.onNodeWithContentDescription("文件夹操作：睡前音声")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test fun folderMoreButtonMeets48dpTouchTarget() {
+        show { LocalFolderPage(page, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}) }
+        compose.onAllNodesWithContentDescription("更多操作")[0]
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
     }
 }

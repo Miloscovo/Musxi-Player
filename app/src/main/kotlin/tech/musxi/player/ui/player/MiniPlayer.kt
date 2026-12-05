@@ -1,8 +1,11 @@
 package tech.musxi.player.ui.player
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +27,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,10 +41,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,8 +55,13 @@ import androidx.compose.ui.unit.sp
 import tech.musxi.core.account.Platform
 import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.ProgressArc
+import tech.musxi.player.ui.components.RowSpec
+import tech.musxi.player.ui.components.TactileIconButton
+import tech.musxi.player.ui.components.expandedTouchSlot
+import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.displayName
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.rememberReducedMotion
 
 /**
  * Heights of the mini row's two text lines (sp, so they grow with the font size). Each Text is
@@ -62,8 +74,8 @@ private val MiniSubtitleBox = 14.sp
 /** CJK ink sits low in its line box; measured on the sheet, this lifts the block back to the cover's centre. */
 private val MiniTextLift = 1.dp
 
-/** The filled part of the linear styles; tests read its width. */
-internal const val MiniProgressFillTag = "mini-progress-fill"
+/** The pill tag is no longer needed; kept internal test helper tag only if unused. */
+private val RingStrokeWidth = 2.5.dp
 
 /**
  * Everything the bar shows. `subtitle` is one line with a strict priority order, because the bar
@@ -132,7 +144,7 @@ internal fun subtitleOf(state: tech.musxi.playback.PlaybackState): String {
         // Names the reason when the service reported one; "check the network" was wrong for most.
         // A local file says what is wrong with the file, never a platform or account reason.
         state.failure != null || state.error != null ->
-            if (local) localAudioErrorText(state.localError) else playbackFailedText(state.failureReason?.reason)
+            if (local) localAudioErrorText(state.localError, state.localRecovery) else playbackFailedText(state.failureReason?.reason)
         state.ended -> "已播完"
         else -> null
     }
@@ -152,21 +164,14 @@ internal fun swappedSourceOf(state: tech.musxi.playback.PlaybackState): Platform
 }
 
 /**
- * How progress is shown inside the card.
- *
- * The linear band was the first attempt and it is the reason the card got fat: reserving 12dp for a
- * 2dp rule forced the height up to 72dp, and the rule itself read as a divider drawn across the
- * content rather than as progress.
+ * Target height of the mini player row, growing smoothly with system font scaling so large-font text
+ * keeps top/bottom breathing room instead of clipping against the card.
  */
-enum class ProgressStyle {
-    /** 2dp rule in its own reserved band at the bottom. Needs 72dp; the most conventional. */
-    BAND,
-
-    /** Ring wrapped around the play button. No rule at all, so the card can stay at 64dp. */
-    RING,
-
-    /** 2dp rule flush with the card's bottom edge, clipped by the corner; reads as "filling up". */
-    FLUSH,
+@Composable
+internal fun miniRowHeight(): Dp {
+    val text = with(LocalDensity.current) { MiniTitleBox.toDp() + MiniSubtitleBox.toDp() }
+    val content = maxOf(MiniCoverSize, text)
+    return maxOf(MiniRowHeight, content + 16.dp)
 }
 
 /**
@@ -180,7 +185,6 @@ fun MiniPlayer(
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    style: ProgressStyle = ProgressStyle.RING,
     shape: Shape = MaterialTheme.shapes.large,
     /**
      * Tonal, not solid accent. With a ring around the button, a solid accent fill put two accent
@@ -211,18 +215,18 @@ fun MiniPlayer(
     if (onRowRecompose != null) SideEffect(onRowRecompose)
     val progress: () -> Float = liveProgress ?: { ui.progress }
     val cs = MaterialTheme.colorScheme
-    val band = style == ProgressStyle.BAND
+    val minRowHeight = miniRowHeight()
     Box(
-        Modifier.fillMaxWidth().height(if (band) 72.dp else MiniRowHeight)
+        Modifier.fillMaxWidth().heightIn(min = minRowHeight)
             .then(if (embedded) Modifier else Modifier.clip(shape).background(cs.surfaceContainerHigh))
-            .clickable(onClick = onExpand),
+            .clickable(onClickLabel = "展开播放页", onClick = onExpand),
     ) {
         Row(
-            // The band style reserves its own strip; without that the cover used to end exactly on
-            // the rule (measured: cover bottom y≈1411.5, rule 1412–1415).
-            Modifier.fillMaxSize().padding(
-                start = MiniCoverStart, end = 8.dp,
-                bottom = if (band) 12.dp else 0.dp,
+            Modifier.fillMaxWidth().heightIn(min = minRowHeight).padding(
+                start = MiniCoverStart,
+                end = 8.dp,
+                top = 8.dp,
+                bottom = 8.dp,
             ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -261,21 +265,7 @@ fun MiniPlayer(
                 )
             }
             Spacer(Modifier.width(4.dp))
-            MiniControls(ui, progress, style, tonalButton, onPlayPause, onPrevious, onNext, compact)
-        }
-        when (style) {
-            ProgressStyle.BAND -> MiniProgress(
-                progress,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            )
-            // Flush with the edge: the corner clip shapes the line into the card itself, so it
-            // reads as the card filling rather than as a rule sitting on top of it.
-            ProgressStyle.FLUSH -> MiniProgress(
-                progress,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                inset = 0.dp,
-            )
-            ProgressStyle.RING -> Unit
+            MiniControls(ui, progress, tonalButton, onPlayPause, onPrevious, onNext, compact)
         }
     }
 }
@@ -284,7 +274,6 @@ fun MiniPlayer(
 private fun MiniControls(
     ui: MiniPlayerUi,
     progress: () -> Float,
-    style: ProgressStyle,
     tonalButton: Boolean,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -297,39 +286,75 @@ private fun MiniControls(
     val buttonColor = if (tonalButton) cs.primaryContainer else cs.primary
     val iconColor = if (tonalButton) cs.onPrimaryContainer else cs.onPrimary
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!compact) IconButton(onClick = onPrevious, enabled = ui.hasPrevious, modifier = Modifier.size(32.dp)) {
+        if (!compact) TactileIconButton(
+            onClick = onPrevious,
+            contentDescription = "上一首",
+            enabled = ui.hasPrevious,
+            modifier = Modifier.expandedTouchSlot(RowSpec.miniSideButton),
+        ) {
             Icon(
-                Icons.Outlined.SkipPrevious, "上一首",
+                Icons.Outlined.SkipPrevious, null,
                 tint = if (ui.hasPrevious) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.38f),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(RowSpec.actionGlyph),
             )
         }
-        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-            // The ring lives outside the button so the accent never fights the button's own fill.
-            if (style == ProgressStyle.RING) RingProgress(progress)
+        val playLabel = if (ui.playing) "暂停" else "播放"
+        val playState = if (ui.playing) "正在播放" else "已暂停"
+        val reduced = rememberReducedMotion()
+        val playSource = remember { MutableInteractionSource() }
+        val playPressed by playSource.collectIsPressedAsState()
+        val playScale by animateFloatAsState(
+            targetValue = if (playPressed && !reduced) Motion.Scale.MiniPlayPress else 1f,
+            animationSpec = Motion.Heart.press(),
+            label = "miniPlayScale",
+        )
+        Box(
+            Modifier.expandedTouchSlot(RowSpec.action)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = playSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onPlayPause,
+                )
+                .semantics {
+                    contentDescription = playLabel
+                    stateDescription = playState
+                },
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).background(buttonColor)
-                    .clickable(onClick = onPlayPause)
-                    .semantics { contentDescription = if (ui.playing) "暂停" else "播放" },
+                Modifier.size(RowSpec.action).graphicsLayer { scaleX = playScale; scaleY = playScale },
                 contentAlignment = Alignment.Center,
             ) {
-                // A static arc, never a spinner: an indeterminate indicator never idles and hangs
-                // the screenshot tests (see ProgressArc's doc).
-                if (ui.buffering) {
-                    ProgressArc(modifier = Modifier.size(15.dp), color = iconColor)
-                } else {
-                    Icon(
-                        if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        null, tint = iconColor, modifier = Modifier.size(20.dp),
-                    )
+                RingProgress(progress)
+                Box(
+                    Modifier.size(RowSpec.pillHeight).clip(CircleShape).background(buttonColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // A static arc, never a spinner: an indeterminate indicator never idles and hangs
+                    // the screenshot tests (see ProgressArc's doc).
+                    if (ui.buffering) {
+                        ProgressArc(modifier = Modifier.size(15.dp), color = iconColor)
+                    } else {
+                        Icon(
+                            if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            null, tint = iconColor, modifier = Modifier.size(RowSpec.actionGlyph),
+                        )
+                    }
                 }
             }
         }
-        if (!compact) IconButton(onClick = onNext, enabled = ui.hasNext, modifier = Modifier.size(32.dp)) {
+        if (!compact) TactileIconButton(
+            onClick = onNext,
+            contentDescription = "下一首",
+            enabled = ui.hasNext,
+            modifier = Modifier.expandedTouchSlot(RowSpec.miniSideButton),
+        ) {
             Icon(
-                Icons.Outlined.SkipNext, "下一首",
+                Icons.Outlined.SkipNext, null,
                 tint = if (ui.hasNext) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.38f),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(RowSpec.actionGlyph),
             )
         }
     }
@@ -368,26 +393,5 @@ private fun RingProgress(progress: () -> Float) {
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
         }
-    }
-}
-
-/**
- * Linear progress. Two layers so the unplayed part still reads as a track rather than as empty card.
- */
-@Composable
-private fun MiniProgress(progress: () -> Float, modifier: Modifier = Modifier, inset: Dp = 16.dp) {
-    val cs = MaterialTheme.colorScheme
-    // Read in this leaf only, so a tick recomposes the rule and not the row around it.
-    val fraction = progress().coerceIn(0f, 1f)
-    val accent = nowPlayingAccent()
-    Box(modifier.fillMaxWidth().padding(horizontal = inset).height(2.dp)) {
-        Box(
-            Modifier.fillMaxWidth().height(2.dp).clip(CircleShape)
-                .background(cs.onSurface.copy(alpha = 0.10f)),
-        )
-        Box(
-            Modifier.fillMaxWidth(fraction).height(2.dp).clip(CircleShape)
-                .background(accent).testTag(MiniProgressFillTag),
-        )
     }
 }

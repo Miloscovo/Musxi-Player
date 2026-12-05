@@ -1,5 +1,6 @@
-﻿package tech.musxi.player.ui.player
+package tech.musxi.player.ui.player
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,20 +31,35 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,23 +67,28 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.IntSize
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.withFrameMillis
-import androidx.compose.ui.text.TextLayoutResult
+import tech.musxi.core.lyrics.LyricLine
 import tech.musxi.core.lyrics.LyricWordPosition
 import tech.musxi.core.lyrics.LyricsWordTimeline
-import tech.musxi.core.lyrics.LyricLine
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.rememberReducedMotion
 
 /**
  * The lyrics block: the one thing on the player page that can replace the cover.
@@ -108,27 +129,43 @@ fun LyricsBlock(
     readOnly: Boolean = false,
     /** Scales every lyric size on top of [fontSize]; the lock screen reads from further away. */
     sizeScale: Float = 1f,
+    alignment: LyricsAlignment = LyricsAlignment.CENTER,
+    mainFontWeight: Int = 500,
+    translationFontWeight: Int = 400,
+    inactiveBlur: Boolean = false,
+    anchorFraction: Float = 0.5f,
+    horizontalPadding: Dp = 20.dp,
 ) {
     val sizes = lyricsTextSizes(fontSize).scaledBy(sizeScale)
+    val timedSizes = sizes.copy(
+        line = sizes.line * 1.06f,
+        lineHeight = sizes.lineHeight * 1.06f,
+    )
     Box(modifier) {
         when (ui.phase) {
-            LyricsPhase.LOADING -> Skeleton(Modifier.align(Alignment.Center))
+            LyricsPhase.LOADING -> Skeleton(Modifier.align(Alignment.Center), horizontalPadding = horizontalPadding)
             LyricsPhase.TIMED -> TimedLyrics(
                 ui = ui,
                 accentCurrent = accentCurrent,
-                sizes = sizes,
+                sizes = timedSizes,
                 playhead = playhead,
                 onSeekLine = onSeekLine,
                 onUserScroll = onUserScroll,
                 readOnly = readOnly,
+                alignment = alignment,
+                mainFontWeight = mainFontWeight,
+                translationFontWeight = translationFontWeight,
+                inactiveBlur = inactiveBlur,
+                anchorFraction = anchorFraction,
+                horizontalPadding = horizontalPadding,
             )
-            LyricsPhase.PLAIN -> PlainLyrics(ui, sizes)
-            LyricsPhase.EMPTY -> EmptyLyrics(Modifier.align(Alignment.Center))
+            LyricsPhase.PLAIN -> PlainLyrics(ui, sizes, alignment, horizontalPadding)
+            LyricsPhase.EMPTY -> EmptyLyrics(Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding))
             LyricsPhase.ERROR -> FailedLyrics(
                 ui.errorKind,
                 onRetry,
                 onRelogin,
-                Modifier.align(Alignment.Center),
+                Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
             )
         }
 
@@ -166,6 +203,15 @@ private fun ReturnToCurrent(onClick: () -> Unit, modifier: Modifier = Modifier) 
     )
 }
 
+private data class ScrollLayoutConfig(
+    val viewportSize: IntSize,
+    val showsText: Boolean,
+    val sizes: LyricsTextSizes,
+    val densityScale: Float,
+    val anchorFraction: Float,
+    val alignment: LyricsAlignment,
+)
+
 @Composable
 private fun TimedLyrics(
     ui: LyricsUi,
@@ -175,17 +221,28 @@ private fun TimedLyrics(
     onSeekLine: (Long) -> Unit,
     onUserScroll: () -> Unit,
     readOnly: Boolean = false,
+    alignment: LyricsAlignment = LyricsAlignment.CENTER,
+    mainFontWeight: Int = 500,
+    translationFontWeight: Int = 400,
+    inactiveBlur: Boolean = false,
+    anchorFraction: Float = 0.5f,
+    horizontalPadding: Dp = 20.dp,
 ) {
     Box(Modifier.fillMaxSize()) {
         val listState = rememberLazyListState()
         val density = LocalDensity.current
+        val reducedMotion = rememberReducedMotion()
+        val latestUserScroll by rememberUpdatedState(onUserScroll)
         var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-        // A group can be one line, bilingual, or several wrapped lines. Follow its measured centre,
+        var lastScrolledDoc by remember { mutableStateOf<List<LyricLine>?>(null) }
+        var lastScrolledIndex by remember { mutableIntStateOf(-1) }
+        var lastLayoutConfig by remember { mutableStateOf<ScrollLayoutConfig?>(null) }
+        // A group can be one line, bilingual, or several wrapped lines. Follow its measured anchor,
         // not its top. No extra end padding: at either boundary the content itself stops the scroll.
         // Short documents do not scroll at all; Arrangement.Center balances the whole document.
         LaunchedEffect(
             ui.activeIndex, ui.isFollowing, ui.lines, ui.translation.showsText,
-            viewportSize, density, sizes,
+            viewportSize, density, sizes, anchorFraction, alignment, reducedMotion,
         ) {
             // Before the first timestamp (including a new song), show the document's beginning.
             val index = ui.activeIndex.coerceAtLeast(0)
@@ -196,14 +253,41 @@ private fun TimedLyrics(
             snapshotFlow { listState.layoutInfo }.first {
                 it.viewportSize == viewportSize && it.totalItemsCount == ui.lines.size
             }
+            val clampedAnchor = anchorFraction.coerceIn(0.25f, 0.65f)
+            val currentConfig = ScrollLayoutConfig(
+                viewportSize = viewportSize,
+                showsText = ui.translation.showsText,
+                sizes = sizes,
+                densityScale = density.density * density.fontScale,
+                anchorFraction = clampedAnchor,
+                alignment = alignment,
+            )
+            val sameDoc = lastScrolledDoc === ui.lines
+            val sameLayout = lastLayoutConfig == currentConfig
+            val shouldAnimate = sameDoc && sameLayout &&
+                lastScrolledIndex >= 0 && lastScrolledIndex != index && !reducedMotion
+
             // Realise an offscreen row before measuring it. scrollToItem remeasures synchronously,
             // so both placements complete together without exposing an intermediate frame.
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-                listState.scrollToItem(index, -viewportHeight / 2)
+                val initialOffset = -(viewportHeight * clampedAnchor).roundToInt()
+                if (shouldAnimate) {
+                    listState.animateScrollToItem(index, initialOffset)
+                } else {
+                    listState.scrollToItem(index, initialOffset)
+                }
             }
             val row = snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } }
                 .first { it != null } ?: return@LaunchedEffect
-            listState.scrollToItem(index, (row.size - viewportHeight) / 2)
+            val targetOffset = ((row.size / 2f) - viewportHeight * clampedAnchor).roundToInt()
+            lastScrolledDoc = ui.lines
+            lastScrolledIndex = index
+            lastLayoutConfig = currentConfig
+            if (shouldAnimate) {
+                listState.animateScrollToItem(index, targetOffset)
+            } else {
+                listState.scrollToItem(index, targetOffset)
+            }
         }
         LazyColumn(
             state = listState,
@@ -223,15 +307,24 @@ private fun TimedLyrics(
                 }
                 .drawWithContent {
                     drawContent()
+                    if (size.height <= 0f) return@drawWithContent
                     // A short document has no hidden context. Do not fade its first/last lines,
                     // or erase the boundary line after following reaches the beginning or end.
+                    val topFadePx = minOf(40.dp.toPx(), size.height * 0.20f)
+                    val bottomFadePx = minOf(56.dp.toPx(), size.height * 0.24f)
+                    val topStop = (topFadePx / size.height).coerceIn(0.01f, 0.24f)
+                    val bottomStop = (1f - bottomFadePx / size.height).coerceIn(0.76f, 0.99f)
                     val topAlpha = if (listState.canScrollBackward) 0f else 1f
                     val bottomAlpha = if (listState.canScrollForward) 0f else 1f
+                    val topMidAlpha = if (topAlpha == 0f) 0.55f else 1f
+                    val bottomMidAlpha = if (bottomAlpha == 0f) 0.55f else 1f
                     drawRect(
                         brush = Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = topAlpha),
-                            0.10f to Color.Black,
-                            0.90f to Color.Black,
+                            (topStop * 0.45f) to Color.Black.copy(alpha = topMidAlpha),
+                            topStop to Color.Black,
+                            bottomStop to Color.Black,
+                            (1f - (1f - bottomStop) * 0.45f) to Color.Black.copy(alpha = bottomMidAlpha),
                             1f to Color.Black.copy(alpha = bottomAlpha),
                         ),
                         blendMode = BlendMode.DstIn,
@@ -244,20 +337,27 @@ private fun TimedLyrics(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.any { it.pressed && it.positionChange() != Offset.Zero }) {
-                            onUserScroll()
+                            latestUserScroll()
                         }
                     }
                 }
             },
             verticalArrangement = Arrangement.Center,
         ) {
-            itemsIndexed(ui.lines) { index, line ->
+            // No key: the default (the position) is the right identity here, since two lines may
+            // share a time and a text. The content type lets a scrolled-in row reuse a row of its
+            // own kind (audit M4): blank gaps and interludes are not laid out like text lines.
+            itemsIndexed(
+                ui.lines,
+                contentType = { _, line -> if (line.text.isBlank()) "gap" else "line" },
+            ) { index, line ->
                 LyricRow(
                     line = line,
                     translation = ui.translationOf(line),
                     nextTimeMs = ui.lines.getOrNull(index + 1)?.timeMs,
                     active = index == ui.activeIndex,
                     accentCurrent = accentCurrent,
+                    browsing = ui.browsing,
                     sizes = sizes,
                     // Only the current line sweeps; the rest keep their whole-line colour.
                     playhead = if (index == ui.activeIndex) playhead else null,
@@ -266,6 +366,11 @@ private fun TimedLyrics(
                     // a mask has to be a colour, and the backdrop is a gradient, so any mask colour
                     // shows up as a rectangle of the wrong shade.
                     distance = if (ui.activeIndex < 0) 9 else index - ui.activeIndex,
+                    alignment = alignment,
+                    mainFontWeight = mainFontWeight,
+                    translationFontWeight = translationFontWeight,
+                    inactiveBlur = inactiveBlur,
+                    horizontalPadding = horizontalPadding,
                     onSeek = if (readOnly) null else ({ onSeekLine(line.timeMs) }),
                 )
             }
@@ -293,10 +398,16 @@ private fun LyricRow(
     nextTimeMs: Long?,
     active: Boolean,
     accentCurrent: Boolean,
+    browsing: Boolean,
     sizes: LyricsTextSizes,
     playhead: LyricsPlayhead?,
     offsetMs: Long,
     distance: Int,
+    alignment: LyricsAlignment,
+    mainFontWeight: Int,
+    translationFontWeight: Int,
+    inactiveBlur: Boolean,
+    horizontalPadding: Dp,
     /** Null on a read-only block: the row is then not a button at all. */
     onSeek: (() -> Unit)?,
 ) {
@@ -316,27 +427,65 @@ private fun LyricRow(
     // The current line's translation is part of "now singing", not part of the context: at 0.7 it sat
     // at the same weight as the next line's original and the eye filed it away with the background.
     val translationColor = if (active) {
-        cs.onSurfaceVariant.copy(alpha = 0.78f)
+        cs.onSurfaceVariant.copy(alpha = 0.80f)
     } else {
-        cs.onSurfaceVariant.copy(alpha = maxOf(0.45f, fadeOf(distance)))
+        cs.onSurfaceVariant.copy(alpha = maxOf(0.28f, fadeOf(distance) * 0.82f))
     }
     val scale by animateFloatAsState(
-        targetValue = if (active) 1.12f else 1f,
+        targetValue = if (active) 1f else Motion.Scale.InactiveLyric,
         animationSpec = Motion.enter(),
         label = "lyric-scale",
     )
+    val columnAlignment = when (alignment) {
+        LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+        LyricsAlignment.START -> Alignment.Start
+    }
+    val textAlign = when (alignment) {
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.START -> TextAlign.Start
+    }
+    val scaleOrigin = when (alignment) {
+        LyricsAlignment.CENTER -> TransformOrigin.Center
+        LyricsAlignment.START -> TransformOrigin(0f, 0.5f)
+    }
+    val blurRadius = if (inactiveBlur && !active && !browsing && Build.VERSION.SDK_INT >= 31) {
+        when (kotlin.math.abs(distance)) {
+            0 -> 0.dp
+            1 -> 0.8.dp
+            2 -> 1.6.dp
+            else -> 2.4.dp
+        }
+    } else {
+        0.dp
+    }
+    val scaleModifier = Modifier.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        transformOrigin = scaleOrigin
+    }
+    val endPadding = if (alignment == LyricsAlignment.START) horizontalPadding + 12.dp else horizontalPadding
+    val rowVerticalPadding = if (interlude) 5.dp else 10.dp
     Box(
         Modifier.fillMaxWidth()
-            .then(if (onSeek != null) Modifier.clickable(onClick = onSeek) else Modifier)
+            .then(if (onSeek != null) Modifier.clickable(onClickLabel = "跳到这一句", onClick = onSeek) else Modifier)
             // The marker's ink is only 10dp tall against a text line's ~12dp, so a full text row's
-            // padding would leave it floating in its own band. Four dp instead of eight keeps the
+            // padding would leave it floating in its own band. Five dp instead of ten keeps the
             // gap above and below it within a couple of dp of a normal line.
-            .padding(horizontal = 20.dp, vertical = if (interlude) 4.dp else 8.dp),
+            .padding(
+                start = horizontalPadding,
+                end = endPadding,
+                top = rowVerticalPadding,
+                bottom = rowVerticalPadding,
+            ),
     ) {
-        // fillMaxWidth + horizontalAlignment is what actually centres the line: a Text without a
+        // fillMaxWidth + horizontalAlignment is what actually aligns the line: a Text without a
         // full width is only as wide as its glyphs, so `textAlign = Center` had nothing to centre
         // it in and every non-active line hugged the left edge.
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius, BlurredEdgeTreatment.Unbounded) else Modifier),
+            horizontalAlignment = columnAlignment,
+        ) {
             if (interlude) {
                 // Three dots rather than a "♪" glyph: the character's ink is a fraction of its em
                 // box (measured 5x8.5dp at 16sp) and read as a smudge. The dots are drawn at a
@@ -345,7 +494,13 @@ private fun LyricRow(
             } else {
                 // Emphasis belongs to the active row, regardless of script, translation data or
                 // whether translations are visible.
-                val style = if (active) lyricStyle(sizes).copy(fontWeight = FontWeight.SemiBold) else lyricStyle(sizes)
+                val style = if (active) {
+                    lyricStyle(sizes, mainFontWeight).copy(
+                        fontWeight = FontWeight((mainFontWeight + 100).coerceIn(100, 900)),
+                    )
+                } else {
+                    lyricStyle(sizes, mainFontWeight)
+                }
                 if (active && playhead != null && line.words.isNotEmpty()) {
                     SweptLine(
                         line = line,
@@ -356,25 +511,26 @@ private fun LyricRow(
                         waitingColor = currentColor.copy(alpha = currentColor.alpha * 0.42f),
                         playhead = playhead,
                         offsetMs = offsetMs,
-                        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+                        textAlign = textAlign,
+                        modifier = scaleModifier,
                     )
                 } else {
                     Text(
                         line.text,
-                        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+                        modifier = scaleModifier,
                         style = style,
                         color = textColor,
-                        textAlign = TextAlign.Center,
+                        textAlign = textAlign,
                     )
                 }
             }
             if (translation != null) {
                 Text(
                     translation,
-                    modifier = Modifier.padding(top = 3.dp),
-                    style = translationStyle(sizes),
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = translationStyle(sizes, translationFontWeight),
                     color = translationColor,
-                    textAlign = TextAlign.Center,
+                    textAlign = textAlign,
                 )
             }
         }
@@ -401,9 +557,13 @@ private fun SweptLine(
     waitingColor: Color,
     playhead: LyricsPlayhead,
     offsetMs: Long,
+    textAlign: TextAlign,
     modifier: Modifier = Modifier,
 ) {
     var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
+    // Each word's width on each row, measured once per layout instead of on every frame of the
+    // sweep (audit M4): the draw block used to build a list of row widths for every frame.
+    val wordRows = remember(layout, line) { layout?.let { wordRowWidths(it, line) } }
     // The position the sweep draws. Advanced every frame only while the song plays; a paused or
     // seeked song gets one update per playback report, so a still page does not redraw.
     var shownMs by remember { mutableLongStateOf(playhead.positionNow()) }
@@ -411,44 +571,180 @@ private fun SweptLine(
         shownMs = playhead.positionNow()
         while (playhead.playing) withFrameMillis { shownMs = playhead.positionNow() }
     }
-    val feather = with(LocalDensity.current) { 14.dp.toPx() }
+    val density = LocalDensity.current
+    val minFeatherPx = with(density) { 10.dp.toPx() }
+    val maxFeatherPx = with(density) { 22.dp.toPx() }
+    val defaultFeatherPx = with(density) { 14.dp.toPx() }
+    val maxLiftPx = with(density) { 1.5.dp.toPx() }
+    val glowPadXPx = with(density) { 4.dp.toPx() }
+    val topHeadroom = 2.dp
+    val headroomPx = with(density) { topHeadroom.toPx() }
+    val clipPath = remember { Path() }
+    val activeSegments = remember { mutableListOf<Rect>() }
+    val activeSegmentRows = remember { mutableListOf<Int>() }
     Text(
         line.text,
         modifier = modifier
+            .drawBehind {
+                val result = layout ?: return@drawBehind
+                val widths = wordRows ?: return@drawBehind
+                val position = LyricsWordTimeline.sample(line.words, shownMs - offsetMs)
+                if (position.index !in line.words.indices) return@drawBehind
+                val word = line.words[position.index]
+                if (word.endTimeMs - word.startTimeMs < 700L) return@drawBehind
+                val rows = widths.getOrNull(position.index)?.takeIf { it.lastRow >= it.firstRow }
+                    ?: return@drawBehind
+                val bell = sin(PI * position.progress.coerceIn(0f, 1f)).toFloat()
+                val glowAlpha = 0.16f * bell
+                if (glowAlpha <= 0.005f) return@drawBehind
+                val liftPx = maxLiftPx * bell
+                for (row in rows.firstRow..rows.lastRow) {
+                    if (row !in 0 until result.lineCount) continue
+                    val rowStartOffset = maxOf(word.textStart, result.getLineStart(row))
+                    val rowEndOffset = minOf(word.textEnd, result.getLineEnd(row, visibleEnd = true))
+                    if (rowEndOffset <= rowStartOffset) continue
+                    val segFrom = result.getBoundingBox(rowStartOffset).left
+                    val segTo = result.getBoundingBox(rowEndOffset - 1).right
+                    if (segTo <= segFrom) continue
+                    val segTop = result.getLineTop(row) + headroomPx - liftPx
+                    val segBottom = result.getLineBottom(row) + headroomPx - liftPx
+                    val glowLeft = (segFrom - glowPadXPx).coerceAtLeast(0f)
+                    val glowRight = (segTo + glowPadXPx).coerceAtMost(size.width)
+                    val segHeight = (segBottom - segTop).coerceAtLeast(1f)
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            0.5f to sungColor.copy(alpha = glowAlpha),
+                            1f to Color.Transparent,
+                            startX = glowLeft,
+                            endX = glowRight,
+                        ),
+                        topLeft = Offset(glowLeft, segTop),
+                        size = Size((glowRight - glowLeft).coerceAtLeast(1f), segHeight),
+                        cornerRadius = CornerRadius(segHeight / 2f, segHeight / 2f),
+                    )
+                }
+            }
             // The glyphs are drawn once in white and then coloured in place (SrcIn), which needs a
             // layer of their own so the colour does not reach the page behind.
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
-                drawContent()
-                val result = layout ?: return@drawWithContent
+                val result = layout
+                val widths = wordRows
+                if (result == null || widths == null) {
+                    drawContent()
+                    return@drawWithContent
+                }
                 val position = LyricsWordTimeline.sample(line.words, shownMs - offsetMs)
+                val bell = if (position.index in line.words.indices) {
+                    sin(PI * position.progress.coerceIn(0f, 1f)).toFloat()
+                } else {
+                    0f
+                }
+                val liftPx = maxLiftPx * bell
+                activeSegments.clear()
+                activeSegmentRows.clear()
+                if (liftPx > 0.1f && position.index in line.words.indices) {
+                    val word = line.words[position.index]
+                    val rows = widths.getOrNull(position.index)?.takeIf { it.lastRow >= it.firstRow }
+                    if (rows != null) {
+                        for (row in rows.firstRow..rows.lastRow) {
+                            if (row !in 0 until result.lineCount) continue
+                            val rowStartOffset = maxOf(word.textStart, result.getLineStart(row))
+                            val rowEndOffset = minOf(word.textEnd, result.getLineEnd(row, visibleEnd = true))
+                            if (rowEndOffset <= rowStartOffset) continue
+                            val segFrom = result.getBoundingBox(rowStartOffset).left
+                            val segTo = result.getBoundingBox(rowEndOffset - 1).right
+                            if (segTo > segFrom) {
+                                activeSegments += Rect(
+                                    left = segFrom,
+                                    top = result.getLineTop(row) + headroomPx,
+                                    right = segTo,
+                                    bottom = result.getLineBottom(row) + headroomPx,
+                                )
+                                activeSegmentRows += row
+                            }
+                        }
+                    }
+                }
+                if (activeSegments.isNotEmpty()) {
+                    clipPath.reset()
+                    for (i in activeSegments.indices) clipPath.addRect(activeSegments[i])
+                    clipPath(clipPath, ClipOp.Difference) {
+                        this@drawWithContent.drawContent()
+                    }
+                    for (i in activeSegments.indices) {
+                        val seg = activeSegments[i]
+                        clipRect(
+                            left = seg.left,
+                            top = (seg.top - liftPx).coerceAtLeast(0f),
+                            right = seg.right,
+                            bottom = seg.bottom,
+                        ) {
+                            translate(top = -liftPx) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    }
+                } else {
+                    drawContent()
+                }
+
+                val activeWordWidth = widths.getOrNull(position.index)
+                    ?.takeIf { it.lastRow >= it.firstRow }
+                    ?.total
+                val adaptiveFeather = if (activeWordWidth != null) {
+                    (activeWordWidth * 0.45f).coerceIn(minFeatherPx, maxFeatherPx)
+                } else {
+                    defaultFeatherPx
+                }
+
                 for (row in 0 until result.lineCount) {
                     val left = result.getLineLeft(row)
                     val right = result.getLineRight(row)
                     val width = (right - left).coerceAtLeast(1f)
-                    val edge = (sweepEdgeOnRow(result, line, position, row, left, right) - left) / width
-                    val half = feather / 2f / width
+                    val edge = (sweepEdgeOnRow(result, line, position, row, left, right, widths) - left) / width
+                    val half = adaptiveFeather / 2f / width
                     // The first and last rows reach the layer's edges, so no glyph is left uncoloured.
-                    val top = if (row == 0) 0f else result.getLineTop(row)
-                    val bottom = if (row == result.lineCount - 1) size.height else result.getLineBottom(row)
+                    val top = if (row == 0) 0f else result.getLineTop(row) + headroomPx
+                    val bottom = if (row == result.lineCount - 1) size.height else result.getLineBottom(row) + headroomPx
+                    val rowBrush = Brush.horizontalGradient(
+                        0f to sungColor,
+                        (edge - half).coerceIn(0f, 1f) to sungColor,
+                        (edge + half).coerceIn(0f, 1f) to waitingColor,
+                        1f to waitingColor,
+                        startX = left,
+                        endX = right,
+                    )
                     drawRect(
-                        brush = Brush.horizontalGradient(
-                            0f to sungColor,
-                            (edge - half).coerceIn(0f, 1f) to sungColor,
-                            (edge + half).coerceIn(0f, 1f) to waitingColor,
-                            1f to waitingColor,
-                            startX = left,
-                            endX = right,
-                        ),
+                        brush = rowBrush,
                         topLeft = Offset(0f, top),
-                        size = Size(size.width, bottom - top),
+                        size = Size(size.width, (bottom - top).coerceAtLeast(1f)),
                         blendMode = BlendMode.SrcIn,
                     )
+                    if (row > 0 && liftPx > 0.1f) {
+                        for (i in activeSegmentRows.indices) {
+                            if (activeSegmentRows[i] == row) {
+                                val seg = activeSegments[i]
+                                val liftedTop = (seg.top - liftPx).coerceAtLeast(0f)
+                                val liftedBand = (seg.top - liftedTop).coerceAtLeast(0f)
+                                if (liftedBand > 0f) {
+                                    drawRect(
+                                        brush = rowBrush,
+                                        topLeft = Offset(seg.left, liftedTop),
+                                        size = Size((seg.right - seg.left).coerceAtLeast(1f), liftedBand),
+                                        blendMode = BlendMode.SrcIn,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            },
+            }
+            .padding(top = topHeadroom),
         style = style,
         color = Color.White,
-        textAlign = TextAlign.Center,
+        textAlign = textAlign,
         onTextLayout = { layout = it },
     )
 }
@@ -464,33 +760,57 @@ private fun sweepEdgeOnRow(
     row: Int,
     rowLeft: Float,
     rowRight: Float,
+    widths: List<WordRows>,
 ): Float {
     if (position.index < 0) return rowLeft
     val word = line.words[position.index]
-    val wordRowStart = layout.getLineForOffset(word.textStart)
-    val wordRowEnd = layout.getLineForOffset((word.textEnd - 1).coerceAtLeast(word.textStart))
+    val rows = widths.getOrNull(position.index) ?: return rowLeft
     return when {
-        row < wordRowStart -> rowRight
-        row > wordRowEnd -> rowLeft
+        row < rows.firstRow -> rowRight
+        row > rows.lastRow -> rowLeft
         else -> {
             // The part of the word on this row: from its first glyph here to its last glyph here.
             val rowStartOffset = maxOf(word.textStart, layout.getLineStart(row))
             val rowEndOffset = minOf(word.textEnd, layout.getLineEnd(row, visibleEnd = true))
-            if (rowEndOffset <= rowStartOffset) return if (row < wordRowEnd) rowRight else rowLeft
+            if (rowEndOffset <= rowStartOffset) return if (row < rows.lastRow) rowRight else rowLeft
             val from = layout.getBoundingBox(rowStartOffset).left
             val to = layout.getBoundingBox(rowEndOffset - 1).right
             // Split the word's progress across its rows by width, so a broken word fills evenly.
-            val rows = (wordRowStart..wordRowEnd).map { r ->
-                val s = maxOf(word.textStart, layout.getLineStart(r))
-                val e = minOf(word.textEnd, layout.getLineEnd(r, visibleEnd = true))
-                if (e <= s) 0f else layout.getBoundingBox(e - 1).right - layout.getBoundingBox(s).left
-            }
-            val total = rows.sum().coerceAtLeast(1f)
-            val before = rows.take(row - wordRowStart).sum()
-            val filled = (position.progress * total - before).coerceIn(0f, to - from)
+            val filled = (position.progress * rows.total - rows.before(row)).coerceIn(0f, to - from)
             from + filled
         }
     }
+}
+
+/**
+ * One word's rows in a laid-out line: the first and last row it touches and the width it has on
+ * each, so the sweep can split the word's progress across a line break without measuring again.
+ */
+internal class WordRows(val firstRow: Int, val lastRow: Int, private val widths: FloatArray) {
+    val total: Float = widths.sum().coerceAtLeast(1f)
+
+    /** Width of this word on the rows before [row]. */
+    fun before(row: Int): Float {
+        var sum = 0f
+        for (i in 0 until (row - firstRow).coerceIn(0, widths.size)) sum += widths[i]
+        return sum
+    }
+}
+
+private fun wordRowWidths(layout: TextLayoutResult, line: LyricLine): List<WordRows> = line.words.map { word ->
+    val textLength = line.text.length
+    if (word.textStart !in 0 until textLength || word.textEnd <= word.textStart) {
+        return@map WordRows(0, -1, FloatArray(0))
+    }
+    val end = word.textEnd.coerceAtMost(textLength)
+    val first = layout.getLineForOffset(word.textStart)
+    val last = layout.getLineForOffset((end - 1).coerceAtLeast(word.textStart))
+    WordRows(first, last, FloatArray(last - first + 1) { i ->
+        val r = first + i
+        val s = maxOf(word.textStart, layout.getLineStart(r))
+        val e = minOf(end, layout.getLineEnd(r, visibleEnd = true))
+        if (e <= s) 0f else layout.getBoundingBox(e - 1).right - layout.getBoundingBox(s).left
+    })
 }
 
 /**
@@ -509,15 +829,15 @@ private fun InstrumentalDots(active: Boolean, distance: Int) {
     val cs = MaterialTheme.colorScheme
     // Lighter than any lyric line: at 0.7 solid the dots read as a control ("more") and competed
     // with the current line instead of describing the stretch between lines.
-    val alpha = if (active) 0.55f else 0.3f
+    val alpha = if (active) 0.55f else 0.28f
     Row(
         Modifier.height(24.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) {
             Box(
-                Modifier.size(8.dp).clip(CircleShape)
+                Modifier.size(7.dp).clip(CircleShape)
                     .background(cs.onSurface.copy(alpha = alpha)),
             )
         }
@@ -532,36 +852,56 @@ private fun InstrumentalDots(active: Boolean, distance: Int) {
  * is kept without spending width on every line. Translation uses 13sp/20sp for readable CJK text.
  */
 @Composable
-private fun lyricStyle(sizes: LyricsTextSizes): TextStyle =
+private fun lyricStyle(sizes: LyricsTextSizes, mainFontWeight: Int): TextStyle =
     MaterialTheme.typography.bodyLarge.copy(
         fontSize = sizes.line,
         lineHeight = sizes.lineHeight,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight(mainFontWeight.coerceIn(100, 900)),
         // Balanced breaking: with centred text a single orphan word on the second row reads as a
         // stray island ("rain", "bead", "now" all did).
         lineBreak = LineBreak.Heading,
+        textMotion = TextMotion.Animated,
     )
 
 @Composable
-private fun translationStyle(sizes: LyricsTextSizes): TextStyle =
+private fun translationStyle(sizes: LyricsTextSizes, translationFontWeight: Int): TextStyle =
     MaterialTheme.typography.bodyMedium.copy(
         fontSize = sizes.translation,
         lineHeight = sizes.translationLineHeight,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight(translationFontWeight.coerceIn(100, 900)),
+        textMotion = TextMotion.Animated,
     )
 
 /** Text with no timeline: readable, scrollable, no highlight, and one line saying why. */
 @Composable
-private fun PlainLyrics(ui: LyricsUi, sizes: LyricsTextSizes) {
+private fun PlainLyrics(
+    ui: LyricsUi,
+    sizes: LyricsTextSizes,
+    alignment: LyricsAlignment,
+    horizontalPadding: Dp,
+) {
     val cs = MaterialTheme.colorScheme
+    val columnAlignment = when (alignment) {
+        LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+        LyricsAlignment.START -> Alignment.Start
+    }
+    val textAlign = when (alignment) {
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.START -> TextAlign.Start
+    }
+    val endPadding = if (alignment == LyricsAlignment.START) horizontalPadding + 12.dp else horizontalPadding
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = horizontalPadding, end = endPadding),
         verticalArrangement = Arrangement.Center,
+        horizontalAlignment = columnAlignment,
     ) {
         Text(
             "这首歌没有时间轴，不能跟着滚动",
             style = MaterialTheme.typography.labelSmall,
             color = cs.onSurfaceVariant,
+            textAlign = textAlign,
             modifier = Modifier.padding(bottom = 12.dp),
         )
         Text(
@@ -569,6 +909,7 @@ private fun PlainLyrics(ui: LyricsUi, sizes: LyricsTextSizes) {
             // A little more air than timed lines: plain text is read as a page, not followed.
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = sizes.line, lineHeight = sizes.lineHeight * (26f / 24f)),
             color = cs.onSurfaceVariant,
+            textAlign = textAlign,
         )
     }
 }
@@ -648,10 +989,10 @@ private fun FailedLyrics(
  * the screenshot tests and tells the user nothing they did not already know.
  */
 @Composable
-private fun Skeleton(modifier: Modifier = Modifier) {
+private fun Skeleton(modifier: Modifier = Modifier, horizontalPadding: Dp = 20.dp) {
     val cs = MaterialTheme.colorScheme
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         listOf(214.dp, 268.dp, 176.dp).forEach { barWidth ->
@@ -664,10 +1005,11 @@ private fun Skeleton(modifier: Modifier = Modifier) {
 }
 
 /** The soft falloff the two fading edges were for, without painting anything over the page. */
-private fun fadeOf(distance: Int): Float = when (val d = kotlin.math.abs(distance)) {
-    0 -> 1f
-    1 -> 0.82f
-    2 -> 0.62f
-    3 -> 0.44f
-    else -> 0.3f
+private fun fadeOf(distance: Int): Float = when {
+    distance == 0 -> 1f
+    distance == 1 -> 0.62f
+    distance == -1 -> 0.54f
+    kotlin.math.abs(distance) == 2 -> 0.42f
+    kotlin.math.abs(distance) == 3 -> 0.30f
+    else -> 0.22f
 }

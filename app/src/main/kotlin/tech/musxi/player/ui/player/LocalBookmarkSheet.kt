@@ -43,8 +43,10 @@ import kotlinx.coroutines.launch
 import tech.musxi.core.localaudio.LocalAudioBookmark
 import tech.musxi.player.ui.components.MusxiSheet
 import tech.musxi.player.ui.model.formatDuration
+import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.Space
+import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.tabular
 
 /**
@@ -71,9 +73,7 @@ fun LocalBookmarkSheet(
         }
     }
     // Kept so the sheet slides out showing what it showed.
-    val last = remember { arrayOfNulls<List<LocalAudioBookmark>>(1) }
-    if (visible) last[0] = bookmarks
-    val shown = if (visible) bookmarks else last[0].orEmpty()
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(if (visible) bookmarks else null).orEmpty()
     MusxiSheet(visible = visible, onDismiss = onDismiss) {
         val cs = MaterialTheme.colorScheme
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 4.dp, bottom = 8.dp)) {
@@ -92,9 +92,7 @@ fun LocalBookmarkSheet(
         }
         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(8.dp))
     }
-    val lastRenaming = remember { arrayOfNulls<LocalAudioBookmark>(1) }
-    if (renaming != null) lastRenaming[0] = renaming
-    val shownTarget = renaming ?: lastRenaming[0]
+    val shownTarget = tech.musxi.player.ui.components.rememberLastNonNull(renaming)
     if (shownTarget != null) {
         tech.musxi.player.ui.localaudio.LocalNameDialog(
             title = "书签名称",
@@ -119,6 +117,7 @@ fun LocalBookmarkSheet(
 private fun BookmarkRow(bookmark: LocalAudioBookmark, onJump: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val haptic = rememberHaptics()
     val swipe = remember(bookmark.id) { Animatable(0f) }
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
         Box(
@@ -156,7 +155,12 @@ private fun BookmarkRow(bookmark: LocalAudioBookmark, onJump: () -> Unit, onDele
                         scope.launch { swipe.snapTo((swipe.value + amount).coerceAtMost(0f)) }
                     }
                 }
-                .combinedClickable(onClick = onJump, onLongClick = onRename, onLongClickLabel = "改名")
+                .combinedClickable(
+                    onClick = onJump, onLongClickLabel = "改名",
+                    // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
+                    hapticFeedbackEnabled = false,
+                    onLongClick = { haptic(Haptic.LONG_PRESS); onRename() },
+                )
                 .padding(horizontal = Space.page),
             verticalAlignment = Alignment.CenterVertically,
         ) {

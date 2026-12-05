@@ -7,15 +7,30 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import tech.musxi.core.localaudio.CueImportPreview
+import tech.musxi.core.localaudio.CuePreviewError
+import tech.musxi.core.localaudio.CuePreviewState
+import tech.musxi.core.localaudio.LocalAudioBackupResult
 import tech.musxi.core.localaudio.LocalAudioBatchResult
 import tech.musxi.core.localaudio.LocalAudioDirectoryLink
 import tech.musxi.core.localaudio.LocalAudioDirectoryRefreshResult
 import tech.musxi.core.localaudio.LocalAudioError
+import tech.musxi.core.localaudio.LocalAudioExportResult
 import tech.musxi.core.localaudio.LocalAudioFailure
 import tech.musxi.core.localaudio.LocalAudioFolder
 import tech.musxi.core.localaudio.LocalAudioImportResult
 import tech.musxi.core.localaudio.LocalAudioImportState
+import tech.musxi.core.localaudio.LocalAudioItem
 import tech.musxi.core.localaudio.LocalAudioLibraryState
+import tech.musxi.core.localaudio.LocalAudioQuery
+import tech.musxi.core.localaudio.LocalAudioRecoveryAction
+import tech.musxi.core.localaudio.LocalAudioRestorePreview
+import tech.musxi.core.localaudio.LocalAudioRestoreResult
+import tech.musxi.core.localaudio.LocalAudioSearchPage
+import tech.musxi.core.localaudio.LocalAudioSearchState
+import tech.musxi.core.localaudio.LocalAudioSort
+import tech.musxi.core.localaudio.LocalAudioSortResult
+import tech.musxi.core.localaudio.LocalAudioTransferState
 import tech.musxi.core.localaudio.LocalAudioVersionToken
 import tech.musxi.core.localaudio.LocalAudioLimits
 import tech.musxi.core.localaudio.LocalAudioSourceCheckResult
@@ -23,7 +38,10 @@ import tech.musxi.core.localaudio.LocalAudioSourceCheckState
 import tech.musxi.core.localaudio.LocalImportMode
 import tech.musxi.player.MusxiApplication
 import tech.musxi.player.localaudio.LocalArtworkCrop
+import tech.musxi.player.localaudio.LocalAudioArtworkResult
+import tech.musxi.player.localaudio.LocalAudioArtworkState
 import tech.musxi.player.localaudio.LocalAudioRestoreState
+import tech.musxi.player.localaudio.PreviewFailure
 
 /**
  * What the 本地音频 pages need from the app: the library and its two running jobs as state, and the
@@ -39,11 +57,32 @@ interface LocalAudioController {
     val imports: StateFlow<LocalAudioImportState>
     val sourceChecks: StateFlow<LocalAudioSourceCheckState>
     val restoreState: StateFlow<LocalAudioRestoreState>
+    val searchState: StateFlow<LocalAudioSearchState> get() = IdleSearchState
+    val transfers: StateFlow<LocalAudioTransferState> get() = IdleTransferState
+    val cuePreview: StateFlow<CuePreviewState> get() = IdleCuePreviewState
+    val artworkFill: StateFlow<LocalAudioArtworkState> get() = IdleArtworkFillState
     /** The playback service is bound; local play and restore wait for it. */
     val connected: StateFlow<Boolean>
 
+    fun search(request: LocalAudioQuery, result: (Result<LocalAudioSearchPage>) -> Unit) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+    fun clearSearch() {}
+    fun sortFolder(
+        folderId: String,
+        sort: LocalAudioSort,
+        descending: Boolean,
+        expectedVersion: LocalAudioVersionToken,
+        result: (Result<LocalAudioSortResult>) -> Unit,
+    ) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+
     fun createFolder(name: String, result: (Result<LocalAudioFolder>) -> Unit)
     fun renameFolder(id: String, name: String, result: (Result<Unit>) -> Unit)
+    fun moveFolder(id: String, toStart: Boolean, result: (Result<Unit>) -> Unit) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
     fun setContinuePlayback(id: String, enabled: Boolean, result: (Result<Unit>) -> Unit)
     fun deleteFolder(id: String, result: (Result<Unit>) -> Unit)
 
@@ -79,6 +118,19 @@ interface LocalAudioController {
     /** The image file behind a row's artwork key, or null when there is none (or it is gone). */
     fun artworkFile(key: String): java.io.File? = null
 
+    /** Display artwork file respecting the local artwork preference; user-selected images always win. */
+    fun displayArtworkFile(item: LocalAudioItem): java.io.File? =
+        if (item.artworkCustom || autoArtwork.value) item.artworkKey?.let(::artworkFile) else null
+
+    /** Fills in missing embedded/frame covers for a bounded batch at the organization revision. */
+    fun fillArtwork(
+        audioIds: List<String>,
+        expectedRevision: Long,
+        result: (Result<List<LocalAudioArtworkResult>>) -> Unit,
+    ) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+
     /**
      * False when 我的 → 外观 → 本地封面 is 不读取: covers read from the files are hidden, a picture the
      * user chose still shows. Rows are rebuilt when it changes.
@@ -97,9 +149,56 @@ interface LocalAudioController {
     fun clearCustomArtwork(audioId: String, result: (Result<Unit>) -> Unit) {
         result(Result.failure(UnsupportedOperationException()))
     }
+
+    fun exportAudio(audioId: String, target: Uri, grantedFlags: Int, result: (Result<LocalAudioExportResult>) -> Unit) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+    fun backupOrganization(target: Uri, grantedFlags: Int, result: (Result<LocalAudioBackupResult>) -> Unit) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+    fun previewOrganization(source: Uri, result: (Result<LocalAudioRestorePreview>) -> Unit) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+    fun restoreOrganization(
+        backupId: String,
+        expectedVersion: LocalAudioVersionToken,
+        result: (Result<LocalAudioRestoreResult>) -> Unit,
+    ) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
+    fun cancelTransfer() {}
+    fun clearTransfer(runId: Long) {}
+
+    fun previewCue(
+        cue: Uri,
+        audioUris: List<Uri>,
+        bindings: Map<Int, Int> = emptyMap(),
+        result: (Result<CueImportPreview>) -> Unit = {},
+    ) {
+        result(Result.failure(PreviewFailure(CuePreviewError.READ_FAILED)))
+    }
+    fun cancelCuePreview() {}
+    fun clearCuePreview() {}
+    fun importCue(
+        folderId: String,
+        cue: Uri,
+        audioUris: List<Uri>,
+        expectedPreviewRevision: Long,
+        expectedVersion: LocalAudioVersionToken,
+        bindings: Map<Int, Int> = emptyMap(),
+        mode: LocalImportMode = LocalImportMode.COPY,
+        grantedFlags: Int = 0,
+        result: (Result<List<LocalAudioItem>>) -> Unit,
+    ) {
+        result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
+    }
 }
 
 private val AlwaysAutoArtwork: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true)
+private val IdleSearchState: StateFlow<LocalAudioSearchState> = kotlinx.coroutines.flow.MutableStateFlow(LocalAudioSearchState())
+private val IdleTransferState: StateFlow<LocalAudioTransferState> = kotlinx.coroutines.flow.MutableStateFlow(LocalAudioTransferState())
+private val IdleCuePreviewState: StateFlow<CuePreviewState> = kotlinx.coroutines.flow.MutableStateFlow(CuePreviewState())
+private val IdleArtworkFillState: StateFlow<LocalAudioArtworkState> = kotlinx.coroutines.flow.MutableStateFlow(LocalAudioArtworkState())
 
 /** The real one: the app's local library, its playback adapter and the playback connection. */
 class AppLocalAudioController(private val app: MusxiApplication) : LocalAudioController {
@@ -110,10 +209,29 @@ class AppLocalAudioController(private val app: MusxiApplication) : LocalAudioCon
     override val imports: StateFlow<LocalAudioImportState> get() = repo.imports
     override val sourceChecks: StateFlow<LocalAudioSourceCheckState> get() = repo.sourceChecks
     override val restoreState: StateFlow<LocalAudioRestoreState> get() = playback.restoreState
+    override val searchState: StateFlow<LocalAudioSearchState> get() = repo.searchState
+    override val transfers: StateFlow<LocalAudioTransferState> get() = repo.transfers
+    override val cuePreview: StateFlow<CuePreviewState> get() = repo.cuePreview.state
+    override val artworkFill: StateFlow<LocalAudioArtworkState> get() = repo.artworkFill
     override val connected: StateFlow<Boolean> = MappedStateFlow(app.playback.state) { it.connected }
+
+    override fun search(request: LocalAudioQuery, result: (Result<LocalAudioSearchPage>) -> Unit) {
+        repo.search(request, result)
+    }
+    override fun clearSearch() { repo.clearSearch() }
+    override fun sortFolder(
+        folderId: String,
+        sort: LocalAudioSort,
+        descending: Boolean,
+        expectedVersion: LocalAudioVersionToken,
+        result: (Result<LocalAudioSortResult>) -> Unit,
+    ) {
+        repo.sortFolder(folderId, sort, descending, expectedVersion, result)
+    }
 
     override fun createFolder(name: String, result: (Result<LocalAudioFolder>) -> Unit) { repo.createFolder(name, result) }
     override fun renameFolder(id: String, name: String, result: (Result<Unit>) -> Unit) { repo.renameFolder(id, name, result) }
+    override fun moveFolder(id: String, toStart: Boolean, result: (Result<Unit>) -> Unit) { repo.moveFolder(id, toStart, result) }
     override fun setContinuePlayback(id: String, enabled: Boolean, result: (Result<Unit>) -> Unit) {
         repo.setContinuePlayback(id, enabled, result)
     }
@@ -162,12 +280,61 @@ class AppLocalAudioController(private val app: MusxiApplication) : LocalAudioCon
     }
     override fun restoreLastQueue(result: (Result<Unit>) -> Unit) { playback.restoreLastQueue(result) }
     override fun artworkFile(key: String): java.io.File? = repo.artworkFile(key)
+    override fun displayArtworkFile(item: LocalAudioItem): java.io.File? = repo.displayArtworkFile(item)
+    override fun fillArtwork(
+        audioIds: List<String>,
+        expectedRevision: Long,
+        result: (Result<List<LocalAudioArtworkResult>>) -> Unit,
+    ) {
+        repo.fillArtwork(audioIds, LocalAudioVersionToken(expectedRevision), result)
+    }
     override val autoArtwork: StateFlow<Boolean> = MappedStateFlow(app.settings) { it.localArtworkMode != LOCAL_ARTWORK_OFF }
     override fun setCustomArtwork(audioId: String, image: Uri, grantedFlags: Int, crop: LocalArtworkCrop?,
         result: (Result<Unit>) -> Unit) {
         repo.setCustomArtwork(audioId, image, grantedFlags, crop, result)
     }
     override fun clearCustomArtwork(audioId: String, result: (Result<Unit>) -> Unit) { repo.clearCustomArtwork(audioId, result) }
+    override fun exportAudio(audioId: String, target: Uri, grantedFlags: Int, result: (Result<LocalAudioExportResult>) -> Unit) {
+        repo.exportAudio(audioId, target, grantedFlags, result)
+    }
+    override fun backupOrganization(target: Uri, grantedFlags: Int, result: (Result<LocalAudioBackupResult>) -> Unit) {
+        repo.backupOrganization(target, grantedFlags, result)
+    }
+    override fun previewOrganization(source: Uri, result: (Result<LocalAudioRestorePreview>) -> Unit) {
+        repo.previewOrganization(source, result)
+    }
+    override fun restoreOrganization(
+        backupId: String,
+        expectedVersion: LocalAudioVersionToken,
+        result: (Result<LocalAudioRestoreResult>) -> Unit,
+    ) {
+        repo.restoreOrganization(backupId, expectedVersion, result)
+    }
+    override fun cancelTransfer() = repo.cancelTransfer()
+    override fun clearTransfer(runId: Long) = repo.clearTransfer(runId)
+    override fun previewCue(
+        cue: Uri,
+        audioUris: List<Uri>,
+        bindings: Map<Int, Int>,
+        result: (Result<CueImportPreview>) -> Unit,
+    ) {
+        repo.cuePreview.preview(cue, audioUris, bindings, result)
+    }
+    override fun cancelCuePreview() = repo.cuePreview.cancel()
+    override fun clearCuePreview() = repo.cuePreview.clear()
+    override fun importCue(
+        folderId: String,
+        cue: Uri,
+        audioUris: List<Uri>,
+        expectedPreviewRevision: Long,
+        expectedVersion: LocalAudioVersionToken,
+        bindings: Map<Int, Int>,
+        mode: LocalImportMode,
+        grantedFlags: Int,
+        result: (Result<List<LocalAudioItem>>) -> Unit,
+    ) {
+        repo.importCue(folderId, cue, audioUris, expectedPreviewRevision, expectedVersion, bindings, mode, grantedFlags, result)
+    }
 }
 
 /** The two stored values of `AppSettings.localArtworkMode`. */
@@ -190,6 +357,10 @@ private class MappedStateFlow<T, R>(private val source: StateFlow<T>, private va
 
 /** The backend's error for a failed result, or null for one that is not a library failure. */
 internal fun Result<*>.localError(): LocalAudioError? = (exceptionOrNull() as? LocalAudioFailure)?.error
+
+/** The backend's recovery action for a failed result, or null when none applies. */
+internal fun Result<*>.localRecovery(): LocalAudioRecoveryAction? =
+    (exceptionOrNull() as? LocalAudioFailure)?.recoveryAction
 
 /**
  * Whether [ids] can still be acted on in [state]: every recording still exists, every one is still
@@ -243,6 +414,38 @@ internal fun <T> LocalAudioController.withFreshRevision(
         retry {
             val latest = library.value
             if (!stillValid(latest)) result(Result.failure(SelectionChanged())) else command(latest.organizationRevision, result)
+        }
+    }
+}
+
+/**
+ * Runs a command taking a [LocalAudioVersionToken]: [LocalAudioLibraryState.fullToken] when the
+ * operation depends on playback progress (e.g. LAST_PROGRESS sort) or
+ * [LocalAudioLibraryState.organizationToken] otherwise, retrying at most once on STALE_STATE.
+ */
+internal fun <T> LocalAudioController.withFreshVersionToken(
+    dependsOnProgress: Boolean,
+    stillValid: (LocalAudioLibraryState) -> Boolean,
+    command: (token: LocalAudioVersionToken, result: (Result<T>) -> Unit) -> Unit,
+    retry: (() -> Unit) -> Unit = { it() },
+    result: (Result<T>) -> Unit,
+) {
+    fun tokenOf(state: LocalAudioLibraryState): LocalAudioVersionToken =
+        if (dependsOnProgress) state.fullToken else state.organizationToken
+    val first = library.value
+    if (!stillValid(first)) {
+        result(Result.failure(SelectionChanged()))
+        return
+    }
+    command(tokenOf(first)) { response ->
+        if (response.localError() != LocalAudioError.STALE_STATE) {
+            result(response)
+            return@command
+        }
+        retry {
+            val latest = library.value
+            if (!stillValid(latest)) result(Result.failure(SelectionChanged()))
+            else command(tokenOf(latest), result)
         }
     }
 }

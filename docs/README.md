@@ -1,8 +1,14 @@
 # Musxi Android 文档导航
 
-更新：2026-11-26。按“当前任务 → 能力状态 → 专门合同 → 当次证据”阅读。入口职责固定；日期记录中的当前状态、测试数和设备结果都属于当次范围。
+更新：2026-12-05。按“当前任务 → 能力状态 → 专门合同 → 当次证据”阅读。入口职责固定；日期记录中的当前状态、测试数和设备结果都属于当次范围。
 
 ## 先读这些
+
+[v0.3.1 之后的开发更新](android-development-update-20261205.md)：汇总本地曲库、横屏与分屏、歌词与锁屏、播放模式和账号保护，以及自动验证和真机覆盖范围。暂无新正式版。
+
+**前端（12-01 起）**：[前端优化路线图](frontend-roadmap-20261201.md)是前端任务的唯一计划和进度入口，按"底子 → 待接页面 → 手感和精致感 → 横屏分屏"推进。接手前端先读[前端接手指南](frontend-handoff-guide.md)；依据是[前端现状审查](frontend-audit-20261201.md)、[待接页面接口盘点](frontend-pending-pages-20261201.md)和[MeiloX 27d8267 借鉴](reference-meilox-20261201.md)（附[调研笔记](reference/meilox-27d8267-frontend-notes.md)）。后端配套见[12-01 需求单](backend-requests-20261201.md)（已交付）、[12-03 需求单](backend-requests-20261203.md)。
+
+[全局播放模式记忆](backend-playback-mode-memory-20261128.md)：独立保存最后的顺序／随机／单曲循环选择，三平台与本地共用，明确全局偏好与旧队列恢复的优先级；沿用现有菜单。
 
 [v0.3.1 累计更新与发布范围](android-v0.3.1-release.md)：三平台账号／播放、分页队列、本地音频和统一浮卡／锁屏歌词界面；区分已开放入口与待验边界，正式验证结果在发布时回填。
 
@@ -63,6 +69,7 @@
 
 ## 给 CC 的前端需求单
 
+- [前端优化路线图（12-01 起）](frontend-roadmap-20261201.md)：当前前端工作的计划与进度。
 - [锁屏歌词 C](frontend-lockscreen-lyrics-c-brief-20261113.md)：正式设置、宿主、歌词页背景复用、播放控制、四方向退出与权限引导。
 - [歌单操作](frontend-playlist-management-brief-20261113.md)：曲库创建、改名、删除整单及Musxi本地排序；包含当前接口与验收范围。
 
@@ -85,14 +92,14 @@
 
 ## 构建、发布与规则
 
-- [工程规则](../AGENTS.md)、[统一验证工作流](validation-workflow.md)。
+- [工程规则](../AGENTS.md)、[统一验证工作流](validation-workflow.md)。录制界面样张用 `scripts/record-design-sheets.ps1 <测试类全名>`，它与 `build.ps1` 共用构建锁。
 - [Android v0.3 发布说明](android-v0.3-release.md)、[v0.2 历史发布](android-v0.2-release.md)、[正式构建](release-build.md)、[发布签名与私钥](signing-security.md)。
 - 远端 Actions 首跑、旧包验收和发布后的每轮结果在[历史索引](history/README.md)，不代表当前源码重新验收。
 
 ## 设计与参考
 
 - [本地音频方案与固定 GitHub 参考](local-music-design-20261108.md)。
-- [PC 能力对照与壁纸设计依据](pc-capability-roadmap.md)、[MeiloX/Glasmio 固定快照阅读](reference-review-20261103.md)；排期以当前交接为准。
+- [PC 能力对照与壁纸设计依据](pc-capability-roadmap.md)、[MeiloX/Glasmio 固定快照阅读](reference-review-20261103.md)（11-03 旧快照）、[MeiloX 27d8267 前端借鉴](reference-meilox-20261201.md)（12-01 新快照）；排期以当前交接为准。
 - [交互与材质规范](design/interaction-spec.md)、[播放器/歌词](design/player-sheets.md)。
 - 历史样张：[账号页](design/account-sheets.md)、[搜索页](design/search-sheets.md)、[应用外壳](design/shell-sheets.md)、[主题](design/theme-sheets.md)。设计存在不等于界面或性能已验收。
 

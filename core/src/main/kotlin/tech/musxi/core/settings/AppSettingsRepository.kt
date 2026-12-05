@@ -48,6 +48,9 @@ class AppSettingsRepository(
 
     fun setThemeMode(value: ThemeMode): AppSettings = update { it.copy(themeMode = value) }
 
+    fun setPlaybackMode(value: tech.musxi.core.playback.PlaybackModePreference): AppSettings =
+        update { it.copy(playbackMode = value) }
+
     fun setAutoSwitchSource(value: Boolean): AppSettings =
         update { it.copy(autoSwitchSource = value) }
 
@@ -69,6 +72,18 @@ class AppSettingsRepository(
     fun setLyricsTranslationPreference(value: LyricsTranslationPreference): AppSettings =
         update { it.copy(lyricsTranslationPreference = value) }
 
+    fun setLyricsMainFontWeight(value: Int): AppSettings =
+        update { it.copy(lyricsMainFontWeight = value) }
+
+    fun setLyricsTranslationFontWeight(value: Int): AppSettings =
+        update { it.copy(lyricsTranslationFontWeight = value) }
+
+    fun setLyricsAlignment(value: LyricsAlignment): AppSettings =
+        update { it.copy(lyricsAlignment = value) }
+
+    fun setLyricsInactiveBlur(value: Boolean): AppSettings =
+        update { it.copy(lyricsInactiveBlur = value) }
+
     /**
      * Stores an accent by name. Core does not know the palette, so only the name shape is
      * validated here; unknown-but-well-formed names are persisted for the UI to interpret.
@@ -83,6 +98,9 @@ class AppSettingsRepository(
 
     fun setLockScreenLyricsMode(value: LockScreenLyricsMode): AppSettings =
         update { it.copy(lockScreenLyricsMode = value, mediaCardLyrics = value == LockScreenLyricsMode.CARD) }
+
+    fun setLockScreenLyricsLayout(value: LockScreenLyricsLayout): AppSettings =
+        update { it.copy(lockScreenLyricsLayout = value) }
 
     /**
      * Stores the local artwork policy by name. Only the exact names in

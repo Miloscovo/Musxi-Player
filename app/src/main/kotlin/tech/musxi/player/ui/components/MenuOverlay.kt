@@ -171,21 +171,21 @@ fun MenuOverlayLayer(state: MenuOverlayState) {
 
 @Composable
 private fun OverlayMenuCard(entry: MenuEntry, windowOrigin: Offset, onGone: () -> Unit) {
-    val scale = remember { Animatable(0.85f) }
+    val scale = remember { Animatable(Motion.Scale.MenuEnter) }
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(entry.expanded) {
         if (entry.expanded) {
             launch { scale.animateTo(1f, Motion.menu()) }
             alpha.animateTo(1f, Motion.enter())
         } else {
-            launch { scale.animateTo(0.92f, Motion.menuDismiss()) }
+            launch { scale.animateTo(Motion.Scale.MenuDismiss, Motion.menuDismiss()) }
             alpha.animateTo(0f, Motion.exit())
             onGone()
         }
     }
     val anchor = entry.anchor ?: return
     Layout(
-        content = { GlassMenuCard(entry.maxHeight, entry.content) },
+        content = { Box(Modifier.inertWhileHidden(entry.expanded)) { GlassMenuCard(entry.maxHeight, entry.content) } },
         modifier = Modifier.fillMaxSize(),
     ) { measurables, constraints ->
         val margin = WindowMargin.roundToPx()
@@ -218,17 +218,16 @@ private fun OverlayMenuCard(entry: MenuEntry, windowOrigin: Offset, onGone: () -
 /** The menu card as thin glass. Always scrolls inside its cap, so a 200% font never runs off the window. */
 @Composable
 private fun GlassMenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
     val scroll = rememberScrollState()
     Column(
         Modifier
             .semantics { paneTitle = "菜单"; isTraversalGroup = true }
             .width(IntrinsicSize.Max)
-            .widthIn(min = 168.dp, max = 260.dp)
-            .glass(LocalGlass.current, shape, GlassStyle.THIN)
+            .widthIn(min = MenuSpec.MinWidth, max = MenuSpec.MaxWidth)
+            .glass(LocalGlass.current, MenuSpec.Shape, GlassStyle.THIN)
             .then(if (maxHeight.isSpecified) Modifier.heightIn(max = maxHeight) else Modifier)
             .verticalScroll(scroll)
-            .padding(vertical = 4.dp),
+            .padding(vertical = MenuSpec.VerticalPadding),
         content = content,
     )
 }

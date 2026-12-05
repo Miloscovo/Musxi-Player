@@ -18,6 +18,11 @@ class AppSettingsPersistenceFormatTest {
         assertEquals(LyricsFontSize.MEDIUM, settings.lyricsFontSize)
         assertEquals(LyricsColorMode.COVER, settings.lyricsColorMode)
         assertEquals(LyricsTranslationPreference.AUTO, settings.lyricsTranslationPreference)
+        assertEquals(500, settings.lyricsMainFontWeight)
+        assertEquals(400, settings.lyricsTranslationFontWeight)
+        assertEquals(LyricsAlignment.CENTER, settings.lyricsAlignment)
+        assertEquals(false, settings.lyricsInactiveBlur)
+        assertEquals(LockScreenLyricsLayout.IMMERSIVE_MULTILINE, settings.lockScreenLyricsLayout)
         assertEquals("MIST", settings.accent)
     }
 
@@ -32,6 +37,11 @@ class AppSettingsPersistenceFormatTest {
             lyricsFontSize = LyricsFontSize.LARGE,
             lyricsColorMode = LyricsColorMode.FIXED,
             lyricsTranslationPreference = LyricsTranslationPreference.HIDE,
+            lyricsMainFontWeight = 100,
+            lyricsTranslationFontWeight = 900,
+            lyricsAlignment = LyricsAlignment.START,
+            lyricsInactiveBlur = true,
+            lockScreenLyricsLayout = LockScreenLyricsLayout.TOP_HEADER_STAGE,
             accent = "TEAL",
         )
 
@@ -39,6 +49,44 @@ class AppSettingsPersistenceFormatTest {
 
         assertEquals(expected, AppSettingsPersistenceFormat.decode(encoded))
         assertEquals(AppSettingsPersistenceFormat.keys, encoded.keys)
+    }
+
+    @Test
+    fun legacyLyricsSnapshotKeepsExistingPreferencesAndGetsAppearanceDefaults() {
+        val legacy = mapOf(
+            "settings.lyrics-font-size" to "LARGE",
+            "settings.lyrics-color-mode" to "FIXED",
+            "settings.lyrics-translation-preference" to "SHOW",
+            "settings.media-card-lyrics" to "true",
+        )
+
+        assertEquals(
+            AppSettings(
+                lyricsFontSize = LyricsFontSize.LARGE,
+                lyricsColorMode = LyricsColorMode.FIXED,
+                lyricsTranslationPreference = LyricsTranslationPreference.SHOW,
+                mediaCardLyrics = true,
+            ),
+            AppSettingsPersistenceFormat.decode(legacy),
+        )
+    }
+
+    @Test
+    fun malformedLyricsAppearanceFieldsFallBackWithoutDroppingOtherPreferences() {
+        for (weight in listOf("", "heavy", "0", "450", "1000", "2147483648")) {
+            val decoded = AppSettingsPersistenceFormat.decode(
+                mapOf(
+                    AppSettingsPersistenceFormat.LYRICS_MAIN_FONT_WEIGHT to weight,
+                    AppSettingsPersistenceFormat.LYRICS_TRANSLATION_FONT_WEIGHT to weight,
+                    AppSettingsPersistenceFormat.LYRICS_ALIGNMENT to "JUSTIFY",
+                    AppSettingsPersistenceFormat.LYRICS_INACTIVE_BLUR to "auto",
+                    AppSettingsPersistenceFormat.LOCK_SCREEN_LYRICS_LAYOUT to "unknown",
+                    AppSettingsPersistenceFormat.LOCK_SCREEN_LYRICS_MODE to "PAGE",
+                ),
+            )
+
+            assertEquals(AppSettings(lockScreenLyricsMode = LockScreenLyricsMode.PAGE), decoded)
+        }
     }
 
     @Test

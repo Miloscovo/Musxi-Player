@@ -192,7 +192,10 @@ fun RecentStrip(
         contentPadding = PaddingValues(Space.inner),
         horizontalArrangement = Arrangement.spacedBy(Space.sibling),
     ) {
-        items(songs) { song ->
+        // Keyed by song (audit L1): a play moves the song to the front, and without a key every
+        // card's long-press menu and cover state would shift to its neighbour's slot. Recent plays
+        // are unique per song, so the key is too.
+        items(songs, key = { it.key.stableId }) { song ->
             RecentItem(
                 song,
                 playing = song.key.stableId == nowPlayingId,

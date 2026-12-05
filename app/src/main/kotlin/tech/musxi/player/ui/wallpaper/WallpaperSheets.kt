@@ -97,9 +97,7 @@ internal fun windowRatio(): Float {
 internal fun WallpaperFrameOverlay(host: WallpaperHost) {
     val request = host.framing
     // Kept so the sheet slides out showing what it showed.
-    val last = remember { arrayOfNulls<WallpaperFramingRequest>(1) }
-    if (request != null) last[0] = request
-    val shown = request ?: last[0]
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(request)
     MusxiSheet(
         visible = request != null,
         onDismiss = host::dismissFrame,

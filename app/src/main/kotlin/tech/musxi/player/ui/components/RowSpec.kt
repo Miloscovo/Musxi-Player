@@ -31,6 +31,12 @@ object RowSpec {
     val action = 40.dp
     val actionGlyph = 20.dp
     val actionStroke = 2.dp
+    val minTouchTarget = 48.dp
+    val miniSideButton = 32.dp
+    val compactTouchVisual = 32.dp
+    val pillHeight = 36.dp
+    val chipHeight = 34.dp
+    val loadMoreOuterVertical = 6.dp
 
     /** Space between a tile's cover and its title. */
     val tileGap = 6.dp
@@ -42,6 +48,10 @@ object RowSpec {
 
     /** Distance from a group heading or footer to the card or list it belongs to. */
     val headingGap = 8.dp
+
+    /** Corner of the press tile around a page row (pressableRow's default), shared by its menu mark. */
+    // Equal to MaterialTheme.shapes.medium, written out because this object is not composable.
+    val pressCorner = 14.dp
 
     /** Divider thickness: one physical pixel on a 2x screen. */
     val hairline = 0.5.dp

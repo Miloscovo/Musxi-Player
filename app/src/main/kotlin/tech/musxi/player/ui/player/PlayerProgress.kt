@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -80,6 +81,8 @@ class PlayerProgress internal constructor(initial: Float, private val scope: Cor
         settle(expands, PlayerMotion.progressVelocity(velocityY, travel), release = true)
     }
 
+    internal fun cancelPull() = settle(pullFromExpanded, velocity = 0f, release = true)
+
     fun expand() = settle(true)
 
     fun collapse() = settle(false)
@@ -110,8 +113,11 @@ fun rememberPlayerProgress(
 ): PlayerProgress {
     val scope = rememberCoroutineScope()
     val progress = remember { PlayerProgress(initialProgress ?: if (expanded) 1f else 0f, scope) }
-    progress.haptic = rememberHaptics()
-    progress.onExpandedChange = onExpandedChange
+    val haptic = rememberHaptics()
+    SideEffect {
+        progress.haptic = haptic
+        progress.onExpandedChange = onExpandedChange
+    }
     if (initialProgress == null) {
         LaunchedEffect(expanded) {
             if (progress.targetExpanded != expanded) progress.settle(expanded, notify = false)

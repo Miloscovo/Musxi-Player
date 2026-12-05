@@ -175,6 +175,80 @@ class LocalAudioUiTest {
         assertEquals("导入音频后就可以开始听", resumeLine(null, 0))
     }
 
+    @Test fun aFolderCoverComesOnlyFromItsFirstItem() {
+        val shown = "a".repeat(64)
+        val withCover = item(2).copy(metadata = item(2).metadata.copy(artworkKey = shown))
+        val withoutCover = item(1)
+        val laterCover = LocalLibraryIndex(state(
+            items = listOf(withoutCover, withCover),
+            members = listOf(LocalAudioMember(sleep.id, id(1), 0), LocalAudioMember(sleep.id, id(2), 1)),
+        ))
+        assertNull(laterCover.folderUi(sleep).artworkKey)
+        assertNull(laterCover.folderUi(empty).artworkKey)
+    }
+
+    @Test fun aFolderCoverFollowsManualOrderRatherThanMemberInputOrder() {
+        val first = "a".repeat(64); val second = "b".repeat(64)
+        val index = LocalLibraryIndex(state(
+            items = listOf(
+                item(1).copy(metadata = item(1).metadata.copy(artworkKey = first)),
+                item(2).copy(metadata = item(2).metadata.copy(artworkKey = second)),
+            ),
+            members = listOf(LocalAudioMember(sleep.id, id(2), 20), LocalAudioMember(sleep.id, id(1), 10)),
+        ))
+        assertEquals(first, index.folderUi(sleep).artworkKey)
+    }
+
+    @Test fun aFolderCoverKeepsAChosenCoverWhenAutomaticCoversAreOff() {
+        val automatic = "a".repeat(64); val picked = "b".repeat(64)
+        val plain = item(1).copy(metadata = item(1).metadata.copy(artworkKey = automatic))
+        val chosen = item(2).copy(
+            metadata = item(2).metadata.copy(artworkKey = "c".repeat(64)), customArtworkKey = picked,
+        )
+        val st = state(
+            items = listOf(plain, chosen),
+            members = listOf(LocalAudioMember(sleep.id, id(1), 0), LocalAudioMember(sleep.id, id(2), 1)),
+        )
+        assertNull(LocalLibraryIndex(st, autoArtwork = false).folderUi(sleep).artworkKey)
+        assertEquals(picked, LocalLibraryIndex(state(
+            items = listOf(plain, chosen),
+            members = listOf(LocalAudioMember(sleep.id, id(2), 0), LocalAudioMember(sleep.id, id(1), 1)),
+        ), autoArtwork = false).folderUi(sleep).artworkKey)
+    }
+
+    @Test fun aFolderCoverIgnoresThePlaybackCursor() {
+        val first = "a".repeat(64); val second = "b".repeat(64)
+        val index = LocalLibraryIndex(state(
+            items = listOf(
+                item(1).copy(metadata = item(1).metadata.copy(artworkKey = first)),
+                item(2).copy(metadata = item(2).metadata.copy(artworkKey = second)),
+            ),
+            members = listOf(LocalAudioMember(sleep.id, id(1), 0), LocalAudioMember(sleep.id, id(2), 1)),
+            cursors = listOf(LocalAudioFolderCursor(sleep.id, id(2))),
+        ))
+        assertEquals(first, index.folderUi(sleep).artworkKey)
+    }
+
+    @Test fun aFolderCoverUpdatesWithMemberOrderAndTheFirstItemsArtwork() {
+        val first = "a".repeat(64); val second = "b".repeat(64); val replacement = "c".repeat(64)
+        val one = item(1).copy(metadata = item(1).metadata.copy(artworkKey = first))
+        val two = item(2).copy(metadata = item(2).metadata.copy(artworkKey = second))
+        val initial = state(
+            items = listOf(one, two),
+            members = listOf(LocalAudioMember(sleep.id, id(1), 0), LocalAudioMember(sleep.id, id(2), 1)),
+        )
+        assertEquals(first, LocalLibraryIndex(initial).folderUi(sleep).artworkKey)
+        val reordered = initial.copy(
+            items = listOf(one.copy(metadata = one.metadata.copy(artworkKey = replacement)), two),
+            members = listOf(LocalAudioMember(sleep.id, id(2), 0), LocalAudioMember(sleep.id, id(1), 1)),
+        )
+        assertEquals(second, LocalLibraryIndex(reordered).folderUi(sleep).artworkKey)
+        val changed = LocalLibraryIndex(initial.copy(
+            items = listOf(one.copy(metadata = one.metadata.copy(artworkKey = replacement)), two),
+        ))
+        assertEquals(replacement, changed.folderUi(sleep).artworkKey)
+    }
+
     @Test fun aClashIsNotCalledALimit() {
         assertEquals("已有任务在进行，请稍后再试", localErrorText(LocalAudioError.LIMIT_REACHED, busy = true))
         assertEquals("超出数量上限，每次最多 500 个", localErrorText(LocalAudioError.LIMIT_REACHED))

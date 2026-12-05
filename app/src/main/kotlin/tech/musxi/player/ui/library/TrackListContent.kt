@@ -1,10 +1,25 @@
 package tech.musxi.player.ui.library
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,67 +71,32 @@ import tech.musxi.player.ui.components.LoadMorePill
 import tech.musxi.player.ui.components.PlayingBars
 import tech.musxi.player.ui.components.PlainRow
 import tech.musxi.player.ui.components.PlatformTag
+import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.SongActionsMenu
 import tech.musxi.player.ui.components.SongActionsUi
+import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.components.listLines
 import tech.musxi.player.ui.components.songSubtitle
 import tech.musxi.player.ui.model.formatDuration
+import tech.musxi.player.ui.shell.MinScrollableRange
 import tech.musxi.player.ui.shell.PageTopBar
 import tech.musxi.player.ui.shell.TitleProbe
 import tech.musxi.player.ui.shell.TopBarHeight
+import tech.musxi.player.ui.shell.hasScrollableRange
 import tech.musxi.player.ui.shell.hasShellTopBar
 import tech.musxi.player.ui.shell.largeTitle
 import tech.musxi.player.ui.shell.rememberTitleProbe
+import tech.musxi.player.ui.theme.Haptic
+import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.tabular
 
-/**
- * How a track line looks. NUMBERED is the shipped reading; COVER is a recorded alternative.
- */
-enum class TrackRowStyle {
-    /** No cover, the position number instead. */
-    NUMBERED,
+private val NumberSlotWidth = 24.dp
 
-    /** A 40dp cover per row: flush by construction, but a screen of covers is louder. */
-    COVER,
-}
-
-/**
- * Where the number sits inside [TrackRowStyle.NUMBERED].
- *
- * The first attempt right-aligned it in a 32dp column starting at the page margin, which put the
- * ink of a single digit at 44dp while the durations ended at 340dp. Measured on the render, that is
- * 23dp of asymmetry, and the owner spotted it immediately as "left wide, right narrow". The fix is
- * the same rule the right edge already followed: the outer edge is fixed at the page margin and the
- * ragged side faces inward.
- */
-enum class NumberStyle {
-    /**
-     * Shipped. Page margin, 24dp column, natural digits, one size smaller than the title and 70%
-     * of the variant colour, aligned to the title's baseline rather than centred in the row.
-     */
-    FLUSH_SMALL,
-
-    /**
-     * Recorded alternative. Zero-padded to the playlist's own digit count, which freezes the inner
-     * edge too — at the cost of spelling "002" in a long playlist.
-     */
-    ZERO_PAD,
-}
-
-private data class NumberSlot(val width: Dp, val padded: Boolean)
-
-private fun NumberStyle.slot(digits: Int): NumberSlot = when (this) {
-    // Three-digit playlists need the wider column. The direction is explicit that the whole list
-    // switches together rather than row by row.
-    NumberStyle.ZERO_PAD -> NumberSlot(if (digits >= 3) 28.dp else 20.dp, true)
-    NumberStyle.FLUSH_SMALL -> NumberSlot(24.dp, false)
-}
-
-private fun NumberStyle.label(index: Int, digits: Int): String =
-    if (this == NumberStyle.ZERO_PAD) "${index + 1}".padStart(digits, '0') else "${index + 1}"
+private fun formatTrackNumber(index: Int): String = "${index + 1}"
 
 /**
  * One playlist's tracks: the library tab's second level.
@@ -146,8 +126,6 @@ fun TrackListContent(
     pendingSongId: String? = null,
     /** Room for the floating dock: content scrolls under it, so the last row must clear it. */
     bottomInset: Dp = 0.dp,
-    rowStyle: TrackRowStyle = TrackRowStyle.NUMBERED,
-    numberStyle: NumberStyle = NumberStyle.FLUSH_SMALL,
     /** The same song menu search has. A row gets its "more" button when any action below is given. */
     songActions: (SongSummary) -> SongActionsUi = { SongActionsUi() },
     onPlayNext: ((SongSummary) -> Unit)? = null,
@@ -164,8 +142,6 @@ fun TrackListContent(
     onCancelFill: () -> Unit = {},
 ) {
     val playlist = state.playlist ?: return
-    // Every number in the list pads to the same width, decided once from the playlist's own count.
-    val digits = maxOf(2, playlist.trackCount.toString().length)
     val canMore = onPlayNext != null || onAddToQueue != null || onToggleFavorite != null || onManagePlaylists != null
     // Stable id of the row whose menu is open, if any.
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -175,7 +151,35 @@ fun TrackListContent(
     // beneath it; the playlist's name moves onto the bar once the header's has gone under it.
     val shellBar = hasShellTopBar() && !searching
     val titleProbe = rememberTitleProbe()
-    titleProbe.away = { trackList.firstVisibleItemIndex > 0 }
+    androidx.compose.runtime.SideEffect { titleProbe.away = { trackList.firstVisibleItemIndex > 0 } }
+    val minCollapseRangePx = with(LocalDensity.current) { MinScrollableRange.toPx() }
+    val scope = rememberCoroutineScope()
+    val haptic = rememberHaptics()
+    val playingTrackIndex = remember(state.items, nowPlayingId, search.active) {
+        if (search.active || nowPlayingId == null) -1
+        else state.items.indexOfFirst { it.key.stableId == nowPlayingId }
+    }
+    // Header is item 0, ActionRow is item 1.
+    val playingListIndex = if (playingTrackIndex >= 0) playingTrackIndex + 2 else -1
+    val currentItems by rememberUpdatedState(state.items)
+    val currentPlayingId by rememberUpdatedState(nowPlayingId)
+    val searchActive by rememberUpdatedState(search.active)
+    val playingOffScreen by remember(trackList, playingListIndex) {
+        derivedStateOf {
+            playingListIndex >= 0 && trackList.layoutInfo.visibleItemsInfo.none { it.index == playingListIndex }
+        }
+    }
+    var locateVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(trackList.isScrollInProgress, playingOffScreen) {
+        if (!playingOffScreen) {
+            locateVisible = false
+        } else if (trackList.isScrollInProgress) {
+            locateVisible = true
+        } else if (locateVisible) {
+            delay(3_000L)
+            locateVisible = false
+        }
+    }
     val searchButton: (@Composable () -> Unit)? = if (onSearch != null) {
         { SearchButton(onOpenSearch) }
     } else {
@@ -191,95 +195,134 @@ fun TrackListContent(
             },
             leading = { BackButton(onBack) },
             trailing = searchButton,
+            canCollapse = { trackList.hasScrollableRange(minCollapseRangePx) },
         )
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
-        if (searching) {
-            PlaylistSearchBar(query = search.query, onChange = onSearch, onClose = onCloseSearch)
-        } else if (!shellBar) {
-            TopBar(onBack, onSearch = if (onSearch != null) onOpenSearch else null)
-        }
-        val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
-        PullToRefreshBox(
-            isRefreshing = state.refreshing,
-            onRefresh = onPullRefresh,
-            modifier = Modifier.fillMaxSize(),
-            state = pull,
-            // Under the shell's bar the spinner comes out below it, not behind the back button.
-            indicator = {
-                androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
-                    state = pull,
-                    isRefreshing = state.refreshing,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = if (shellBar) TopBarHeight else 0.dp),
-                )
-            },
-        ) {
-            // As on the library page: the next page loads by itself near the end; the footer pill
-            // is the retry after a failure.
-            tech.musxi.player.ui.components.AutoLoadMore(
-                listState = trackList,
-                canLoadMore = state.canLoadMore,
-                failed = state.error != null,
-                onLoadMore = onLoadMore,
-            )
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = trackList,
-                contentPadding = PaddingValues(top = if (shellBar) TopBarHeight else 0.dp, bottom = bottomInset),
+    ReadableWidthBox {
+        Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
+            if (searching) {
+                PlaylistSearchBar(query = search.query, onChange = onSearch, onClose = onCloseSearch)
+            } else if (!shellBar) {
+                TopBar(onBack, onSearch = if (onSearch != null) onOpenSearch else null)
+            }
+            val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = onPullRefresh,
+                modifier = Modifier.fillMaxSize(),
+                state = pull,
+                // Under the shell's bar the spinner comes out below it, not behind the back button.
+                indicator = {
+                    androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                        state = pull,
+                        isRefreshing = state.refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (shellBar) TopBarHeight else 0.dp),
+                    )
+                },
             ) {
-                if (search.active) {
-                    item { SearchNote(search, onFillForSearch, onCancelFill) }
-                    // Row numbers stay the song's place in the playlist, so a result still says
-                    // where it sits.
-                    val positions = state.items.withIndex().associate { (i, s) -> s.key.stableId to i }
-                    itemsIndexed(search.results, key = { _, song -> "found-" + song.key.stableId }) { _, song ->
-                        TrackLine(
-                            index = positions[song.key.stableId] ?: 0,
-                            song = song,
-                            style = rowStyle,
-                            numberStyle = numberStyle,
-                            digits = digits,
-                            playing = song.key.stableId == nowPlayingId,
-                            preparing = song.key.stableId == pendingSongId,
-                            onClick = { onSongClick(song) },
-                        )
+                // As on the library page: the next page loads by itself near the end; the footer pill
+                // is the retry after a failure.
+                tech.musxi.player.ui.components.AutoLoadMore(
+                    listState = trackList,
+                    canLoadMore = state.canLoadMore,
+                    failed = state.error != null,
+                    onLoadMore = onLoadMore,
+                )
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = trackList,
+                    contentPadding = PaddingValues(top = if (shellBar) TopBarHeight else 0.dp, bottom = bottomInset),
+                ) {
+                    if (search.active) {
+                        item { SearchNote(search, onFillForSearch, onCancelFill) }
+                        // Row numbers stay the song's place in the playlist, so a result still says
+                        // where it sits.
+                        val positions = state.items.withIndex().associate { (i, s) -> s.key.stableId to i }
+                        itemsIndexed(search.results, key = { _, song -> "found-" + song.key.stableId }) { _, song ->
+                            TrackLine(
+                                index = positions[song.key.stableId] ?: 0,
+                                song = song,
+                                playing = song.key.stableId == nowPlayingId,
+                                preparing = song.key.stableId == pendingSongId,
+                                onClick = { onSongClick(song) },
+                            )
+                        }
+                        return@LazyColumn
                     }
-                    return@LazyColumn
+                    item { Header(state, playlist, dark, titleProbe) }
+                    item { ActionRow(state, onPlayAll) }
+                    when {
+                        state.items.isEmpty() && state.loading -> item { LoadingBlock() }
+                        state.items.isEmpty() && state.error != null -> item { FailureBlock(onRetry) }
+                        else -> itemsIndexed(
+                            state.items,
+                            key = { _, song -> song.key.stableId },
+                        ) { index, song ->
+                            TrackLine(
+                                index = index,
+                                song = song,
+                                playing = song.key.stableId == nowPlayingId,
+                                preparing = song.key.stableId == pendingSongId,
+                                onClick = { onSongClick(song) },
+                                onMore = if (canMore) ({ menuFor = song.key.stableId }) else null,
+                                menu = if (canMore) ({
+                                    SongActionsMenu(
+                                        expanded = menuFor == song.key.stableId,
+                                        onDismiss = { menuFor = null },
+                                        ui = songActions(song),
+                                        onPlayNext = onPlayNext?.let { act -> { act(song) } },
+                                        onAddToQueue = onAddToQueue?.let { act -> { act(song) } },
+                                        onToggleFavorite = onToggleFavorite?.let { act -> { act(song) } },
+                                        onManagePlaylists = onManagePlaylists?.let { act -> { act(song) } },
+                                    )
+                                }) else null,
+                            )
+                        }
+                    }
+                    item { Footer(state, onLoadMore, onRetry) }
                 }
-                item { Header(state, playlist, dark, titleProbe) }
-                item { ActionRow(state, onPlayAll) }
-                when {
-                    state.items.isEmpty() && state.loading -> item { LoadingBlock() }
-                    state.items.isEmpty() && state.error != null -> item { FailureBlock(onRetry) }
-                    else -> itemsIndexed(
-                        state.items,
-                        key = { _, song -> song.key.stableId },
-                    ) { index, song ->
-                        TrackLine(
-                            index = index,
-                            song = song,
-                            style = rowStyle,
-                            numberStyle = numberStyle,
-                            digits = digits,
-                            playing = song.key.stableId == nowPlayingId,
-                            preparing = song.key.stableId == pendingSongId,
-                            onClick = { onSongClick(song) },
-                            onMore = if (canMore) ({ menuFor = song.key.stableId }) else null,
-                            menu = if (canMore) ({
-                                SongActionsMenu(
-                                    expanded = menuFor == song.key.stableId,
-                                    onDismiss = { menuFor = null },
-                                    ui = songActions(song),
-                                    onPlayNext = onPlayNext?.let { act -> { act(song) } },
-                                    onAddToQueue = onAddToQueue?.let { act -> { act(song) } },
-                                    onToggleFavorite = onToggleFavorite?.let { act -> { act(song) } },
-                                    onManagePlaylists = onManagePlaylists?.let { act -> { act(song) } },
-                                )
-                            }) else null,
-                        )
+                val canLocate = locateVisible && playingOffScreen
+                val locateEnabled by rememberUpdatedState(canLocate)
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = bottomInset + 12.dp),
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = canLocate,
+                        enter = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = Motion.Scale.FloatingButton),
+                        exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = Motion.Scale.FloatingButton),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .shadow(8.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f))
+                                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
+                                .then(if (locateEnabled) Modifier.clickable(role = Role.Button) {
+                                    scope.launch {
+                                        val id = currentPlayingId ?: return@launch
+                                        if (searchActive) return@launch
+                                        val index = currentItems.indexOfFirst { it.key.stableId == id }
+                                        if (index < 0) return@launch
+                                        haptic(Haptic.TICK)
+                                        locateVisible = false
+                                        val vh = trackList.layoutInfo.viewportSize.height
+                                        trackList.animateScrollToItem(index + 2, -(vh / 3))
+                                    }
+                                }.semantics { contentDescription = "定位当前播放" } else Modifier),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.MyLocation,
+                                contentDescription = null,
+                                tint = nowPlayingAccent(),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
-                item { Footer(state, onLoadMore, onRetry) }
             }
         }
     }
@@ -524,9 +567,6 @@ private fun ActionRow(state: TrackListUiState, onPlayAll: () -> Unit) {
 private fun TrackLine(
     index: Int,
     song: SongSummary,
-    style: TrackRowStyle,
-    numberStyle: NumberStyle,
-    digits: Int,
     playing: Boolean,
     preparing: Boolean = false,
     onClick: () -> Unit,
@@ -534,58 +574,44 @@ private fun TrackLine(
     menu: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val slot = numberStyle.slot(digits)
     // The number grows with the font, so "10" is not cut to "1" at 200%; never below its dp width.
-    val slotWidth = slot.width * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val slotWidth = NumberSlotWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val lines = listLines()
     val accent = nowPlayingAccent()
     // A PlainRow like every list row: the content plus the shared padding, 56dp at least, so the row
     // grows with the font instead of clipping its two lines.
     PlainRow(onClick = onClick) {
-        if (style == TrackRowStyle.COVER) {
-            Cover(
-                seed = song.album.ifBlank { song.key.stableId },
-                modifier = Modifier.size(40.dp),
-                shape = MaterialTheme.shapes.small,
-                url = song.coverUrl,
-            )
-            Spacer(Modifier.width(12.dp))
-        }
         Column(Modifier.weight(1f)) {
             Row {
-                if (style == TrackRowStyle.NUMBERED) {
-                    if (playing) {
-                        // Same slot, same left edge: the signal replaces the number instead of
-                        // being added next to it.
-                        Box(
-                            Modifier.width(slotWidth).height(20.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            PlayingBars(accent)
-                        }
-                    } else {
-                        Text(
-                            numberStyle.label(index, digits),
-                            // Baseline, not vertical centre: the number reads as the start of the
-                            // title's line instead of floating between the two lines.
-                            modifier = Modifier.width(slotWidth).alignByBaseline(),
-                            style = MaterialTheme.typography.labelMedium.tabular.copy(
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            color = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                            textAlign = TextAlign.Start,
-                            maxLines = 1,
-                        )
+                if (playing) {
+                    // Same slot, same left edge: the signal replaces the number instead of
+                    // being added next to it.
+                    Box(
+                        Modifier.width(slotWidth).height(20.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        PlayingBars(accent)
                     }
-                    Spacer(Modifier.width(12.dp))
+                } else {
+                    Text(
+                        formatTrackNumber(index),
+                        // Baseline, not vertical centre: the number reads as the start of the
+                        // title's line instead of floating between the two lines.
+                        modifier = Modifier.width(slotWidth).alignByBaseline(),
+                        style = MaterialTheme.typography.labelMedium.tabular.copy(
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Start,
+                        maxLines = 1,
+                    )
                 }
+                Spacer(Modifier.width(12.dp))
                 Text(
                     song.title,
                     modifier = Modifier.alignByBaseline(),
                     style = MaterialTheme.typography.titleSmall,
-                    // A cover row has no index slot to replace, so the playing signal is the one
-                    // change that adds no element: the title, already where the eye lands.
-                    color = if (playing && style == TrackRowStyle.COVER) accent else cs.onSurface,
+                    color = cs.onSurface,
                     maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -596,11 +622,7 @@ private fun TrackLine(
                 color = if (preparing) accent else cs.onSurfaceVariant,
                 maxLines = lines,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (style == TrackRowStyle.NUMBERED) {
-                    Modifier.padding(start = slotWidth + 12.dp)
-                } else {
-                    Modifier
-                },
+                modifier = Modifier.padding(start = slotWidth + 12.dp),
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -612,7 +634,7 @@ private fun TrackLine(
         if (onMore != null) {
             // Same button as a search row; the menu is its sibling so it anchors to the button.
             Box {
-                IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onMore, modifier = Modifier.expandedTouchSlot(RowSpec.action)) {
                     Icon(
                         Icons.Filled.MoreVert, contentDescription = "更多操作",
                         tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp),

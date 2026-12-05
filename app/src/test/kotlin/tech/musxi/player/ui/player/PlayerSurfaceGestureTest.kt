@@ -13,6 +13,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -56,7 +57,7 @@ class PlayerSurfaceGestureTest {
         var previouses = 0
     }
 
-    private fun host(open: Boolean, hasPrevious: Boolean = true, hasNext: Boolean = true): Host {
+    private fun host(open: Boolean, hasPrevious: Boolean = true, hasNext: Boolean = true, lyrics: LyricsUi? = null): Host {
         val h = Host().also { it.expanded = open }
         compose.setContent {
             CompositionLocalProvider(LocalHapticFeedback provides h.haptics) {
@@ -72,7 +73,7 @@ class PlayerSurfaceGestureTest {
                             onPlayPause = {}, onPrevious = { h.previouses++ }, onNext = { h.nexts++ },
                         ) { surface ->
                             h.link = surface
-                            tech.musxi.player.ui.player.FullPlayer(ui = ui, dark = false, surface = surface)
+                            FullPlayer(ui = ui, dark = false, surface = surface, lyrics = lyrics)
                         }
                     }
                 }
@@ -155,5 +156,34 @@ class PlayerSurfaceGestureTest {
         drag(Offset(400f, 600f), Offset(340f, 600f), millis = 1000)
         assertEquals(0, h.nexts)
         assertEquals(0, h.previouses)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun wideLyricsDoesNotSwitchTracksButCoverDoes() {
+        val h = host(open = true, lyrics = tech.musxi.player.ui.design.lyricsTimed())
+        val cover = compose.runOnIdle { checkNotNull(h.link.probe.cover) }
+        assertTrue(compose.runOnIdle { h.link.probe.coverStaysFull })
+        val surface = compose.onNodeWithTag("player-surface")
+        val surfaceBounds = surface.getUnclippedBoundsInRoot()
+        val lyricsBounds = compose.onNodeWithTag("lyrics-viewport").getUnclippedBoundsInRoot()
+        surface.performTouchInput {
+            val start = Offset(
+                ((lyricsBounds.left + lyricsBounds.right) / 2 - surfaceBounds.left).toPx(),
+                ((lyricsBounds.top + lyricsBounds.bottom) / 2 - surfaceBounds.top).toPx(),
+            )
+            swipe(start, start - Offset(200f, 0f), durationMillis = 140L)
+        }
+        compose.waitForIdle()
+        assertEquals(0, h.nexts)
+        // The inline cover sits by the left edge in this short window. Swipe inward to keep
+        // the whole gesture inside the Activity, including the release.
+        surface.performTouchInput {
+            val start = cover.center - Offset(surfaceBounds.left.toPx(), surfaceBounds.top.toPx())
+            check(start.x in 0f..width.toFloat() && start.y in 0f..height.toFloat()) { "Cover $cover is outside $surfaceBounds" }
+            swipe(start, start + Offset(240f, 0f), durationMillis = 150L)
+        }
+        compose.waitForIdle()
+        assertEquals("Inward swipe from $cover in $surfaceBounds", 1, h.previouses)
     }
 }

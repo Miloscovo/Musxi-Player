@@ -93,6 +93,7 @@ fun AccountScreen(
                             onDismiss = dialogs::dismissMenu,
                             onReverify = { onReverify(row.platform) },
                             onSignOut = { dialogs.requestSignOut(row.platform) },
+                            onRelogin = { onRelogin(row.platform) },
                         )
                     },
                 )

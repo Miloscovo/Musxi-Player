@@ -96,6 +96,8 @@ class LocalAudioVersionStoreTest {
         SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.delete("meta", "key IN (?, ?)", arrayOf("organization_revision", "progress_revision"))
             db.execSQL("ALTER TABLE directories DROP COLUMN last_refresh_failures")
+            db.execSQL("DROP INDEX folders_order")
+            db.execSQL("ALTER TABLE folders DROP COLUMN sort_position")
             db.version = 5
         }
         store = SqliteLocalAudioStore(context, path)
@@ -115,11 +117,33 @@ class LocalAudioVersionStoreTest {
         store.close()
         SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("ALTER TABLE directories DROP COLUMN last_refresh_failures")
+            db.execSQL("DROP INDEX folders_order")
+            db.execSQL("ALTER TABLE folders DROP COLUMN sort_position")
             db.version = 6
         }
         store = SqliteLocalAudioStore(context, path)
         assertEquals(before, store.read())
         assertEquals(0, store.read().directories.single().lastRefreshFailures)
+    }
+
+    @Test fun schemaSevenMigrationPreservesCreationOrderAndEnablesPersistentMoves() {
+        val first = store.createFolder("先插入")
+        val second = store.createFolder("同时间后插入")
+        val earlier = store.createFolder("更早创建")
+        store.close()
+        SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP INDEX folders_order")
+            db.execSQL("ALTER TABLE folders DROP COLUMN sort_position")
+            db.execSQL("UPDATE folders SET created_at_ms = 10")
+            db.execSQL("UPDATE folders SET created_at_ms = 5 WHERE id = ?", arrayOf(earlier.id))
+            db.version = 7
+        }
+        store = SqliteLocalAudioStore(context, path)
+        assertEquals(listOf(earlier.id, first.id, second.id), store.read().folders.map { it.id })
+        store.moveFolder(second.id, true)
+        store.close()
+        store = SqliteLocalAudioStore(context, path)
+        assertEquals(listOf(second.id, earlier.id, first.id), store.read().folders.map { it.id })
     }
 
     @Test fun damagedCounterAndOverflowFailWithoutResetOrPartialProgressWrite() {

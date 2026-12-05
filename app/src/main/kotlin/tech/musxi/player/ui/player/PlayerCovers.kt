@@ -51,12 +51,15 @@ internal data class CoverRef(val seed: String, val url: String?)
 internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisDragHandler {
     var offset by mutableFloatStateOf(0f)
         private set
+    var miniOffset by mutableFloatStateOf(0f)
+        private set
     var anchor by mutableIntStateOf(start)
         private set
 
     // From composition; read only when a gesture or an index change happens.
     var slot = 1f
-    var coverWidth = 1f
+    var coverWidth: () -> Float = { 1f }
+    var miniWidth = 1f
     var density = 1f
     var reduced = false
     var hasPrevious = false
@@ -67,16 +70,25 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
     var onNext: () -> Unit = {}
     var onPrevious: () -> Unit = {}
     var interactive: () -> Boolean = { false }
+    var miniInteractive: () -> Boolean = { false }
+    var coverHit: (Offset) -> Boolean = { true }
+    var currentSlot: () -> Any? = { anchor }
     var verticalDrag: AxisDragHandler? = null
 
     private var raw = 0f
     private var dragging = false
+    private var miniMode = false
+    private var downSlot: Any? = null
+    private var hasDownSlot = false
+    private var gestureSlot: Any? = null
+    private var thresholdHapticPlayed = false
     // The queue moved under the finger: the offset is then measured from a new anchor, so this
     // release only lets the covers settle and never changes song.
     private var rebasedInDrag = false
     private var sliding = 0
     private var velocity = 0f
     private var job: Job? = null
+    private var miniJob: Job? = null
 
     /**
      * A finger or a committed slide is moving the covers. Only then may the playing cover sit away
@@ -107,13 +119,26 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
     }
 
     // Horizontal drags are ours; vertical ones belong to the player pull.
+    override fun onDown() {
+        downSlot = currentSlot()
+        hasDownSlot = true
+    }
+
     override fun allows(vertical: Boolean, down: Offset): Boolean =
-        if (vertical) verticalDrag?.allows(true, down) == true else interactive()
+        if (vertical) verticalDrag?.allows(true, down) == true else (miniInteractive() || interactive() && coverHit(down))
 
     override fun onLock(vertical: Boolean) {
+        if (!vertical) gestureSlot = if (hasDownSlot) downSlot else currentSlot()
+        hasDownSlot = false
         if (vertical) {
             verticalDrag?.onLock(true)
+        } else if (!interactive() && miniInteractive()) {
+            miniJob?.cancel()
+            miniMode = true
+            thresholdHapticPlayed = false
+            raw = miniOffset
         } else {
+            miniMode = false
             job?.cancel()
             sliding = 0
             dragging = true
@@ -125,6 +150,17 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
     override fun onDelta(vertical: Boolean, delta: Float) {
         if (vertical) {
             verticalDrag?.onDelta(true, delta)
+        } else if (miniMode) {
+            raw += delta
+            val maxDrag = minOf(miniWidth * 0.42f, 120f * density).coerceAtLeast(1f)
+            val next = PlayerMotion.swipeOffset(raw, hasPrevious, hasNext, reduced).coerceIn(-maxDrag, maxDrag)
+            miniOffset = next
+            val commitDist = miniSwipeThresholdPx(miniWidth, density)
+            val past = (next <= -commitDist && hasNext) || (next >= commitDist && hasPrevious)
+            if (past && !thresholdHapticPlayed) {
+                thresholdHapticPlayed = true
+                haptic(Haptic.THRESHOLD)
+            }
         } else {
             raw += delta
             offset = PlayerMotion.swipeOffset(raw, hasPrevious, hasNext, reduced)
@@ -136,6 +172,23 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
             verticalDrag?.onEnd(true, velocity)
             return
         }
+        if (gestureSlot == null || gestureSlot != currentSlot() || (if (miniMode) !miniInteractive() else !interactive())) {
+            onCancel(false)
+            return
+        }
+        if (miniMode) {
+            miniMode = false
+            val dir = miniSwipeDirection(miniOffset, velocity, miniWidth, density, hasPrevious, hasNext)
+            if (dir != 0) {
+                if (!thresholdHapticPlayed) {
+                    thresholdHapticPlayed = true
+                    haptic(Haptic.THRESHOLD)
+                }
+                if (dir > 0) onNext() else onPrevious()
+            }
+            settleMini(velocity)
+            return
+        }
         dragging = false
         if (rebasedInDrag) {
             rebasedInDrag = false
@@ -143,12 +196,34 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
             return
         }
         val dir = PlayerMotion.swipeDirection(
-            offset, velocity, coverWidth, Gestures.FlingDpPerSecond * density, hasPrevious, hasNext,
+            offset, velocity, coverWidth(), Gestures.FlingDpPerSecond * density, hasPrevious, hasNext,
         )
         if (dir == 0) settle(velocity) else commit(dir, velocity)
     }
 
-    override fun onCancel(vertical: Boolean) = onEnd(vertical, 0f)
+    override fun onCancel(vertical: Boolean) {
+        if (vertical) {
+            verticalDrag?.onCancel(true)
+        } else if (miniMode) {
+            miniMode = false
+            settleMini(0f)
+        } else {
+            dragging = false
+            rebasedInDrag = false
+            settle(0f)
+        }
+    }
+
+    private fun settleMini(velocity: Float) {
+        miniJob?.cancel()
+        if (reduced) {
+            miniOffset = 0f
+            return
+        }
+        miniJob = scope.launch {
+            animate(miniOffset, 0f, velocity, Motion.release()) { value, _ -> miniOffset = value }
+        }
+    }
 
     private fun commit(dir: Int, velocity: Float) {
         haptic(Haptic.TICK)
@@ -182,6 +257,28 @@ internal class CoverSwipe(private val scope: CoroutineScope, start: Int) : AxisD
     }
 }
 
+internal fun miniSwipeThresholdPx(miniWidth: Float, density: Float): Float =
+    minOf(miniWidth * Gestures.CoverSwipeFraction, Gestures.MiniSwipeMaxDistanceDp * density)
+
+internal fun miniSwipeDirection(
+    offset: Float,
+    velocity: Float,
+    miniWidth: Float,
+    density: Float,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+): Int {
+    val flingPx = Gestures.MiniSwipeFlingDpPerSecond * density
+    val threshold = miniSwipeThresholdPx(miniWidth, density)
+    return when {
+        velocity <= -flingPx && hasNext -> 1
+        velocity >= flingPx && hasPrevious -> -1
+        offset <= -threshold && hasNext -> 1
+        offset >= threshold && hasPrevious -> -1
+        else -> 0
+    }
+}
+
 internal fun Shape.radiusPx(density: Density): Float =
     (this as? CornerBasedShape)?.topStart?.toPx(Size(1000f, 1000f), density) ?: 0f
 
@@ -198,6 +295,8 @@ internal fun PlayerCoverStack(
     probe: PlayerProbe,
     index: Int,
     current: CoverRef,
+    previous: CoverRef?,
+    next: CoverRef?,
     /** Task 2: 0 on the cover page, 1 on the lyrics page, where the cover is the title bar's tile. */
     lyricsT: State<Float>,
 ) {
@@ -207,8 +306,8 @@ internal fun PlayerCoverStack(
     for (i in index - 1..index + 1) {
         val ref = when (i) {
             index -> current
-            index - 1 -> swipe.previous
-            index + 1 -> swipe.next
+            index - 1 -> previous
+            index + 1 -> next
             else -> null
         } ?: continue
         if (i != index && !showNeighbours) continue
@@ -241,8 +340,8 @@ private fun CoverLayer(
                 val big = probe.coverOr(frame)
                 val pp = progress.p.value.coerceIn(0f, 1f)
                 val square = Rect(big.left, big.top, big.left + big.width, big.top + big.width)
-                // On the lyrics page the cover is not hidden: it flies into the title bar's tile.
-                val t = lyricsT().coerceIn(0f, 1f)
+                // On narrow lyrics pages the cover flies into the title bar tile; wide two-pane keeps it anchored.
+                val t = if (probe.coverStaysFull) 0f else lyricsT().coerceIn(0f, 1f)
                 val tile = probe.tile ?: LyricsTransition.fallbackTile(square, LyricsTransition.TileSize.toPx())
                 val target = if (t > 0f) PlayerMotion.lerpRect(square, tile, t) else square
                 val rect = PlayerMotion.lerpRect(frame.miniCover, target, pp)
@@ -251,11 +350,13 @@ private fun CoverLayer(
                 scaleX = scale
                 scaleY = scale
                 val rel = if (isCurrent && !swipe.following()) 0 else i - swipe.anchor
-                translationX = rect.left + (rel * frame.slot + swipe.offset) * scale
+                val miniShift = if (isCurrent && pp < 0.05f) swipe.miniOffset else 0f
+                translationX = rect.left + (rel * frame.slot + swipe.offset) * scale + miniShift
                 translationY = rect.top
                 // Neighbours only show once the big cover is at rest size, and never beside the tile.
-                alpha = if (isCurrent) 1f
+                val visibleAlpha = if (isCurrent) 1f
                 else ((pp - 0.9f) / 0.1f).coerceIn(0f, 1f) * LyricsTransition.neighbourAlpha(t)
+                alpha = visibleAlpha * if (probe.hideCover) 1f - PlayerMotion.fullAlpha(pp) else 1f
                 val restRadius = lerp(fullRadius, miniRadius, t)
                 shape = RoundedCornerShape(lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f))
                 clip = true

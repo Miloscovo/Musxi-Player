@@ -33,6 +33,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tech.musxi.core.playback.*
 import tech.musxi.core.library.SongSummary
 import tech.musxi.core.localaudio.*
@@ -54,6 +56,7 @@ class MusxiPlaybackService : MediaSessionService() {
     private var qualityRequest = 0L
     private val qualityTimeout = Runnable { finishQualitySwitch(PlaybackFailure.TIMEOUT) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playbackModeLock = Mutex()
     private val main = Handler(Looper.getMainLooper())
     private var mediaCardLyricsPublisher: MediaCardLyricsPublisher? = null
     private val recovery = QueueRecoveryPolicy()
@@ -77,6 +80,7 @@ class MusxiPlaybackService : MediaSessionService() {
     private var localSources: LocalQueueSources? = null
     private val localPositions = mutableMapOf<String, Long>()
     private var localFailure: LocalAudioError? = null
+    private var localRecovery: LocalAudioRecoveryAction? = null
     private var localPositionOverride = false
     private var localEndTicket: String? = null
     private var localCheckpointEnabled = false
@@ -244,7 +248,8 @@ class MusxiPlaybackService : MediaSessionService() {
 
     private fun clearLocalQueue() {
         localSources?.clear()
-        localEntries = emptyList(); localFolderId = null; localPositions.clear(); localFailure = null; localEndTicket = null
+        localEntries = emptyList(); localFolderId = null; localPositions.clear()
+        localFailure = null; localRecovery = null; localEndTicket = null
         localCheckpointEnabled = false
         localUseStoredProgress = false; localRestoreActive = false
         player.playbackParameters = PlaybackParameters.DEFAULT
@@ -461,7 +466,7 @@ class MusxiPlaybackService : MediaSessionService() {
                             } else ticket?.let(sources::resetSource)
                             prefetchedSource = null
                         }
-                        recovery.reset(); failure = null; localFailure = null
+                        recovery.reset(); failure = null; localFailure = null; localRecovery = null
                         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) automaticTransitions++
                         publish()
                     } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
@@ -473,11 +478,18 @@ class MusxiPlaybackService : MediaSessionService() {
                 }
                 override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                     if (timeline.isEmpty && !editingQueue) {
-                        cancelSelection(); sources.clear(); clearLocalQueue(); queueSongs = emptyList(); activeGeneration = null; lastTicket = null
+                        cancelSelection(); sources.clear(); clearLocalQueue()
+                        localFailure = null; localRecovery = null
+                        queueSongs = emptyList(); activeGeneration = null; lastTicket = null
+                        publish()
                     }
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
+                        if (localFailure != null || localRecovery != null) {
+                            failure = null; localFailure = null; localRecovery = null
+                            publish()
+                        }
                         playedCurrentSlot = true
                         diagnostic(Stage.PLAYING)
                         if (isLocal) localCheckpointEnabled = true
@@ -529,6 +541,9 @@ class MusxiPlaybackService : MediaSessionService() {
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     val category = if (isLocal) classifyLocal(error) else classify(error)
+                    if (!isLocal && (localFailure != null || localRecovery != null)) {
+                        localFailure = null; localRecovery = null
+                    }
                     diagnostic(playerErrorStage(error), category, error.errorCode)
                     if (qualitySwitch != null) finishQualitySwitch(category) else recover(error, category)
                 }
@@ -538,6 +553,7 @@ class MusxiPlaybackService : MediaSessionService() {
                 }
             })
         }
+        applyPlaybackMode(host.currentPlaybackMode() ?: PlaybackModePreference())
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioInputFormatChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                 format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
@@ -574,6 +590,14 @@ class MusxiPlaybackService : MediaSessionService() {
         // cannot stop a newer queue accepted between the request and its batched execution.
         val sessionPlayer = object : ForwardingSimpleBasePlayer(player) {
             fun refresh() = invalidateState()
+            override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> =
+                changePlaybackMode(repeatMode = when (repeatMode) {
+                    Player.REPEAT_MODE_ONE -> "ONE"
+                    Player.REPEAT_MODE_ALL -> "ALL"
+                    else -> "OFF"
+                })
+            override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> =
+                changePlaybackMode(shuffleEnabled = shuffleModeEnabled)
             override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> =
                 changeLocalSpeed(playbackParameters)
             override fun getState(): SimpleBasePlayer.State {
@@ -657,6 +681,7 @@ class MusxiPlaybackService : MediaSessionService() {
                     .add(SessionCommand(COMMAND_FIND_SOURCES, Bundle.EMPTY))
                     .add(SessionCommand(COMMAND_CHECKPOINT, Bundle.EMPTY))
                     .add(SessionCommand(COMMAND_SLEEP_TIMER, Bundle.EMPTY))
+                    .add(SessionCommand(COMMAND_PLAYBACK_MODE, Bundle.EMPTY))
                     .add(SessionCommand(COMMAND_SELECT_OUTPUT, Bundle.EMPTY)).build())
                 return accepted.build()
             }
@@ -699,6 +724,19 @@ class MusxiPlaybackService : MediaSessionService() {
                 if (!isAppController(controller))
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                 when (customCommand.customAction) {
+                    COMMAND_PLAYBACK_MODE -> {
+                        val repeat = args.getString(EXTRA_REPEAT_MODE)
+                        val shuffle = args.getString(EXTRA_SHUFFLE_ENABLED)
+                        if (repeat !in setOf("OFF", "ONE", "ALL") || shuffle !in setOf("true", "false"))
+                            return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                        val result = SettableFuture.create<SessionResult>()
+                        val changed = changePlaybackMode(repeat, shuffle == "true")
+                        changed.addListener({
+                            val success = try { changed.get(); true } catch (_: Exception) { false }
+                            result.set(SessionResult(if (success) SessionResult.RESULT_SUCCESS else SessionError.ERROR_IO))
+                        }, { it.run() })
+                        return result
+                    }
                     COMMAND_SLEEP_TIMER -> {
                         val timer = sleepTimer ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
                         val mode = args.getString(EXTRA_SLEEP_MODE)
@@ -818,6 +856,38 @@ class MusxiPlaybackService : MediaSessionService() {
                 }
             }
         }
+    }
+
+    private fun applyPlaybackMode(mode: PlaybackModePreference) {
+        player.repeatMode = when (mode.repeatMode) {
+            "ONE" -> Player.REPEAT_MODE_ONE
+            "ALL" -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+        player.shuffleModeEnabled = mode.shuffleEnabled
+    }
+
+    /** Only explicit controller commands enter here. Queue installation never saves intent. */
+    private fun changePlaybackMode(repeatMode: String? = null, shuffleEnabled: Boolean? = null): ListenableFuture<Unit> {
+        val result = SettableFuture.create<Unit>()
+        val job = scope.launch {
+            try {
+                playbackModeLock.withLock {
+                    val mode = PlaybackModePreference(repeatMode ?: when (player.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> "ONE"
+                        Player.REPEAT_MODE_ALL -> "ALL"
+                        else -> "OFF"
+                    }, shuffleEnabled ?: player.shuffleModeEnabled)
+                    // Persist before publishing. A rejected write leaves the live mode unchanged.
+                    withContext(Dispatchers.IO) { host.savePlaybackMode(mode) }
+                    applyPlaybackMode(mode)
+                    refreshSessionState?.invoke()
+                    result.set(Unit)
+                }
+            } catch (error: Exception) { result.setException(error) }
+        }
+        job.invokeOnCompletion { error -> if (!result.isDone) result.setException(error ?: IllegalStateException("Player unavailable")) }
+        return result
     }
 
     private fun qualityCommand(command: String, args: Bundle): ListenableFuture<SessionResult> {
@@ -958,10 +1028,10 @@ class MusxiPlaybackService : MediaSessionService() {
                     clearLocalQueue()
                     queueSongs = queue.songs
                     historyTicket = null
-                    action.repeatMode?.let { player.repeatMode = when (it) {
-                        "ONE" -> Player.REPEAT_MODE_ONE; "ALL" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF
-                    } }
-                    action.shuffleEnabled?.let { player.shuffleModeEnabled = it }
+                    // A saved global choice wins over an older account-owned queue snapshot.
+                    val mode = host.currentPlaybackMode() ?: if (action.repeatMode != null && action.shuffleEnabled != null)
+                        PlaybackModePreference(action.repeatMode, action.shuffleEnabled) else null
+                    mode?.let(::applyPlaybackMode)
                     player.setMediaItems(items, queue.startIndex, action.positionMs)
                     lastTicket = currentTicket()
                 } finally { editingQueue = false }
@@ -1017,12 +1087,12 @@ class MusxiPlaybackService : MediaSessionService() {
             localPositions.clear(); queue.entries.forEach {
                 localPositions[it.audio.id] = LocalAudioMediaItems.positionMs(it.audio, it.resumePositionMs)
             }
-            failure = null; localFailure = null; lastSkipped = null; skippedCount = 0; refreshCount = 0
+            failure = null; localFailure = null; localRecovery = null
+            lastSkipped = null; skippedCount = 0; refreshCount = 0
             automaticTransitions = 0; consecutiveSkips = 0; recovery.reset()
-            player.repeatMode = when (queue.repeatMode) {
-                "ONE" -> Player.REPEAT_MODE_ONE; "ALL" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF
-            }
-            player.shuffleModeEnabled = queue.shuffleEnabled
+            val mode = host.currentPlaybackMode() ?: if (queue.restorePlaybackModes)
+                PlaybackModePreference(queue.repeatMode, queue.shuffleEnabled) else null
+            mode?.let(::applyPlaybackMode)
             player.setMediaItems(queue.entries.mapIndexed { index, entry ->
                 LocalAudioMediaItems.build(entry.audio, uris[index], localMetadata(entry), LOCAL_MEDIA_PREFIX + entry.audio.id)
             }, queue.startIndex, boundedLocalPosition(queue.positionMs, queue.entries[queue.startIndex].audio.id))
@@ -1056,7 +1126,7 @@ class MusxiPlaybackService : MediaSessionService() {
         finally { localPositionOverride = false }
         localCheckpointEnabled = true
         localRestoreActive = true
-        failure = null; localFailure = null; recovery.reset()
+        failure = null; localFailure = null; localRecovery = null; recovery.reset()
         playbackWanted = true; beginGatedPlayback()
         publish(); checkpoint()
         return SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1097,7 +1167,7 @@ class MusxiPlaybackService : MediaSessionService() {
             host.localAudioPlayback?.deactivateQueue(clear = true)
             sleepTimer?.cancel(); clearLocalQueue(); lastTicket = null
         }
-        failure = null; localFailure = null
+        failure = null; localFailure = null; localRecovery = null
         publishQueue(force = true); publish()
         if (next.isNotEmpty()) checkpoint()
         return SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1250,7 +1320,9 @@ class MusxiPlaybackService : MediaSessionService() {
         // update alternative-source history after that attempt has already been terminated.
         if (!playbackWanted && failure in setOf(PlaybackFailure.BACKGROUND_RESTRICTED, PlaybackFailure.TIMEOUT)) return
         if (isLocal) {
-            localFailure = localError(error)
+            val local = localFailure(error)
+            localFailure = local.error
+            localRecovery = local.recoveryAction
             failure = selectedFailure
             // A local recording must never be replaced by a network song or silently skipped.
             playbackWanted = false; player.pause(); checkpoint(); publish()
@@ -1586,7 +1658,7 @@ class MusxiPlaybackService : MediaSessionService() {
 
     private fun retryFromCommand(retryOriginal: Boolean = shouldRetryOriginal()) {
         if (isLocal) {
-            failure = null; localFailure = null; recovery.reset(); publish()
+            failure = null; localFailure = null; localRecovery = null; recovery.reset(); publish()
             return
         }
         if (failure == PlaybackFailure.BACKGROUND_RESTRICTED || failure == PlaybackFailure.TIMEOUT) { failure = null; publish() }
@@ -1680,17 +1752,18 @@ class MusxiPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun localError(error: Throwable): LocalAudioError {
+    private fun localError(error: Throwable): LocalAudioError = localFailure(error).error
+
+    private fun localFailure(error: Throwable): LocalAudioFailure {
         var cause: Throwable? = error
         repeat(12) {
-            when (val current = cause) {
-                is LocalAudioFailure -> return current.error
-                is SecurityException -> return LocalAudioError.PERMISSION_REQUIRED
-                is java.io.FileNotFoundException -> return LocalAudioError.NOT_FOUND
-            }
-            cause = cause?.cause
+            val current = cause
+            if (current is LocalAudioFailure) return current
+            if (current is SecurityException) return LocalAudioFailure(LocalAudioError.PERMISSION_REQUIRED)
+            if (current is java.io.FileNotFoundException) return LocalAudioFailure(LocalAudioError.NOT_FOUND)
+            cause = current?.cause
         }
-        return LocalAudioError.READ_FAILED
+        return LocalAudioFailure(LocalAudioError.READ_FAILED)
     }
 
     private fun isSourceSelectionError(error: PlaybackException): Boolean {
@@ -1720,6 +1793,7 @@ class MusxiPlaybackService : MediaSessionService() {
             putInt(EXTRA_SKIP_COUNT, skippedCount); putInt(EXTRA_REFRESH_COUNT, refreshCount); putInt(EXTRA_AUTO_COUNT, automaticTransitions)
             putString(EXTRA_CURRENT_TICKET, currentTicket())
             putString(EXTRA_LOCAL_FAILURE, localFailure?.name)
+            putString(EXTRA_LOCAL_RECOVERY, localRecovery?.name)
             putString(EXTRA_QUALITY_NAME, currentTicket()?.let(sources::currentQualityName))
         })
     }
@@ -1786,6 +1860,9 @@ class MusxiPlaybackService : MediaSessionService() {
     companion object {
         internal var validationService: java.lang.ref.WeakReference<MusxiPlaybackService>? = null
         const val COMMAND_APPLY_QUEUE = "musxi.applyQueue"
+        const val COMMAND_PLAYBACK_MODE = "musxi.playbackMode"
+        const val EXTRA_REPEAT_MODE = "musxi.repeatMode"
+        const val EXTRA_SHUFFLE_ENABLED = "musxi.shuffleEnabled"
         const val COMMAND_QUALITIES = "musxi.qualities"
         const val COMMAND_SET_QUALITY = "musxi.setQuality"
         const val COMMAND_SELECT_OUTPUT = "musxi.selectOutput"
@@ -1811,6 +1888,7 @@ class MusxiPlaybackService : MediaSessionService() {
         const val EXTRA_AUTO_COUNT = "musxi.autoCount"
         const val EXTRA_LOCAL_AUDIO_ID = "musxi.localAudioId"
         const val EXTRA_LOCAL_FAILURE = "musxi.localFailure"
+        const val EXTRA_LOCAL_RECOVERY = "musxi.localRecovery"
         private const val LOCAL_MEDIA_PREFIX = "local:"
         private const val MAX_AUTO_SKIPS = 3
     }

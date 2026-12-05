@@ -12,6 +12,7 @@ data class FavoriteIntent(
     val attempts: Int = 0,
     /** Monotonic clock reading when the user tapped, used only to give up after [FAVORITE_TIMEOUT_MS]. */
     val startedAtMs: Long,
+    val accountGeneration: Long = 0L,
 )
 
 /** What the shell should do next with an intent. */

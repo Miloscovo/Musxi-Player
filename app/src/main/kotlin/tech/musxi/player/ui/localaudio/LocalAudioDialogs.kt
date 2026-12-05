@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import tech.musxi.core.localaudio.LocalAudioRestorePreview
 import tech.musxi.player.ui.components.MusxiConfirmDialog
 import tech.musxi.player.ui.components.MusxiDialogTextField
 import tech.musxi.player.ui.components.MusxiTextFieldDialog
@@ -104,6 +105,32 @@ internal fun LocalConfirmDialog(
         danger = danger,
         busy = saving,
         busyLabel = "正在处理…",
+        eyebrow = "本地音频",
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
+}
+
+/**
+ * Confirms merging an organization backup into the existing local library after showing matched
+ * and unmatched counts.
+ */
+@Composable
+internal fun RestorePreviewDialog(
+    preview: LocalAudioRestorePreview,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    visible: Boolean = true,
+) {
+    MusxiConfirmDialog(
+        visible = visible,
+        title = "恢复整理记录？",
+        body = restorePreviewBody(preview),
+        confirmLabel = "恢复",
+        danger = false,
+        busy = saving,
+        busyLabel = "正在恢复…",
         eyebrow = "本地音频",
         onDismiss = onDismiss,
         onConfirm = onConfirm,

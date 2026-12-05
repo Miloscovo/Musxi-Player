@@ -1,11 +1,19 @@
 package tech.musxi.player
 
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import tech.musxi.player.ui.MainShell
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.MusxiTheme
@@ -32,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureEdgeToEdge()
         val app = application as MusxiApplication
         setContent {
             val settings by app.settings.collectAsState()
@@ -43,6 +52,10 @@ class MainActivity : ComponentActivity() {
             val mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT
             // Saved by name; a name this build does not know falls back to the default.
             MusxiTheme(accent = Accent.fromName(settings.accent), mode = mode) {
+                val windowBackground = MaterialTheme.colorScheme.background.toArgb()
+                SideEffect {
+                    window.setBackgroundDrawable(ColorDrawable(windowBackground))
+                }
                 // On a phone, spinners turn; tests and design sheets leave them still (see ProgressArc).
                 androidx.compose.runtime.CompositionLocalProvider(
                     tech.musxi.player.ui.components.LocalLiveIndicators provides true,
@@ -50,6 +63,18 @@ class MainActivity : ComponentActivity() {
                     MainShell(app, dark = dark)
                 }
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureEdgeToEdge() {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
         }
     }
 }

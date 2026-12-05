@@ -79,9 +79,7 @@ fun UpdateSheet(
     onDismiss: () -> Unit,
 ) {
     // Kept so the sheet slides out showing what it showed, instead of going blank first.
-    val last = remember { arrayOfNulls<ReleaseUi>(1) }
-    if (release != null) last[0] = release
-    val shown = release ?: last[0]
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(release)
     val dismiss by rememberUpdatedState(onDismiss)
     LaunchedEffect(visible, release == null) {
         if (visible && release == null) dismiss()

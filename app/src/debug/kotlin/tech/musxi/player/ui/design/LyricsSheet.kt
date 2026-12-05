@@ -1,4 +1,4 @@
-﻿package tech.musxi.player.ui.design
+package tech.musxi.player.ui.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -61,6 +61,10 @@ fun LyricsSheet(
     player: PlayerUi = playerNormal(),
     /** Whether the current lyric line takes the accent. The recommendation is no. */
     accentCurrent: Boolean = false,
+    alignment: tech.musxi.core.settings.LyricsAlignment = tech.musxi.core.settings.LyricsAlignment.CENTER,
+    mainFontWeight: Int = 500,
+    translationFontWeight: Int = 400,
+    inactiveBlur: Boolean = false,
 ) {
     MusxiTheme(accent = accent, mode = mode) {
         val dark = mode != ThemeMode.LIGHT
@@ -70,6 +74,10 @@ fun LyricsSheet(
                 dark = dark,
                 lyrics = ui,
                 lyricsAccentCurrent = accentCurrent,
+                lyricsAlignment = alignment,
+                lyricsMainFontWeight = mainFontWeight,
+                lyricsTranslationFontWeight = translationFontWeight,
+                lyricsInactiveBlur = inactiveBlur,
             )
             LyricsForm.FULL_PAGE -> LyricsFullPage(player, ui, dark)
         }

@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
+import tech.musxi.player.ui.theme.Haptic
+import tech.musxi.player.ui.theme.rememberHaptics
 
 /**
  * The PC player's compact character badge, adapted to a 48dp Android touch target.
@@ -49,6 +51,7 @@ internal fun TranslationChipButton(
 ) {
     if (translation.chip == TranslationChip.HIDDEN) return
     val cs = MaterialTheme.colorScheme
+    val haptic = rememberHaptics()
     val warning = translation.chip == TranslationChip.WARNING
     val retryOnly = warning && !translation.hasText
     val inert = translation.chip == TranslationChip.NONE
@@ -75,7 +78,9 @@ internal fun TranslationChipButton(
                 onClickLabel = clickLabel,
                 onClick = if (retryOnly) onRefresh else onToggle,
                 onLongClickLabel = if (translation.canRefresh && !retryOnly) "刷新译文" else null,
-                onLongClick = if (translation.canRefresh && !retryOnly) onRefresh else null,
+                // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
+                hapticFeedbackEnabled = false,
+                onLongClick = if (translation.canRefresh && !retryOnly) ({ haptic(Haptic.LONG_PRESS); onRefresh() }) else null,
             )
             .semantics {
                 contentDescription = "翻译"

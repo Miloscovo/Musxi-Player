@@ -37,10 +37,11 @@ class CoverSwipeTest {
         }
         compose.runOnIdle {
             swipe.slot = 360f
-            swipe.coverWidth = 300f
+            swipe.coverWidth = { 300f }
             swipe.density = 1f
             swipe.hasPrevious = hasPrevious
             swipe.hasNext = hasNext
+            swipe.interactive = { true }
             if (neighbours) {
                 swipe.previous = CoverRef("previous", null)
                 swipe.next = CoverRef("next", null)

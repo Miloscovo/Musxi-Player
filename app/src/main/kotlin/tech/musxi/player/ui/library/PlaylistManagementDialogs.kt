@@ -60,9 +60,7 @@ fun PlaylistManagementMenu(
 /** Keeps the last shown naming UI across the exit animation so the card fades out cleanly. */
 @Composable
 fun PlaylistNameDialogHost(ui: PlaylistNameUi?, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    val last = remember { arrayOfNulls<PlaylistNameUi>(1) }
-    if (ui != null) last[0] = ui
-    val shown = ui ?: last[0] ?: return
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(ui) ?: return
     PlaylistNameDialogContent(ui = shown, visible = ui != null, onDismiss = onDismiss, onConfirm = onConfirm)
 }
 
@@ -131,9 +129,7 @@ private fun PlaylistNameDialogContent(
 /** Keeps the last shown delete UI across the exit animation so the card fades out cleanly. */
 @Composable
 fun PlaylistDeleteDialogHost(ui: PlaylistDeleteUi?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val last = remember { arrayOfNulls<PlaylistDeleteUi>(1) }
-    if (ui != null) last[0] = ui
-    val shown = ui ?: last[0] ?: return
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(ui) ?: return
     PlaylistDeleteDialogContent(ui = shown, visible = ui != null, onDismiss = onDismiss, onConfirm = onConfirm)
 }
 
