@@ -1,6 +1,7 @@
 package tech.musxi.player.ui.account
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.MaterialTheme
@@ -48,8 +49,8 @@ class AccountDialogs internal constructor() {
 fun rememberAccountDialogs(): AccountDialogs = remember { AccountDialogs() }
 
 /**
- * Anchored glass menu for a connected account row: 重新验证 and 退出登录. Replaces the old first-layer
- * AlertDialog so non-destructive choices stay lightweight (spec section 9).
+ * Anchored glass menu for a connected account row: 重新验证, optional 重新登录 and 退出登录. Replaces the
+ * old first-layer AlertDialog so non-destructive choices stay lightweight (spec section 9).
  */
 @Composable
 fun AccountManageMenu(
@@ -59,6 +60,7 @@ fun AccountManageMenu(
     onDismiss: () -> Unit,
     onReverify: () -> Unit,
     onSignOut: () -> Unit,
+    onRelogin: (() -> Unit)? = null,
 ) {
     AnchoredMenu(expanded = expanded, onDismiss = onDismiss, preferAbove = false) {
         MenuHeader(title, subtitle)
@@ -70,6 +72,16 @@ fun AccountManageMenu(
             },
             icon = Icons.Outlined.Refresh,
         )
+        if (onRelogin != null) {
+            MenuItem(
+                label = "重新登录",
+                onClick = {
+                    onDismiss()
+                    onRelogin()
+                },
+                icon = Icons.AutoMirrored.Outlined.Login,
+            )
+        }
         MenuItem(
             label = "退出登录",
             onClick = {
@@ -93,9 +105,7 @@ fun AccountDialogsHost(
     onSignOut: (Platform) -> Unit,
 ) {
     // Keep the last platform across the exit animation so the card fades out cleanly.
-    val last = remember { arrayOfNulls<Platform>(1) }
-    dialogs.signingOut?.let { last[0] = it }
-    val platform = dialogs.signingOut ?: last[0] ?: return
+    val platform = tech.musxi.player.ui.components.rememberLastNonNull(dialogs.signingOut) ?: return
     val dark = MaterialTheme.colorScheme.background.isDarkSurface()
     MusxiConfirmDialog(
         visible = dialogs.signingOut != null,

@@ -209,6 +209,28 @@ class DialogOverlayTest {
         compose.onNodeWithText("周杰伦").assertIsDisplayed()
         compose.onNodeWithText("叶惠美").assertIsDisplayed()
         compose.onNodeWithText("无损").assertIsDisplayed()
+        // No format facts: no "音频格式" group and no note.
+        compose.onNodeWithText("音频格式").assertDoesNotExist()
+    }
+
+    @Test fun songInfoSheetShowsTheFormatGroupWithItsNote() {
+        compose.setContent {
+            MusxiTheme {
+                SongInfoSheet(
+                    visible = true,
+                    title = "晴天",
+                    rows = listOf("歌手" to "周杰伦"),
+                    onDismiss = {},
+                    format = tech.musxi.player.ui.player.AudioFormatRows(
+                        listOf("来源格式" to "FLAC · 44.1 kHz · 16 bit · 立体声", "应用输出" to "PCM · 48 kHz · 32 bit · 立体声"),
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("音频格式").assertIsDisplayed()
+        compose.onNodeWithText("FLAC · 44.1 kHz · 16 bit · 立体声").assertIsDisplayed()
+        compose.onNodeWithText("应用输出").assertIsDisplayed()
+        compose.onNodeWithText(tech.musxi.player.ui.player.AudioFormatNote).assertExists()
     }
 
     @Test fun largeFont200PercentStacksDialogButtonsAndKeeps44dpClearTarget() {

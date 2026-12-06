@@ -1,5 +1,6 @@
 package tech.musxi.player.ui.theme
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +12,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -24,6 +26,12 @@ object Space {
     val inner = 16.dp
     /** Height reserved above content for mini player + navigation bar. */
     val bottomChrome = 152.dp
+}
+
+/** Shared semantic colors outside Material's theme palette (P3-8). */
+object MusxiColors {
+    fun dangerFill(dark: Boolean): Color = if (dark) Color(0xFFE05A66) else Color(0xFFC63D49)
+    fun dangerText(dark: Boolean): Color = if (dark) Color(0xFFFF8E97) else Color(0xFFC63D49)
 }
 
 val MusxiShapes = Shapes(
@@ -112,13 +120,22 @@ fun musxiColorScheme(accent: Accent, mode: ThemeMode): ColorScheme {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MusxiTheme(accent: Accent = Accent.MIST, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalMusxi provides MusxiExtras(mode != ThemeMode.LIGHT, mode, accent)) {
+    // Both remembered: ColorScheme compares by identity and LocalColorScheme is a static local, so a
+    // fresh scheme on every recomposition of the caller (any settings change) invalidated the whole
+    // tree even when the accent and mode were the same.
+    val extras = remember(mode, accent) { MusxiExtras(mode != ThemeMode.LIGHT, mode, accent) }
+    val scheme = remember(accent, mode) { musxiColorScheme(accent, mode) }
+    val pressIndication = remember(scheme.onSurface, extras.dark) {
+        MusxiPressIndication(scheme.onSurface, pressedAlpha = if (extras.dark) 0.12f else 0.08f)
+    }
+    CompositionLocalProvider(LocalMusxi provides extras) {
         MaterialExpressiveTheme(
-            colorScheme = musxiColorScheme(accent, mode),
+            colorScheme = scheme,
             typography = MusxiTypography,
             shapes = MusxiShapes,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalIndication provides pressIndication, content = content)
+        }
     }
 }
 

@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import tech.musxi.accounts.AccountRepository
+import tech.musxi.accounts.AccountVerification
 import tech.musxi.core.account.AccountError
 import tech.musxi.core.account.AccountPhase
 import tech.musxi.core.account.AccountState
@@ -32,6 +34,8 @@ data class AccountRowUi(
     val actionLabel: String?,
     /** True while the platform is waiting on the user in another app; cancelling is expected. */
     val userBlocked: Boolean,
+    /** Short non-blocking failure hint for the detail page when verification failed recently. */
+    val lastFailureNote: String? = null,
 )
 
 /** Everything the account screen needs, derived from the repository's state map. */
@@ -52,10 +56,10 @@ class AccountViewModel(private val accounts: AccountRepository) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            accounts.states.collect { states ->
-                _state.value = _state.value.copy(
-                    rows = Platform.entries.map { states.getValue(it).toRowUi() },
-                )
+            combine(accounts.states, accounts.verification) { states, verifications ->
+                Platform.entries.map { states.getValue(it).toRowUi(verifications[it]) }
+            }.collect { rows ->
+                _state.value = _state.value.copy(rows = rows)
             }
         }
     }
@@ -64,18 +68,18 @@ class AccountViewModel(private val accounts: AccountRepository) : ViewModel() {
      * Connect Kugou/QQ through their official apps. Netease is not handled here: its primary path is
      * the in-app web login, which needs an Activity window and therefore lives in the UI layer.
      */
-    fun connect(platform: Platform, launch: (Intent) -> Unit) {
+    fun connect(platform: Platform, launch: (Intent) -> Unit): Boolean {
         require(platform != Platform.NETEASE)
-        accounts.connectOfficial(platform, launch)
+        return accounts.connectOfficial(platform, launch)
     }
 
     /** Fallback for Netease: save a QR image to the gallery and open the app's scanner. */
     fun connectNeteaseScanner(launch: (Intent) -> Unit) = accounts.connectNeteaseScanner(launch)
 
     /** In-place reauthentication via official app for QQ/Kugou when an identity is already saved. */
-    fun reauthenticateOfficial(platform: Platform, launch: (Intent) -> Unit) {
+    fun reauthenticateOfficial(platform: Platform, launch: (Intent) -> Unit): Boolean {
         require(platform != Platform.NETEASE)
-        accounts.reauthenticateOfficial(platform, launch)
+        return accounts.reauthenticateOfficial(platform, launch)
     }
 
     /** In-place reauthentication fallback for Netease via gallery QR scanner. */
@@ -104,63 +108,88 @@ class AccountViewModel(private val accounts: AccountRepository) : ViewModel() {
 }
 
 /** Pure mapping so every branch is testable without a repository or a running Activity. */
-internal fun AccountState.toRowUi(): AccountRowUi = when (phase) {
-    AccountPhase.DISCONNECTED -> row(
-        pill = "未连接",
-        name = null,
-        detail = "连接后同步歌单与收藏",
-        action = AccountAction.CONNECT,
-        actionLabel = "连接",
-    )
+internal fun AccountState.toRowUi(verification: AccountVerification? = null): AccountRowUi {
+    val failure = verification?.lastFailure
+    val verifiedAt = verification?.lastVerifiedAtEpochMs
+    val failureNote = if (failure != null) {
+        when {
+            phase == AccountPhase.CONNECTED &&
+                (verifiedAt == null || (verification.lastFailureAtEpochMs ?: 0L) >= verifiedAt) ->
+                "最近一次验证未完成：${failure.sentence()}"
+            phase == AccountPhase.REAUTH_REQUIRED ->
+                "上次失败原因：${failure.sentence()}"
+            phase == AccountPhase.RETRYABLE_ERROR && error == null ->
+                "上次失败原因：${failure.sentence()}"
+            else -> null
+        }
+    } else {
+        null
+    }
+    return when (phase) {
+        AccountPhase.DISCONNECTED -> row(
+            pill = "未连接",
+            name = null,
+            detail = "连接后同步歌单与收藏",
+            action = AccountAction.CONNECT,
+            actionLabel = "连接",
+            lastFailureNote = failureNote,
+        )
 
-    // Waiting on the user in the platform's own app: the only useful action is to give up.
-    AccountPhase.PREPARING, AccountPhase.WAITING_CONFIRMATION -> row(
-        pill = "等待确认",
-        name = null,
-        detail = platform.waitHint(),
-        action = AccountAction.CANCEL,
-        actionLabel = "取消",
-        userBlocked = true,
-    )
+        // Waiting on the user in the platform's own app: the only useful action is to give up.
+        AccountPhase.PREPARING, AccountPhase.WAITING_CONFIRMATION -> row(
+            pill = "等待确认",
+            name = null,
+            detail = platform.waitHint(),
+            action = AccountAction.CANCEL,
+            actionLabel = "取消",
+            userBlocked = true,
+            lastFailureNote = failureNote,
+        )
 
-    // Verifying is short and has nothing to cancel safely; keep the row quiet.
-    AccountPhase.VERIFYING -> row(
-        pill = "验证中",
-        name = profile?.displayName,
-        detail = if (profile == null) "正在确认登录状态" else null,
-        action = AccountAction.NONE,
-    )
+        // Verifying is short and has nothing to cancel safely; keep the row quiet.
+        AccountPhase.VERIFYING -> row(
+            pill = "验证中",
+            name = profile?.displayName,
+            detail = if (profile == null) "正在确认登录状态" else null,
+            action = AccountAction.NONE,
+            lastFailureNote = failureNote,
+        )
 
-    AccountPhase.CONNECTED -> row(
-        pill = "已连接",
-        name = profile?.displayName,
-        detail = null,
-        action = AccountAction.MANAGE,
-        actionLabel = "管理",
-    )
+        AccountPhase.CONNECTED -> row(
+            pill = "已连接",
+            name = profile?.displayName,
+            detail = null,
+            action = AccountAction.MANAGE,
+            actionLabel = "管理",
+            lastFailureNote = failureNote,
+        )
 
-    AccountPhase.REVALIDATING -> row(
-        pill = "验证中",
-        name = profile?.displayName,
-        detail = null,
-        action = AccountAction.NONE,
-    )
+        AccountPhase.REVALIDATING -> row(
+            pill = "验证中",
+            name = profile?.displayName,
+            detail = null,
+            action = AccountAction.NONE,
+            lastFailureNote = failureNote,
+        )
 
-    AccountPhase.RETRYABLE_ERROR -> row(
-        pill = "网络异常",
-        name = profile?.displayName,
-        detail = error.sentence(),
-        action = AccountAction.RETRY,
-        actionLabel = "重试",
-    )
+        AccountPhase.RETRYABLE_ERROR -> row(
+            pill = "网络异常",
+            name = profile?.displayName,
+            detail = error.sentence(),
+            action = AccountAction.RETRY,
+            actionLabel = "重试",
+            lastFailureNote = failureNote,
+        )
 
-    AccountPhase.REAUTH_REQUIRED -> row(
-        pill = "已过期",
-        name = null,
-        detail = "重新登录以恢复同步",
-        action = AccountAction.RELOGIN,
-        actionLabel = "重新登录",
-    )
+        AccountPhase.REAUTH_REQUIRED -> row(
+            pill = "已过期",
+            name = null,
+            detail = "重新登录以恢复同步",
+            action = AccountAction.RELOGIN,
+            actionLabel = "重新登录",
+            lastFailureNote = failureNote,
+        )
+    }
 }
 
 private fun AccountState.row(
@@ -170,6 +199,7 @@ private fun AccountState.row(
     action: AccountAction,
     actionLabel: String? = null,
     userBlocked: Boolean = false,
+    lastFailureNote: String? = null,
 ) = AccountRowUi(
     platform = platform,
     phase = phase,
@@ -179,6 +209,7 @@ private fun AccountState.row(
     action = action,
     actionLabel = actionLabel,
     userBlocked = userBlocked,
+    lastFailureNote = lastFailureNote,
 )
 
 private fun Platform.waitHint(): String = when (this) {

@@ -9,6 +9,7 @@ import tech.musxi.core.localaudio.LocalAudioImportState
 import tech.musxi.core.localaudio.LocalAudioItem
 import tech.musxi.core.localaudio.LocalAudioLibraryState
 import tech.musxi.core.localaudio.LocalAudioProgress
+import tech.musxi.core.localaudio.LocalAudioRecoveryAction
 import tech.musxi.core.localaudio.LocalImportMode
 import tech.musxi.player.ui.model.formatDuration
 
@@ -81,6 +82,8 @@ data class LocalAudioRowUi(
     val artworkKey: String? = null,
     /** The user picked this cover; the row menu then offers 恢复默认封面. */
     val artworkCustom: Boolean = false,
+    /** False when unavailable or when the item is a CUE segment track sharing one source file. */
+    val canExport: Boolean = false,
 )
 
 /** One folder on the list page. */
@@ -93,6 +96,8 @@ data class LocalFolderUi(
     val continuePlayback: Boolean,
     val linkedDirectories: Int,
     val unavailable: Int,
+    /** Cover of the first member in manual order; follows the same policy as its audio row. */
+    val artworkKey: String? = null,
 )
 
 /** Everything the two pages derive from one library state. */
@@ -141,6 +146,7 @@ class LocalLibraryIndex(
             video = item.kind == tech.musxi.core.localaudio.LocalMediaKind.VIDEO,
             artworkKey = item.artworkKey.takeIf { item.artworkCustom || autoArtwork },
             artworkCustom = item.artworkCustom,
+            canExport = canExportLocalItem(item, unavailable != null),
         )
     }
 
@@ -169,6 +175,7 @@ class LocalLibraryIndex(
             continuePlayback = folder.continuePlayback,
             linkedDirectories = directories.count { it.folderId == folder.id },
             unavailable = ids.count { items[it]?.availability != LocalAudioAvailability.AVAILABLE },
+            artworkKey = ids.firstOrNull()?.let(::row)?.artworkKey,
         )
     }
 
@@ -275,6 +282,8 @@ internal fun nameProblem(text: String): String? {
     }
 }
 
+internal const val COPY_REQUIRED_IMPORT_TEXT = "这个文件需要复制到 Musxi 里才能播放，请改用“复制到 Musxi”重新导入"
+
 /**
  * One line after an import or refresh. The first failure's reason is added, because "2 个没有导入"
  * alone leaves the user guessing. A REFERENCE source that refuses lasting access gets the advice to
@@ -282,14 +291,24 @@ internal fun nameProblem(text: String): String? {
  */
 internal fun importNotice(results: List<LocalAudioImportResult>, mode: LocalImportMode): String {
     val summary = importSummary(results)
-    val first = results.firstOrNull { it.error != null }?.error ?: return summary
-    if (results.all { it.error != null } && results.size == 1) return localImportErrorText(first, mode)
-    return "$summary：${localImportErrorText(first, mode)}"
+    val first = results.firstOrNull { it.error != null } ?: return summary
+    val error = first.error ?: return summary
+    if (results.all { it.error != null } && results.size == 1) {
+        return localImportErrorText(error, mode, first.recoveryAction)
+    }
+    return "$summary：${localImportErrorText(error, mode, first.recoveryAction)}"
 }
 
-internal fun localImportErrorText(error: LocalAudioError, mode: LocalImportMode): String =
-    if (mode == LocalImportMode.REFERENCE && error == LocalAudioError.PERMISSION_REQUIRED) "此来源不支持长期访问，可改用“复制到 Musxi”"
-    else localErrorText(error)
+internal fun localImportErrorText(
+    error: LocalAudioError,
+    mode: LocalImportMode,
+    recovery: LocalAudioRecoveryAction? = null,
+): String = when {
+    recovery == LocalAudioRecoveryAction.COPY_REQUIRED -> COPY_REQUIRED_IMPORT_TEXT
+    mode == LocalImportMode.REFERENCE && error == LocalAudioError.PERMISSION_REQUIRED ->
+        "此来源不支持长期访问，可改用“复制到 Musxi”"
+    else -> localErrorText(error)
+}
 
 /** After a manual refresh of a linked phone folder. */
 internal fun refreshNotice(results: List<LocalAudioImportResult>, missingCount: Int, mode: LocalImportMode): String {
@@ -311,11 +330,14 @@ internal fun directoryStatus(link: LocalAudioDirectoryLink): String = when {
  */
 internal fun sourceCheckSummary(results: List<tech.musxi.core.localaudio.LocalAudioSourceCheckResult>): String {
     val fine = results.count { it.applied && it.error == null && it.availability == LocalAudioAvailability.AVAILABLE }
+    val copyRequired = results.count { it.recoveryAction == LocalAudioRecoveryAction.COPY_REQUIRED }
     val bad = results.size - fine
     return when {
         results.isEmpty() -> "没有检查任何音频"
         bad == 0 -> "$fine 条可用"
         results.all { !it.applied } -> "检查期间列表有变化，请重新检查"
+        copyRequired > 0 && results.size == 1 -> COPY_REQUIRED_IMPORT_TEXT
+        copyRequired > 0 -> "$fine 条可用，$bad 条有问题（其中 $copyRequired 条需要复制到 Musxi 里才能播放）"
         else -> "$fine 条可用，$bad 条有问题"
     }
 }

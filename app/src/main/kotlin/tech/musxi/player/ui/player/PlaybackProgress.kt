@@ -68,3 +68,18 @@ fun lyricsWithoutWordProgress(state: LyricsState): LyricsState =
 
 fun Flow<LyricsState>.withoutWordProgress(): Flow<LyricsState> =
     map(::lyricsWithoutWordProgress).distinctUntilChanged()
+
+/**
+ * The lyrics document alone: lines, status, translation and source, with the playing position
+ * taken out (no active line, no word sweep). It changes when a song, a source or a translation
+ * changes, not every few seconds as the song moves on. The shell reads this; the active line goes
+ * separately ([activeLineOnly]) to the one scope that draws it.
+ */
+fun lyricsDocumentOf(state: LyricsState): LyricsState =
+    if (state.activeIndex == -1 && state.activeWordIndex == -1 && state.activeWordProgress == 0f) state
+    else state.copy(activeIndex = -1, activeWordIndex = -1, activeWordProgress = 0f)
+
+fun Flow<LyricsState>.documentOnly(): Flow<LyricsState> = map(::lyricsDocumentOf).distinctUntilChanged()
+
+/** The current line's index alone; -1 before the first timestamp or without timed lines. */
+fun Flow<LyricsState>.activeLineOnly(): Flow<Int> = map { it.activeIndex }.distinctUntilChanged()

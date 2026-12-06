@@ -111,6 +111,89 @@ class LocalTransferRepositoryTest {
         assertEquals(LocalAudioError.STORAGE_FAILED, (response!!.exceptionOrNull() as LocalAudioFailure).error)
         assertTrue(repository.transfers.value.cleanupFailed)
         assertEquals(1, transfers.discards)
+        val failed = repository.transfers.value
+        repository.clearTransfer(failed.runId + 1)
+        assertEquals(failed, repository.transfers.value)
+        repository.clearTransfer(failed.runId)
+        assertEquals(LocalAudioTransferState(runId = failed.runId), repository.transfers.value)
+    }
+
+    @Test fun newRunImmediatelyReplacesOldResultAndOnlyMatchingFinishedRunCanBeCleared() = runBlocking {
+        repository.exportAudio(audioId, target, flags).join()
+        val first = repository.transfers.value
+        assertTrue(first.completed)
+        assertTrue(first.runId > 0)
+        transfers.block = true
+        val job = repository.exportAudio(audioId, target, flags)
+        val second = repository.transfers.value
+        try {
+            assertTrue(second.running)
+            assertTrue(second.runId > first.runId)
+            assertFalse(second.completed)
+            assertFalse(second.cancelled)
+            assertNull(second.error)
+            assertFalse(second.cleanupFailed)
+            assertTrue(transfers.entered.await(10, TimeUnit.SECONDS))
+            repository.clearTransfer(first.runId)
+            repository.clearTransfer(second.runId)
+            assertTrue(repository.transfers.value.running)
+            assertEquals(second.runId, repository.transfers.value.runId)
+            var rejected: Result<LocalAudioExportResult>? = null
+            repository.exportAudio(audioId, target, flags) { rejected = it }.join()
+            assertEquals(LocalAudioError.LIMIT_REACHED, (rejected!!.exceptionOrNull() as LocalAudioFailure).error)
+            assertEquals(second.runId, repository.transfers.value.runId)
+        } finally { transfers.release.countDown() }
+        job.join()
+        assertTrue(repository.transfers.value.completed)
+        repository.clearTransfer(first.runId)
+        assertTrue(repository.transfers.value.completed)
+        repository.clearTransfer(second.runId)
+        assertEquals(LocalAudioTransferState(runId = second.runId), repository.transfers.value)
+    }
+
+    @Test fun backupPreviewAndBothRestoreOverloadsHaveDistinctRuns() = runBlocking {
+        repository.backupOrganization(target, flags).join()
+        val backupRun = repository.transfers.value.runId
+        transfers.input = transfers.output.toByteArray()
+        var preview: LocalAudioRestorePreview? = null
+        repository.previewOrganization(target) { preview = it.getOrThrow() }.join()
+        val previewRun = repository.transfers.value.runId
+        assertTrue(previewRun > backupRun)
+        val staged = preview!!
+        repository.restoreOrganization(staged.backupId, staged.expectedRevision).join()
+        val restoreRun = repository.transfers.value.runId
+        assertTrue(restoreRun > previewRun)
+        assertTrue(repository.transfers.value.completed)
+        repository.previewOrganization(target) { preview = it.getOrThrow() }.join()
+        val nextPreviewRun = repository.transfers.value.runId
+        assertTrue(nextPreviewRun > restoreRun)
+        repository.restoreOrganization(preview!!.backupId, preview!!.expectedVersion!!).join()
+        assertTrue(repository.transfers.value.runId > nextPreviewRun)
+        assertTrue(repository.transfers.value.completed)
+    }
+
+    @Test fun cancellationBeforeCoroutineStartsDoesNotLeaveTransferRunning() {
+        val queued = java.util.ArrayDeque<Runnable>()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued.add(block) }
+        }
+        val worker = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val waiting = AppLocalAudioRepository(store, files, docs, worker, transfers)
+            val job = waiting.exportAudio(audioId, target, flags)
+            val runId = waiting.transfers.value.runId
+            assertTrue(runId > 0)
+            assertTrue(waiting.transfers.value.running)
+            job.cancel()
+            worker.cancel()
+            while (queued.isNotEmpty()) queued.removeFirst().run()
+            assertTrue(job.isCompleted)
+            assertFalse(waiting.transfers.value.running)
+            assertTrue(waiting.transfers.value.cancelled)
+            assertEquals(0, transfers.opens)
+            waiting.clearTransfer(runId)
+            assertEquals(LocalAudioTransferState(runId = runId), waiting.transfers.value)
+        } finally { worker.cancel() }
     }
 
     @Test fun backupPreviewUsesValidatedBytesAndStaleRestoreDoesNotOverwriteEdits() = runBlocking {
@@ -173,6 +256,9 @@ class LocalTransferRepositoryTest {
         assertTrue(repository.transfers.value.cancelled)
         assertFalse(repository.transfers.value.running)
         assertEquals(1, transfers.discards)
+        val runId = repository.transfers.value.runId
+        repository.clearTransfer(runId)
+        assertEquals(LocalAudioTransferState(runId = runId), repository.transfers.value)
         assertEquals(1, repository.state.value.items.size)
     }
 

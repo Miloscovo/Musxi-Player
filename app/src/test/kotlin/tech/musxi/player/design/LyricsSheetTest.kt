@@ -116,12 +116,46 @@ class LyricsSheetTest {
 
     @Test fun loading() = capture("lyrics_loading_mist_light", ThemeMode.LIGHT, lyricsLoading())
 
-    private fun capture(name: String, mode: ThemeMode, ui: LyricsUi, fontScale: Float = 1f) {
+    @Test fun startAlignedLight() = capture(
+        "lyrics_bilingual_start_mist_light",
+        ThemeMode.LIGHT,
+        lyricsBilingual(),
+        alignment = tech.musxi.core.settings.LyricsAlignment.START,
+    )
+
+    @Test fun startAlignedWeightedBlurDark() = capture(
+        "lyrics_bilingual_start_blur_mist_dark",
+        ThemeMode.DARK,
+        lyricsBilingual(),
+        alignment = tech.musxi.core.settings.LyricsAlignment.START,
+        mainFontWeight = 700,
+        translationFontWeight = 300,
+        inactiveBlur = true,
+    )
+
+    private fun capture(
+        name: String,
+        mode: ThemeMode,
+        ui: LyricsUi,
+        fontScale: Float = 1f,
+        alignment: tech.musxi.core.settings.LyricsAlignment = tech.musxi.core.settings.LyricsAlignment.CENTER,
+        mainFontWeight: Int = 500,
+        translationFontWeight: Int = 400,
+        inactiveBlur: Boolean = false,
+    ) {
         val out = File("build/design/$name.png")
         captureRoboImage(out.path) {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                LyricsSheet(Accent.MIST, mode, ui)
+                LyricsSheet(
+                    Accent.MIST,
+                    mode,
+                    ui,
+                    alignment = alignment,
+                    mainFontWeight = mainFontWeight,
+                    translationFontWeight = translationFontWeight,
+                    inactiveBlur = inactiveBlur,
+                )
             }
         }
         if (!out.exists()) return

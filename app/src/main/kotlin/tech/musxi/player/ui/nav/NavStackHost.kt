@@ -94,7 +94,7 @@ fun NavStackHost(
                 NavPageLayer(stack, top = i == last, reduced = reduced, pageColor = pageColor) {
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalNavPageOnTop provides (i == last),
-                        LocalNavPageExit provides if (i == last) stack::exit else NoExit,
+                        LocalNavPageExit provides stack::exit,
                     ) {
                         stack.pageState.SaveableStateProvider(pageKey) { content(pageKey) }
                     }
@@ -129,6 +129,7 @@ private fun topPose(state: NavStackState): Modifier = Modifier
         scaleY = pose.scale
         shadowElevation = pose.lift * NavPose.LiftElevationDp.dp.toPx()
         if (pose.cornerDp > 0f) {
+            // Only during the shrink-style back; a new shape each frame there is the corner animating.
             shape = RoundedCornerShape(pose.cornerDp.dp)
             clip = true
         }

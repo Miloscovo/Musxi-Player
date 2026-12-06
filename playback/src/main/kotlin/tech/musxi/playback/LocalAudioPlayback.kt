@@ -25,6 +25,8 @@ class LocalAudioPlaybackQueue(
     val shuffleEnabled: Boolean = false,
     shuffleOrder: List<Int>? = null,
     val useStoredProgress: Boolean = false,
+    /** Fresh queues inherit the current mode; only restored snapshots offer legacy fallback. */
+    val restorePlaybackModes: Boolean = false,
 ) {
     val entries: List<LocalAudioQueueEntry> = java.util.Collections.unmodifiableList(entries.toList())
     val shuffleOrder: List<Int>? = shuffleOrder?.let { java.util.Collections.unmodifiableList(it.toList()) }

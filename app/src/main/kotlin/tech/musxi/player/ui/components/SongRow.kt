@@ -79,7 +79,7 @@ fun SongRow(
         if (onMore != null) {
             // The menu is the button's sibling inside one Box, which is what AnchoredMenu anchors to.
             Box {
-                IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onMore, modifier = Modifier.expandedTouchSlot(RowSpec.action)) {
                     Icon(
                         Icons.Filled.MoreVert, contentDescription = "更多操作",
                         tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp),

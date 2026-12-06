@@ -15,7 +15,7 @@ UI 观察公开 StateFlow，通过命令和结果回调发起操作；不持有 
 | DSF预览／本地播放 | `localAudio.dsfPreview`、既有导入与播放接口 | [现行本地合同](frontend-backend-contract-local-audio.md#dsf只读预览与本地播放边界)；正常能力已启用，64／128复制／引用及新进程读回通过；恢复提示页面与正式签名包另验，见[DSF正常生产启用验收](backend-dsf-enablement-20261117.md) |
 | 音频格式事实 | `localAudio.inspectFormat`、`playback.audioInfo` | [第三批合同](backend-audio-format-info-20261114.md)，区分来源、解码器、应用AudioTrack与未知物理输出 |
 | CUE只读预览 | `localAudio.cuePreview` | [CUE第一批](backend-cue-preview-20261114.md)，显式文件选择与绑定、动态曲目、解析与范围检查；入库／播放见[第二批合同](backend-cue-import-playback-20261114.md) |
-| 账号、头像、会员与登录 | `accounts` | [状态与恢复](backend-account-status-recovery-20261124.md)、[执行与等待](backend-account-execution-20261124.md)、[三平台原位重认证／网页生命周期](backend-account-reauth-web-20261124.md)；新入口待前端接线，成功资料刷新保持代次，重认证使用新代次；会员不代表逐曲版权 |
+| 账号、头像、会员与登录 | `accounts` | [状态与恢复](backend-account-status-recovery-20261124.md)、[执行与等待](backend-account-execution-20261124.md)、[三平台原位重认证／网页生命周期](backend-account-reauth-web-20261124.md)；v0.3.1 已接有资料时原位重新登录，QQ／酷狗 connectOfficial／reauthenticateOfficial 现返回 Boolean 表示是否受理，false 时由前端补提示，见[12-03交付](backend-requests-20261201.md#交付说明)；成功资料刷新保持代次，重认证使用新代次；会员不代表逐曲版权 |
 | 曲库、分页与缓存 | `libraryBrowser` / `qqLibraryBrowser` / `kugouLibraryBrowser` | [数据增量](frontend-backend-contract-p1.md)，刷新失败保留已有内容；[主动补全歌单缓存](backend-requests-20261111-3.md#交付说明)的 `fillPlaylist/fillState/cancelFill` |
 | 搜索与实体歌曲 | `searchBrowser` / `catalog` | [第四批合同](backend-batch4-contract.md)，实体 ID 缺失不猜测 |
 | 歌曲推荐 | `recommendations` | [推荐合同](frontend-backend-contract-recommendations.md)，网易云/酷狗每日歌曲，QQ猜你喜欢；按账号缓存、取消与revision点播 |

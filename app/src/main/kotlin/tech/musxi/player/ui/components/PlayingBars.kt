@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -26,8 +27,22 @@ import kotlin.math.sin
  */
 val LocalPlaybackActive = staticCompositionLocalOf { false }
 
+/**
+ * True while the full player covers the pages. Bars drawn on a page then hold still: nobody sees
+ * them, and moving them would redraw the page that the glass records under the dock. The player's
+ * own bars (the queue) are drawn above it and read [LocalPlaybackActive] only.
+ */
+val LocalPageBarsHidden = compositionLocalOf { false }
+
 /** Resting heights of the three bars, as a fraction of the tallest; the still picture. */
 private val RestHeights = floatArrayOf(0.62f, 1f, 0.48f)
+
+/**
+ * The bars advance at most this often. They are a slow level meter (0.9 to 1.3 second cycles), so
+ * 30 steps a second look the same as 120 and cost a quarter of the redraws on a fast display, each
+ * of which also re-samples the glass over the page.
+ */
+internal const val BarsFrameMillis = 33L
 
 /**
  * Three bars in the accent: the playing signal, sized to the index slot it replaces.
@@ -38,13 +53,26 @@ private val RestHeights = floatArrayOf(0.62f, 1f, 0.48f)
  * playing row would be noise, and the bars only have to say "this one is sounding".
  */
 @Composable
-internal fun PlayingBars(accent: Color, modifier: Modifier = Modifier, tallest: Dp = 14.dp) {
-    val active = LocalPlaybackActive.current
+internal fun PlayingBars(
+    accent: Color,
+    modifier: Modifier = Modifier,
+    tallest: Dp = 14.dp,
+    /** False for bars drawn above the player (the queue), which stay live while it covers the pages. */
+    onPage: Boolean = true,
+) {
+    val active = LocalPlaybackActive.current && !(onPage && LocalPageBarsHidden.current)
     val clock = remember { mutableLongStateOf(0L) }
     if (active) {
         LaunchedEffect(Unit) {
             val start = withInfiniteAnimationFrameMillis { it }
-            while (true) withInfiniteAnimationFrameMillis { clock.longValue = it - start }
+            while (true) {
+                withInfiniteAnimationFrameMillis { now ->
+                    val t = now - start
+                    // Quantised, so a 120 Hz display does not redraw the row 120 times a second.
+                    val step = t - t % BarsFrameMillis
+                    if (step != clock.longValue) clock.longValue = step
+                }
+            }
         }
     }
     val barWidth = 3.dp

@@ -2,7 +2,9 @@ package tech.musxi.player.ui.me
 
 import tech.musxi.core.account.Platform
 import tech.musxi.core.playback.PreferredAudioQuality
+import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.ThemeMode
 import tech.musxi.player.ui.theme.Accent
@@ -65,6 +67,11 @@ data class MeLyricsUi(
     val fontSize: LyricsFontSize = LyricsFontSize.MEDIUM,
     /** Effective mutually exclusive lock-screen lyrics mode (OFF / CARD / PAGE). */
     val lockScreenLyricsMode: LockScreenLyricsMode = LockScreenLyricsMode.OFF,
+    val alignment: LyricsAlignment = LyricsAlignment.CENTER,
+    val mainFontWeight: Int = 500,
+    val translationFontWeight: Int = 400,
+    val inactiveBlur: Boolean = false,
+    val lockScreenLyricsLayout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
 )
 
 data class MeAppearanceUi(
@@ -118,4 +125,8 @@ class MeActions(
     /** Fills in covers for recordings imported without one; null hides the row. */
     val onFillLocalArtwork: (() -> Unit)? = null,
     val onClearCache: () -> Unit = {},
+    val onSelectLyricsAlignment: (LyricsAlignment) -> Unit = {},
+    val onSetLyricsMainFontWeight: (Int) -> Unit = {},
+    val onSetLyricsTranslationFontWeight: (Int) -> Unit = {},
+    val onSetLyricsInactiveBlur: (Boolean) -> Unit = {},
 )

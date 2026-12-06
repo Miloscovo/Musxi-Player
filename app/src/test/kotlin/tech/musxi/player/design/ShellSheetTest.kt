@@ -15,7 +15,6 @@ import tech.musxi.player.ui.design.miniHidden
 import tech.musxi.player.ui.design.miniInterrupted
 import tech.musxi.player.ui.design.miniPlayingSwapped
 import tech.musxi.player.ui.player.MiniPlayerUi
-import tech.musxi.player.ui.player.ProgressStyle
 import tech.musxi.player.ui.shell.BarShape
 import tech.musxi.player.ui.shell.ShellTab
 import tech.musxi.player.ui.theme.Accent
@@ -43,26 +42,22 @@ class ShellSheetTest {
     @Test fun tabSearch() = capture("shell_tab_search_mist_light", Accent.MIST, ThemeMode.LIGHT,
         miniPlayingSwapped(), ShellTab.SEARCH)
 
-    /** Variant comparison: same content, three ways of showing progress inside the card. */
-    @Test fun variantBand() = capture("variant_c_band_72", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.BAND)
+    /** Shipped ring variant: 64dp card, progress ring around the play button. */
     @Test fun variantRing() = capture("variant_d_ring_64", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING)
-    @Test fun variantFlush() = capture("variant_e_flush_64", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.FLUSH)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL)
     @Test fun variantRingExtraRound() = capture("variant_f_ring_64_round28", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING, extraRound = true)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, extraRound = true)
     /** The accent-solid button vs a tonal one: with a ring around it, two accent marks in one spot. */
     @Test fun variantTonal() = capture("variant_g_tonal_64", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING, tonalButton = true)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, tonalButton = true)
     /** The dock alternative: player and tabs in one container. */
     @Test fun dock() = capture("shell_dock_mist_light", Accent.MIST, ThemeMode.LIGHT,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING, dock = true)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, dock = true)
     @Test fun dockDark() = capture("shell_dock_mist_dark", Accent.MIST, ThemeMode.DARK,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING, dock = true)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, dock = true)
 
     @Test fun variantTonalDark() = capture("variant_g_tonal_64_dark", Accent.MIST, ThemeMode.DARK,
-        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, ProgressStyle.RING, tonalButton = true)
+        miniPlayingSwapped(), ShellTab.LIBRARY, BarShape.WIDE_PILL, tonalButton = true)
 
     /** The selected capsule on the other two tabs, and the dock with nothing playing. */
     @Test fun dockSearchTab() = capture("shell_dock_search_mist_light", Accent.MIST, ThemeMode.LIGHT,
@@ -83,7 +78,6 @@ class ShellSheetTest {
         mini: MiniPlayerUi,
         tab: ShellTab = ShellTab.LIBRARY,
         barShape: BarShape = BarShape.WIDE_PILL,
-        progressStyle: ProgressStyle = ProgressStyle.RING,
         extraRound: Boolean = false,
         tonalButton: Boolean = false,
         dock: Boolean = false,
@@ -92,9 +86,9 @@ class ShellSheetTest {
         val out = File("build/design/$name.png")
         captureRoboImage(out.path) {
             if (largeFont) {
-                LargeFontBatch { ShellSheet(accent, mode, mini, tab, barShape, progressStyle, extraRound, tonalButton, dock) }
+                LargeFontBatch { ShellSheet(accent, mode, mini, tab, barShape, extraRound, tonalButton, dock) }
             } else {
-                ShellSheet(accent, mode, mini, tab, barShape, progressStyle, extraRound, tonalButton, dock)
+                ShellSheet(accent, mode, mini, tab, barShape, extraRound, tonalButton, dock)
             }
         }
         if (!out.exists()) return

@@ -10,7 +10,9 @@ import tech.musxi.core.account.Platform
 import tech.musxi.core.cache.CacheKind
 import tech.musxi.core.cache.CacheOperationResult
 import tech.musxi.core.playback.PreferredAudioQuality
+import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.ThemeMode
 import tech.musxi.player.lockscreen.LockScreenLyricsState
@@ -68,6 +70,11 @@ class MeTabActions(
     val onFillLocalArtwork: (() -> Unit)? = null,
     /** Runs after the user has confirmed; asking first is [MeTab]'s job. */
     val onClearCache: () -> Unit = {},
+    val onSelectLyricsAlignment: (LyricsAlignment) -> Unit = {},
+    val onSetLyricsMainFontWeight: (Int) -> Unit = {},
+    val onSetLyricsTranslationFontWeight: (Int) -> Unit = {},
+    val onSetLyricsInactiveBlur: (Boolean) -> Unit = {},
+    val onSelectLockScreenLyricsLayout: (LockScreenLyricsLayout) -> Unit = {},
 )
 
 /**
@@ -113,6 +120,10 @@ fun MeTab(
         onSetLocalArtwork = actions.onSetLocalArtwork,
         onFillLocalArtwork = actions.onFillLocalArtwork,
         onClearCache = { askClear = true },
+        onSelectLyricsAlignment = actions.onSelectLyricsAlignment,
+        onSetLyricsMainFontWeight = actions.onSetLyricsMainFontWeight,
+        onSetLyricsTranslationFontWeight = actions.onSetLyricsTranslationFontWeight,
+        onSetLyricsInactiveBlur = actions.onSetLyricsInactiveBlur,
     )
     val lockScreenActions = remember(actions) {
         LockScreenLyricsSettingsActions(
@@ -120,13 +131,18 @@ fun MeTab(
             onOpenOverlayPermission = actions.onOpenOverlayPermission,
             onOpenAppSettings = actions.onOpenAppPermissionSettings,
             onRefreshPermissions = actions.onRefreshLockScreenPermissions,
+            onSelectLayout = actions.onSelectLockScreenLyricsLayout,
         )
     }
     NavStackHost(nav, backEnabled = backEnabled) { key ->
         val platform = meAccountPlatform(key)
         when {
             key == MeLockScreenLyricsKey -> LockScreenLyricsSettingsPage(
-                ui = lockScreenLyricsSettingsUiOf(ui.lyrics.lockScreenLyricsMode, lockScreenState),
+                ui = lockScreenLyricsSettingsUiOf(
+                    mode = ui.lyrics.lockScreenLyricsMode,
+                    state = lockScreenState,
+                    layout = ui.lyrics.lockScreenLyricsLayout,
+                ),
                 actions = lockScreenActions,
                 onBack = { nav.pop() },
                 bottomInset = bottomInset,

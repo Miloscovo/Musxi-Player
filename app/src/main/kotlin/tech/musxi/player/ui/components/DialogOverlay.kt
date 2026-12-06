@@ -88,6 +88,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
+import tech.musxi.player.ui.theme.MusxiColors
 import tech.musxi.player.ui.theme.MusxiShapes
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.isDarkSurface
@@ -171,8 +172,7 @@ private val DialogLargeButtonShape = RoundedCornerShape(22.dp)
 private const val DialogScrimAlpha = 0.25f
 private const val SolidDialogScrimAlpha = 0.34f
 
-internal fun dialogDangerFill(dark: Boolean): Color =
-    if (dark) Color(0xFFE05A66) else Color(0xFFC63D49)
+internal fun dialogDangerFill(dark: Boolean): Color = MusxiColors.dangerFill(dark)
 
 /**
  * Musxi's unified floating dialog card (spec section 9).
@@ -255,7 +255,7 @@ private fun DialogBackdropAndCard(
     onGone: () -> Unit,
     cardContent: @Composable ColumnScope.() -> Unit,
 ) {
-    val scale = remember { Animatable(0.92f) }
+    val scale = remember { Animatable(Motion.Scale.DialogDismiss) }
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(visible) {
         if (visible) {
@@ -265,7 +265,7 @@ private fun DialogBackdropAndCard(
             }
         } else {
             coroutineScope {
-                launch { scale.animateTo(0.92f, Motion.menuDismiss()) }
+                launch { scale.animateTo(Motion.Scale.DialogDismiss, Motion.menuDismiss()) }
                 launch { alpha.animateTo(0f, Motion.exit()) }
             }
             onGone()
@@ -338,6 +338,7 @@ private fun DialogBackdropAndCard(
                             this.alpha = alpha.value
                         }
                         .glass(glass, MusxiShapes.extraLarge, GlassStyle.REGULAR)
+                        .inertWhileHidden(visible)
                         // Swallows taps on the card itself so they never reach the scrim behind it.
                         .pointerInput(Unit) { detectTapGestures { } }
                         .verticalScroll(rememberScrollState())
@@ -687,7 +688,7 @@ fun MusxiDialogTextField(
     val focusRequester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val isError = !errorText.isNullOrBlank()
-    val errorColor = if (dark) Color(0xFFFF8E97) else dialogDangerFill(false)
+    val errorColor = MusxiColors.dangerText(dark)
 
     val containerColor = when {
         dark && focused -> Color.White.copy(alpha = 0.12f)

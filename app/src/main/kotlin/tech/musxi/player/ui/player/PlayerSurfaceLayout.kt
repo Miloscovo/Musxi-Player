@@ -70,5 +70,5 @@ internal class PlayerPull(
     override fun onLock(vertical: Boolean) = progress.pullBegin()
     override fun onDelta(vertical: Boolean, delta: Float) = progress.pullBy(delta)
     override fun onEnd(vertical: Boolean, velocity: Float) = progress.pullEnd(velocity)
-    override fun onCancel(vertical: Boolean) = progress.pullEnd(0f)
+    override fun onCancel(vertical: Boolean) = progress.cancelPull()
 }

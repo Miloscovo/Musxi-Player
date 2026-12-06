@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,18 +68,23 @@ import tech.musxi.player.ui.components.PlainRow
 import tech.musxi.player.ui.components.PlatformSegmented
 import tech.musxi.player.ui.components.PlayingBars
 import tech.musxi.player.ui.components.ProgressArc
+import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.components.RowDivider
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.SectionTitle
 import tech.musxi.player.ui.components.SongActionsMenu
 import tech.musxi.player.ui.components.SongActionsUi
 import tech.musxi.player.ui.components.SongRow
+import tech.musxi.player.ui.components.expandedTouchHeight
+import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.components.listLines
 import tech.musxi.player.ui.components.songSubtitle
 import tech.musxi.player.ui.model.formatDuration
 import tech.musxi.player.ui.theme.Motion
+import tech.musxi.player.ui.shell.MinScrollableRange
 import tech.musxi.player.ui.shell.PageTopBar
 import tech.musxi.player.ui.shell.TitleProbe
+import tech.musxi.player.ui.shell.hasScrollableRange
 import tech.musxi.player.ui.shell.largeTitle
 import tech.musxi.player.ui.shell.rememberTitleProbe
 import tech.musxi.player.ui.theme.Space
@@ -120,7 +127,13 @@ fun SearchScreen(
     // With results on screen the title, field and platforms are the list's first item and scroll
     // away with it (spec section 10); the shell's top bar then says "搜索".
     val titleProbe = rememberTitleProbe()
-    PageTopBar("搜索", titleProbe)
+    val resultListState = rememberLazyListState()
+    val minCollapseRangePx = with(LocalDensity.current) { MinScrollableRange.toPx() }
+    PageTopBar(
+        title = "搜索",
+        probe = titleProbe,
+        canCollapse = { state.phase == SearchPhase.RESULTS && resultListState.hasScrollableRange(minCollapseRangePx) },
+    )
     val header: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(Space.section))
@@ -142,45 +155,50 @@ fun SearchScreen(
         }
     }
     if (state.phase == SearchPhase.RESULTS) {
-        Box(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
-            ResultList(
-                state = state,
-                onLoadMore = onLoadMore,
-                onSongClick = onSongClick,
-                bottomInset = bottomInset,
-                nowPlayingId = nowPlayingId,
-                onPlayNext = onPlayNext,
-                onAddToQueue = onAddToQueue,
-                songActions = songActions,
-                onToggleFavorite = onToggleFavorite,
-                onManagePlaylists = onManagePlaylists,
-                header = header,
-                titleProbe = titleProbe,
-            )
+        ReadableWidthBox {
+            Box(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
+                ResultList(
+                    state = state,
+                    onLoadMore = onLoadMore,
+                    onSongClick = onSongClick,
+                    bottomInset = bottomInset,
+                    nowPlayingId = nowPlayingId,
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
+                    songActions = songActions,
+                    onToggleFavorite = onToggleFavorite,
+                    onManagePlaylists = onManagePlaylists,
+                    header = header,
+                    titleProbe = titleProbe,
+                    listState = resultListState,
+                )
+            }
         }
         return
     }
     titleProbe.away = { false }
-    Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
-        header()
-        // The state area owns the remaining height; each state fills it on its own terms.
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (state.phase) {
-                // The platform is already chosen, so the hint names it instead of asking for a choice.
-                SearchPhase.IDLE -> IdlePanel(
-                    recent = state.recent,
-                    hint = "在${state.platform.displayName}中搜索歌曲，结果按平台分别显示",
-                    onRecentClick = onRecentClick,
-                    onRecentRemove = onRecentRemove,
-                    onRecentClear = onRecentClear,
-                )
-                SearchPhase.LOADING -> ResultSkeleton()
-                SearchPhase.EMPTY -> EmptyResult(
-                    otherPlatforms = searchPlatforms.filter { it != state.platform },
-                    onPlatformSelect = onPlatformSelect,
-                )
-                SearchPhase.ERROR -> Failure(state.errorText.orEmpty(), onRetry)
-                SearchPhase.RESULTS -> Unit
+    ReadableWidthBox {
+        Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
+            header()
+            // The state area owns the remaining height; each state fills it on its own terms.
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (state.phase) {
+                    // The platform is already chosen, so the hint names it instead of asking for a choice.
+                    SearchPhase.IDLE -> IdlePanel(
+                        recent = state.recent,
+                        hint = "在${state.platform.displayName}中搜索歌曲，结果按平台分别显示",
+                        onRecentClick = onRecentClick,
+                        onRecentRemove = onRecentRemove,
+                        onRecentClear = onRecentClear,
+                    )
+                    SearchPhase.LOADING -> ResultSkeleton()
+                    SearchPhase.EMPTY -> EmptyResult(
+                        otherPlatforms = searchPlatforms.filter { it != state.platform },
+                        onPlatformSelect = onPlatformSelect,
+                    )
+                    SearchPhase.ERROR -> Failure(state.errorText.orEmpty(), onRetry)
+                    SearchPhase.RESULTS -> Unit
+                }
             }
         }
     }
@@ -240,9 +258,10 @@ private fun SearchField(keywords: String, onChange: (String) -> Unit, onSearch: 
                     inner()
                 }
                 if (keywords.isNotEmpty()) {
-                    // 24dp is the look; the 32dp circle around it is the part a thumb can hit.
+                    // 24dp is the look; expandedTouchSlot grows the clickable hit box to 48dp without
+                    // widening the visual clear control inside the search bar.
                     Box(
-                        Modifier.size(32.dp).clip(CircleShape)
+                        Modifier.expandedTouchSlot(RowSpec.compactTouchVisual).clip(CircleShape)
                             .clickable(role = Role.Button) { onChange("") },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -277,6 +296,7 @@ private fun ResultList(
     onManagePlaylists: ((SongSummary) -> Unit)?,
     header: @Composable () -> Unit = {},
     titleProbe: TitleProbe? = null,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val cs = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
@@ -284,7 +304,6 @@ private fun ResultList(
     var menuFor by remember { mutableStateOf<String?>(null) }
     val best = state.items.firstOrNull()
     val rest = remember(state.items) { state.items.drop(1) }
-    val listState = rememberLazyListState()
     titleProbe?.away = { listState.firstVisibleItemIndex > 0 }
     // Dragging the list means the user is reading results, so the keyboard gets out of the way.
     LaunchedEffect(listState.isScrollInProgress) {
@@ -528,12 +547,17 @@ private fun IdlePanel(
  */
 @Composable
 private fun RecentAction(label: String, color: Color, onClick: () -> Unit) {
-    Text(
-        label, style = MaterialTheme.typography.labelLarge, color = color,
-        modifier = Modifier.clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
-    )
+    Box(
+        Modifier.expandedTouchHeight(RowSpec.compactTouchVisual)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label, style = MaterialTheme.typography.labelLarge, color = color,
+            modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+        )
+    }
 }
 
 /**
@@ -543,34 +567,40 @@ private fun RecentAction(label: String, color: Color, onClick: () -> Unit) {
 @Composable
 private fun RecentChip(term: String, editing: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(
-        Modifier.height(34.dp).clip(CircleShape)
-            .background(cs.surfaceContainerHigh)
+    Box(
+        Modifier.expandedTouchHeight(RowSpec.chipHeight)
+            .clip(CircleShape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = if (editing) "删除这条搜索记录" else null,
                 onClick = onClick,
-            )
-            .padding(start = 14.dp, end = if (editing) 9.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        // A term can be 64 characters, so this must stay on one line and cut with an ellipsis. That
-        // rules out `OpticallyCentredText`; the same 1dp CJK lift is applied by hand instead.
-        Text(
-            term, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).offset(y = (-1).dp),
-        )
-        if (editing) {
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier.size(16.dp).background(cs.onSurfaceVariant.copy(alpha = 0.18f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Close, contentDescription = null,
-                    modifier = Modifier.size(11.dp), tint = cs.onSurfaceVariant,
-                )
+        Row(
+            Modifier.heightIn(min = RowSpec.chipHeight).clip(CircleShape)
+                .background(cs.surfaceContainerHigh)
+                .padding(start = 14.dp, end = if (editing) 9.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // A term can be 64 characters, so this must stay on one line and cut with an ellipsis. That
+            // rules out `OpticallyCentredText`; the same 1dp CJK lift is applied by hand instead.
+            Text(
+                term, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).offset(y = (-1).dp),
+            )
+            if (editing) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(16.dp).background(cs.onSurfaceVariant.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Close, contentDescription = null,
+                        modifier = Modifier.size(11.dp), tint = cs.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -613,18 +643,24 @@ private fun EmptyResult(otherPlatforms: List<Platform>, onPlatformSelect: (Platf
                 ) {
                     otherPlatforms.forEach { platform ->
                         Box(
-                            Modifier.height(34.dp).clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
-                                .clickable(role = Role.Button) { onPlatformSelect(platform) }
-                                .padding(horizontal = 14.dp),
+                            Modifier.expandedTouchHeight(RowSpec.chipHeight)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { onPlatformSelect(platform) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "在${platform.displayName}中搜索",
-                                style = MaterialTheme.typography.labelLarge, color = cs.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier.offset(y = (-1).dp),
-                            )
+                            Box(
+                                Modifier.heightIn(min = RowSpec.chipHeight).clip(CircleShape)
+                                    .background(cs.surfaceContainerHigh)
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "在${platform.displayName}中搜索",
+                                    style = MaterialTheme.typography.labelLarge, color = cs.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.offset(y = (-1).dp),
+                                )
+                            }
                         }
                     }
                 }

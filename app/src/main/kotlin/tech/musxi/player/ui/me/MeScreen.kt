@@ -15,16 +15,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tech.musxi.core.playback.PreferredAudioQuality
+import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.ThemeMode
 import tech.musxi.player.ui.account.AboutSection
 import tech.musxi.player.ui.account.AboutUpdateUi
 import tech.musxi.player.ui.account.UpdateActions
+import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.theme.Accent
+import tech.musxi.player.ui.shell.MinScrollableRange
 import tech.musxi.player.ui.shell.PageTopBar
+import tech.musxi.player.ui.shell.hasScrollableRange
 import tech.musxi.player.ui.shell.largeTitle
 import tech.musxi.player.ui.shell.rememberTitleProbe
 import tech.musxi.player.ui.theme.Space
@@ -60,42 +65,45 @@ fun MeScreen(
     val picker = OpenPicker(openPicker) { openPicker = it }
     // Once the title has gone under the shell's top bar, the bar says "我的" (spec section 10).
     val titleProbe = rememberTitleProbe()
-    PageTopBar("我的", titleProbe)
-    Column(
-        modifier.fillMaxSize().verticalScroll(scrollState)
-            .padding(horizontal = Space.page),
-    ) {
-        Spacer(Modifier.height(Space.section))
-        Text(
-            "我的", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.largeTitle(titleProbe),
-        )
-        Spacer(Modifier.height(Space.section))
-
-        MeAccountsGroup(ui.accounts, actions.onOpenAccount)
-        Spacer(Modifier.height(Space.section))
-        PlaybackGroup(ui.playback, actions, picker)
-        Spacer(Modifier.height(Space.section))
-        HomeGroup(ui, actions, picker)
-        Spacer(Modifier.height(Space.section))
-        LyricsGroup(ui.lyrics, actions, picker)
-        Spacer(Modifier.height(Space.section))
-        AppearanceGroup(ui.appearance, actions, picker)
-        Spacer(Modifier.height(Space.section))
-        LocalAudioGroup(ui.appearance, actions)
-        Spacer(Modifier.height(Space.section))
-        StorageGroup(ui.storage, actions)
-        if (appVersion.isNotEmpty()) {
+    val minCollapseRangePx = with(LocalDensity.current) { MinScrollableRange.toPx() }
+    PageTopBar("我的", titleProbe, canCollapse = { scrollState.hasScrollableRange(minCollapseRangePx) })
+    ReadableWidthBox(modifier) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scrollState)
+                .padding(horizontal = Space.page),
+        ) {
             Spacer(Modifier.height(Space.section))
-            // The heading sits above the card like every other group; AboutSection draws none of its own.
-            MeGroup(title = "关于") {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    AboutSection(version = appVersion, ui = update, actions = updateActions, showHeading = false)
+            Text(
+                "我的", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.largeTitle(titleProbe),
+            )
+            Spacer(Modifier.height(Space.section))
+
+            MeAccountsGroup(ui.accounts, actions.onOpenAccount)
+            Spacer(Modifier.height(Space.section))
+            PlaybackGroup(ui.playback, actions, picker)
+            Spacer(Modifier.height(Space.section))
+            HomeGroup(ui, actions, picker)
+            Spacer(Modifier.height(Space.section))
+            LyricsGroup(ui.lyrics, actions, picker)
+            Spacer(Modifier.height(Space.section))
+            AppearanceGroup(ui.appearance, actions, picker)
+            Spacer(Modifier.height(Space.section))
+            LocalAudioGroup(ui.appearance, actions)
+            Spacer(Modifier.height(Space.section))
+            StorageGroup(ui.storage, actions)
+            if (appVersion.isNotEmpty()) {
+                Spacer(Modifier.height(Space.section))
+                // The heading sits above the card like every other group; AboutSection draws none of its own.
+                MeGroup(title = "关于") {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        AboutSection(version = appVersion, ui = update, actions = updateActions, showHeading = false)
+                    }
                 }
             }
+            // Clears the floating dock, so the last group can scroll above it.
+            Spacer(Modifier.height(Space.section + bottomInset))
         }
-        // Clears the floating dock, so the last group can scroll above it.
-        Spacer(Modifier.height(Space.section + bottomInset))
     }
 }
 
@@ -165,6 +173,37 @@ private fun LyricsGroup(lyrics: MeLyricsUi, actions: MeActions, picker: OpenPick
             onDismiss = picker::dismiss,
             onSelect = actions.onSelectFontSize,
             choiceSample = { size -> LyricsSizeSample(size) },
+        )
+        MeDivider()
+        MePickerRow(
+            "歌词对齐", LyricsAlignment.entries, lyrics.alignment, ::lyricsAlignmentLabel,
+            expanded = picker.expanded(MePicker.LYRICS_ALIGNMENT),
+            onExpand = { picker.expand(MePicker.LYRICS_ALIGNMENT) },
+            onDismiss = picker::dismiss,
+            onSelect = actions.onSelectLyricsAlignment,
+        )
+        MeDivider()
+        MeWeightSliderRow(
+            title = "主文字重",
+            weight = lyrics.mainFontWeight,
+            sampleText = "歌词",
+            onCommit = actions.onSetLyricsMainFontWeight,
+            testTagPrefix = "me-lyrics-main-weight",
+        )
+        MeDivider()
+        MeWeightSliderRow(
+            title = "译文字重",
+            weight = lyrics.translationFontWeight,
+            sampleText = "翻译示例",
+            onCommit = actions.onSetLyricsTranslationFontWeight,
+            testTagPrefix = "me-lyrics-translation-weight",
+        )
+        MeDivider()
+        MeSwitchRow(
+            title = "非当前行轻度模糊",
+            checked = lyrics.inactiveBlur,
+            onCheckedChange = actions.onSetLyricsInactiveBlur,
+            subtitle = "聚焦当前歌词，浏览歌词时自动恢复清晰",
         )
         MeDivider()
         MeValueRow(

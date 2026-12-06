@@ -25,7 +25,11 @@ enum class LyricsTranslationPreference {
     HIDE,
 }
 
+enum class LyricsAlignment { CENTER, START }
+
 enum class LockScreenLyricsMode { OFF, CARD, PAGE }
+
+enum class LockScreenLyricsLayout { IMMERSIVE_MULTILINE, TOP_HEADER_STAGE }
 
 /**
  * Non-credential preferences shared by the app. Values represent user intent only;
@@ -56,7 +60,23 @@ data class AppSettings(
     val recommendationsEnabled: Boolean = true,
     /** Null retains source compatibility with old constructors and copy(mediaCardLyrics = ...). */
     val lockScreenLyricsMode: LockScreenLyricsMode? = null,
+    /** Null means no explicit choice yet; legacy queue restoration may still supply its modes. */
+    val playbackMode: tech.musxi.core.playback.PlaybackModePreference? = null,
+    val lyricsMainFontWeight: Int = 500,
+    val lyricsTranslationFontWeight: Int = 400,
+    val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
+    val lyricsInactiveBlur: Boolean = false,
+    val lockScreenLyricsLayout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
 ) {
+    init {
+        require(isValidLyricsFontWeight(lyricsMainFontWeight)) {
+            "Invalid main lyrics font weight: $lyricsMainFontWeight"
+        }
+        require(isValidLyricsFontWeight(lyricsTranslationFontWeight)) {
+            "Invalid translation lyrics font weight: $lyricsTranslationFontWeight"
+        }
+    }
+
     /** One authoritative effective mode. PAGE never enables the card-title publisher. */
     val effectiveLockScreenLyricsMode: LockScreenLyricsMode
         get() = lockScreenLyricsMode ?: if (mediaCardLyrics) LockScreenLyricsMode.CARD else LockScreenLyricsMode.OFF
@@ -72,9 +92,15 @@ data class AppSettings(
         const val DEFAULT_ACCENT = "MIST"
         const val LOCAL_ARTWORK_MODE_AUTO = "AUTO"
         const val LOCAL_ARTWORK_MODE_OFF = "OFF"
+        const val MIN_LYRICS_FONT_WEIGHT = 100
+        const val MAX_LYRICS_FONT_WEIGHT = 900
+        const val LYRICS_FONT_WEIGHT_STEP = 100
 
         /** The complete set of accepted local artwork modes. */
         val LOCAL_ARTWORK_MODES: Set<String> =
             setOf(LOCAL_ARTWORK_MODE_AUTO, LOCAL_ARTWORK_MODE_OFF)
+
+        internal fun isValidLyricsFontWeight(value: Int): Boolean =
+            value in MIN_LYRICS_FONT_WEIGHT..MAX_LYRICS_FONT_WEIGHT && value % LYRICS_FONT_WEIGHT_STEP == 0
     }
 }

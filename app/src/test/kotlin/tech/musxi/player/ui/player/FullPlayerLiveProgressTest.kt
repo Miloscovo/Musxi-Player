@@ -6,8 +6,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -111,5 +115,43 @@ class FullPlayerLiveProgressTest {
         assertEquals(expectedFill(150_000), fillWidth().toFloat(), 3f)
         assertEquals("the host recomposed on a seek", composedAtStart, hostCompositions)
         seenUi.forEach { assertSame("the page should keep the same ui object", ui, it) }
+    }
+
+    /** Audit M6: TalkBack can read the position and set it, not only a finger. */
+    @Test fun theSeekBarIsASliderForAccessibility() {
+        val seeks = mutableListOf<Float>()
+        val live = mutableStateOf(PlaybackProgress(positionMs = 60_000, durationMs = duration))
+        compose.setContent {
+            MusxiTheme(accent = Accent.MIST, mode = ThemeMode.LIGHT) {
+                Box(Modifier.fillMaxSize()) {
+                    FullPlayer(ui = playerNormal(), dark = false, liveProgress = { live.value }, onSeek = { seeks += it })
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bar = compose.onNodeWithContentDescription("播放进度", useUnmergedTree = true)
+        val info = bar.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(60_000f / duration, info.current, 1e-4f)
+        bar.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0.5f) }
+        assertEquals(listOf(0.5f), seeks)
+    }
+
+    @Test fun aHeldSeekDoesNotMoveTheReplacementSlotEvenWithTheSameDuration() {
+        var liveSlot = "first"
+        val seeks = mutableListOf<Float>()
+        compose.setContent {
+            MusxiTheme {
+                FullPlayer(ui = playerNormal(), dark = false, seekSlot = "first",
+                    currentSeekSlot = { liveSlot }, onSeek = { seeks += it })
+            }
+        }
+        val bar = compose.onNodeWithContentDescription("播放进度", useUnmergedTree = true)
+        bar.performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            moveTo(Offset(width * 0.55f, centerY))
+        }
+        compose.runOnIdle { liveSlot = "second" }
+        bar.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(emptyList<Float>(), seeks) }
     }
 }

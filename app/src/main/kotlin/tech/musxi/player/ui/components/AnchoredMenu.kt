@@ -148,18 +148,26 @@ private fun PopupAnchoredMenu(
             visibleState = state,
             enter = fadeIn(Motion.enter()) + scaleIn(
                 animationSpec = Motion.menu(),
-                initialScale = 0.85f,
+                initialScale = Motion.Scale.MenuEnter,
                 transformOrigin = origin,
             ),
             exit = fadeOut(Motion.exit()) + scaleOut(
                 animationSpec = Motion.menuDismiss(),
-                targetScale = 0.92f,
+                targetScale = Motion.Scale.MenuDismiss,
                 transformOrigin = origin,
             ),
         ) {
             Box(Modifier.padding(ShadowRoom)) { MenuCard(maxHeight, content) }
         }
     }
+}
+
+internal object MenuSpec {
+    val Corner = 16.dp
+    val Shape = RoundedCornerShape(Corner)
+    val MinWidth = 168.dp
+    val MaxWidth = 260.dp
+    val VerticalPadding = 4.dp
 }
 
 /** Corner nearest the anchor, as far as can be told before the first layout. */
@@ -169,7 +177,7 @@ private fun guessOrigin(align: MenuAlign, above: Boolean) =
 @Composable
 private fun MenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MenuSpec.Shape
     val dark = cs.background.luminance() < 0.5f
     // Always remembered, so a card that gains or loses a height cap keeps its scroll position.
     val scroll = rememberScrollState()
@@ -177,7 +185,7 @@ private fun MenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit)
         Modifier
             // Natural width of the widest row, kept between 168 and 260dp.
             .width(IntrinsicSize.Max)
-            .widthIn(min = 168.dp, max = 260.dp)
+            .widthIn(min = MenuSpec.MinWidth, max = MenuSpec.MaxWidth)
             .shadow(
                 elevation = 12.dp,
                 shape = shape,
@@ -196,7 +204,7 @@ private fun MenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit)
                 if (maxHeight.isSpecified) Modifier.heightIn(max = maxHeight).verticalScroll(scroll)
                 else Modifier,
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = MenuSpec.VerticalPadding),
         content = content,
     )
 }

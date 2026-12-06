@@ -165,9 +165,7 @@ fun NeteaseWebLoginSheetHost(
     onUseScanner: (() -> Unit)? = null,
 ) {
     val window = activity?.window
-    val last = remember { arrayOfNulls<NeteaseWebLoginSession>(1) }
-    if (session != null) last[0] = session
-    val active = session ?: last[0]
+    val active = tech.musxi.player.ui.components.rememberLastNonNull(session)
     var uiState by remember(active) { mutableStateOf(NeteaseWebUiState()) }
 
     MusxiSheet(
@@ -178,7 +176,6 @@ fun NeteaseWebLoginSheetHost(
     ) {
         if (active == null) return@MusxiSheet
         NeteaseSecureWindowEffect(window)
-        DisposableEffect(Unit) { onDispose { last[0] = null } }
         BackHandler(enabled = session != null && uiState.canGoBack) {
             if (!active.goBack()) onDismiss()
         }
@@ -317,7 +314,7 @@ fun ColumnScope.NeteaseWebLoginSheetBody(
             exit = fadeOut(Motion.exit()) + shrinkVertically(Motion.standard()),
         ) {
             if (notice != null) {
-                val danger = dialogDangerFill(dark)
+                val danger = tech.musxi.player.ui.theme.MusxiColors.dangerFill(dark)
                 val bgColor = if (notice.isError) {
                     danger.copy(alpha = if (dark) 0.16f else 0.09f)
                 } else {
@@ -332,7 +329,7 @@ fun ColumnScope.NeteaseWebLoginSheetBody(
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                         .testTag(NeteaseWebNoticeTag),
                 ) {
-                    val errorText = if (dark) Color(0xFFFF8E97) else danger
+                    val errorText = tech.musxi.player.ui.theme.MusxiColors.dangerText(dark)
                     Text(
                         text = notice.message,
                         style = MaterialTheme.typography.bodySmall,

@@ -14,6 +14,31 @@ import java.security.MessageDigest
  * counter; throttling for a UI belongs to the caller.
  */
 object LocalAudioExport {
+    /** Suggested SAF destination type for original bytes; unknown containers stay binary. */
+    fun suggestedMimeType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+        "mp3" -> "audio/mpeg"
+        "flac" -> "audio/flac"
+        "wav", "wave" -> "audio/wav"
+        "ogg", "oga" -> "audio/ogg"
+        "opus" -> "audio/opus"
+        "m4a", "m4b" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "aif", "aiff", "aifc" -> "audio/aiff"
+        "amr" -> "audio/amr"
+        "wma" -> "audio/x-ms-wma"
+        "ape" -> "audio/x-ape"
+        "dsf" -> "audio/dsf"
+        "dff" -> "audio/dff"
+        "mp4", "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"
+        "3gp" -> "video/3gpp"
+        "ts", "mts", "m2ts" -> "video/mp2t"
+        else -> "application/octet-stream"
+    }
+
     /**
      * Copies [input] to [output] and returns the number of bytes copied.
      *

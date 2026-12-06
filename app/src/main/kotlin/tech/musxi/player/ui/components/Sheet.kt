@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,10 +45,14 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
@@ -492,10 +497,13 @@ fun MusxiSheet(
 ) {
     val scope = rememberCoroutineScope()
     val ctl = remember { SheetController(scope) }
-    ctl.wantsVisible = visible
-    ctl.onDismiss = onDismiss
-    ctl.onDetentChange = onDetentChange
-    ctl.haptic = rememberHaptics()
+    val haptic = rememberHaptics()
+    SideEffect {
+        ctl.wantsVisible = visible
+        ctl.onDismiss = onDismiss
+        ctl.onDetentChange = onDetentChange
+        ctl.haptic = haptic
+    }
     if (!visible && !ctl.mounted) return
     // Registered while the sheet is composed, so it is the newest callback and wins over the host's
     // own. It stays registered through the exit animation and then does nothing: a back press while
@@ -563,6 +571,7 @@ fun MusxiSheet(
                     }
                 }
                 .testTag(SheetTag)
+                .inertWhileHidden(visible)
                 .glass(glass, SheetShape, GlassStyle.REGULAR)
                 .nestedScroll(ctl.connection)
                 // Swallows taps on the sheet itself so they never reach the scrim behind it.
@@ -574,7 +583,7 @@ fun MusxiSheet(
                     .fillMaxWidth()
                     .height(DragZone)
                     .testTag(SheetDragTag)
-                    .draggable(dragState, Orientation.Vertical, onDragStopped = { ctl.release(it) }),
+                    .draggable(dragState, Orientation.Vertical, enabled = visible, onDragStopped = { ctl.release(it) }),
             )
             CompositionLocalProvider(LocalContentColor provides cs.onSurface) {
                 Column(Modifier.fillMaxSize()) {
@@ -592,3 +601,13 @@ fun MusxiSheet(
         }
     }
 }
+
+/** Keeps the exit frame drawable while denying actions in its outgoing content. */
+internal fun Modifier.inertWhileHidden(visible: Boolean): Modifier = if (visible) this else this
+    .clearAndSetSemantics { hideFromAccessibility() }
+    .focusProperties { canFocus = false }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }

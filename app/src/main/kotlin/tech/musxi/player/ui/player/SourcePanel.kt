@@ -197,6 +197,8 @@ private fun ChooseBody(ui: SourcePanelUi, dark: Boolean, onPick: (Int) -> Unit) 
             Modifier.weight(1f),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = navBottom + 8.dp),
         ) {
+            // No key on purpose: onPick hands the backend the candidate's index, so rows must stay
+            // tied to their position, and a candidate list is replaced as a whole, never reordered.
             itemsIndexed(ui.candidates) { index, candidate -> CandidateRow(candidate, dark) { onPick(index) } }
         }
     }

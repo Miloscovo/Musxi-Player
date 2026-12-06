@@ -98,6 +98,7 @@ data class PlaybackState(
     val actualSource: tech.musxi.core.library.SongSummary? = null,
     val localAudio: tech.musxi.core.localaudio.LocalAudioItem? = null,
     val localError: tech.musxi.core.localaudio.LocalAudioError? = null,
+    val localRecovery: tech.musxi.core.localaudio.LocalAudioRecoveryAction? = null,
     /** Same elapsedRealtime clock as the position read; never a wall or Compose frame timestamp. */
     val positionSampledAtElapsedMs: Long = 0,
     val playbackSpeed: Float = 1f,
@@ -248,6 +249,13 @@ class PlaybackConnection(context: Context) {
     }
     /** Opaque slot identity for rejecting a late panel result, including duplicate songs. */
     fun currentQueueTicket(): String? = controller?.sessionExtras?.getString(MusxiPlaybackService.EXTRA_CURRENT_TICKET)
+
+    /** Read live on the controller thread. Index distinguishes repeated songs during transitions. */
+    fun currentGestureSlot(): Triple<String?, String, Int>? {
+        val player = controller ?: return null
+        val mediaId = player.currentMediaItem?.mediaId ?: return null
+        return Triple(currentQueueTicket(), mediaId, player.currentMediaItemIndex)
+    }
 
     /** Open a manual search for this exact queue slot; results live in sourceSelection. */
     fun findAlternativeSources(callback: (Result<Unit>) -> Unit = {}) {
@@ -503,6 +511,25 @@ class PlaybackConnection(context: Context) {
     fun setShuffleEnabled(enabled: Boolean) {
         controller?.takeIf { it.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE) }?.shuffleModeEnabled = enabled
     }
+    /** One user selection, one durable write. Kept separate from the latest-only queue mailbox. */
+    fun setPlaybackMode(repeat: PlaybackRepeatMode, shuffle: Boolean, callback: (Result<Unit>) -> Unit = {}) {
+        val player = controller
+        val command = SessionCommand(MusxiPlaybackService.COMMAND_PLAYBACK_MODE, Bundle.EMPTY)
+        if (player == null || !player.isSessionCommandAvailable(command)) {
+            callback(Result.failure(IllegalStateException("Player unavailable"))); return
+        }
+        val future = try {
+            player.sendCustomCommand(command, Bundle().apply {
+                putString(MusxiPlaybackService.EXTRA_REPEAT_MODE, repeat.name)
+                putString(MusxiPlaybackService.EXTRA_SHUFFLE_ENABLED, shuffle.toString())
+            })
+        } catch (error: Exception) { callback(Result.failure(error)); return }
+        future.addListener({
+            val success = try { future.get().resultCode == SessionResult.RESULT_SUCCESS } catch (_: Exception) { false }
+            callback(if (success && controller === player) Result.success(Unit)
+                else Result.failure(IllegalStateException("Playback mode could not be saved")))
+        }, Executor { main.post(it) })
+    }
     fun resume() { controller?.let {
         if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition()
         it.play()
@@ -698,6 +725,13 @@ class PlaybackConnection(context: Context) {
             localAudio = local,
             localError = extras.getString(MusxiPlaybackService.EXTRA_LOCAL_FAILURE)?.let { name ->
                 tech.musxi.core.localaudio.LocalAudioError.entries.firstOrNull { it.name == name }
+            },
+            localRecovery = extras.getString(MusxiPlaybackService.EXTRA_LOCAL_RECOVERY)?.let { name ->
+                tech.musxi.core.localaudio.LocalAudioRecoveryAction.entries.firstOrNull { it.name == name }
+            }?.takeIf {
+                extras.getString(MusxiPlaybackService.EXTRA_LOCAL_FAILURE)?.let { name ->
+                    tech.musxi.core.localaudio.LocalAudioError.entries.any { it.name == name }
+                } == true
             },
             positionSampledAtElapsedMs = position.sampledAtElapsedMs,
             playbackSpeed = position.speed)

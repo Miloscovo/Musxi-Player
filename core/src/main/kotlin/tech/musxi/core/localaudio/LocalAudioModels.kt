@@ -64,6 +64,9 @@ data class LocalAudioMetadata(
     val kind: LocalMediaKind = LocalMediaKind.AUDIO,
     val artworkKey: String? = null,
 ) {
+    /** Derived from the original container name; exporting never converts its contents. */
+    val suggestedExportMimeType: String get() = LocalAudioExport.suggestedMimeType(fileName)
+
     init {
         LocalAudioLimits.requireName(fileName)
         title?.let(LocalAudioLimits::requireName)
@@ -191,6 +194,9 @@ interface LocalAudioStore : AutoCloseable {
     fun createFolder(name: String): LocalAudioFolder
     fun renameFolder(id: String, name: String)
     fun setContinuePlayback(id: String, enabled: Boolean)
+    /** Persistently moves one folder to the front or back without changing member order. */
+    fun moveFolder(id: String, toStart: Boolean): Unit =
+        throw LocalAudioFailure(LocalAudioError.STORAGE_FAILED)
     /** Deletes membership/cursor only; imported audio remains in the library. */
     fun deleteFolder(id: String)
     /** Deduplicate by (mode, source.identity); preserve user names/progress/bookmarks. */

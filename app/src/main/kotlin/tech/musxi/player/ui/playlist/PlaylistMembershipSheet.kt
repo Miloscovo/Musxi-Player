@@ -96,9 +96,7 @@ fun PlaylistMembershipSheet(
     onCreate: (String) -> Unit = {},
 ) {
     // Kept so the sheet slides out showing what it showed, instead of going blank first.
-    val last = remember { arrayOfNulls<MembershipSheetUi>(1) }
-    if (ui != null) last[0] = ui
-    val shown = ui ?: last[0]
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(ui)
     MusxiSheet(visible = ui != null, onDismiss = onDismiss) {
         if (shown != null) SheetBody(shown, dark, onToggle, onSave, onRetry, onStartCreate)
     }

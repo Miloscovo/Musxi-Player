@@ -4,11 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -49,13 +50,13 @@ class MiniPlayerLiveProgressTest {
     private val live: () -> Float = { position.floatValue }
     private var rowCompositions = 0
 
-    private fun show(style: ProgressStyle, embedded: Boolean) {
+    private fun show(embedded: Boolean) {
         compose.setContent {
             MusxiTheme(accent = Accent.MIST, mode = ThemeMode.LIGHT) {
                 Box(Modifier.fillMaxSize()) {
                     MiniPlayer(
                         ui = sampleMiniPlaying(), onExpand = {}, onPlayPause = {}, onPrevious = {}, onNext = {},
-                        style = style, embedded = embedded, liveProgress = live,
+                        embedded = embedded, liveProgress = live,
                         onRowRecompose = { rowCompositions++ },
                     )
                 }
@@ -70,23 +71,6 @@ class MiniPlayerLiveProgressTest {
         compose.waitForIdle()
     }
 
-    private fun fillWidth(): Int =
-        compose.onNodeWithTag(MiniProgressFillTag, useUnmergedTree = true).fetchSemanticsNode().size.width
-
-    @Test fun aNewPositionMovesTheBarWithoutRecomposingTheRow() {
-        show(ProgressStyle.BAND, embedded = true)
-        val composedAtStart = rowCompositions
-        assertTrue("the hook should have run on the first composition", composedAtStart > 0)
-        val quarter = fillWidth()
-        assertTrue("the bar should show some progress at 25%", quarter > 0)
-
-        tick(0.75f)
-        val threeQuarters = fillWidth()
-
-        assertEquals("the mini row recomposed on a progress tick", composedAtStart, rowCompositions)
-        assertEquals("the bar should be three times as long", quarter * 3f, threeQuarters.toFloat(), 3f)
-    }
-
     /**
      * The live default. The ring reads the provider in its draw block, so a tick must change the
      * pixels of the ring and nothing else, and must not recompose the row.
@@ -95,7 +79,7 @@ class MiniPlayerLiveProgressTest {
      * 32dp + 40dp + 32dp, so the ring's 40dp slot spans x 280..320dp and y 12..52dp of the 64dp row.
      */
     @Test fun aNewPositionRedrawsTheRingWithoutRecomposingTheRow() {
-        show(ProgressStyle.RING, embedded = false)
+        show(embedded = false)
         val composedAtStart = rowCompositions
         val before = picture("ring-25")
 
@@ -112,17 +96,32 @@ class MiniPlayerLiveProgressTest {
     }
 
     @Test fun withoutAProviderTheModelsOwnProgressIsDrawn() {
+        var modelProgress by mutableFloatStateOf(0.0f)
         compose.setContent {
             MusxiTheme(accent = Accent.MIST, mode = ThemeMode.LIGHT) {
                 MiniPlayer(
-                    ui = sampleMiniPlaying().copy(progress = 0.5f), onExpand = {}, onPlayPause = {}, onPrevious = {}, onNext = {},
-                    style = ProgressStyle.BAND, embedded = true,
+                    ui = sampleMiniPlaying().copy(progress = modelProgress),
+                    onExpand = {},
+                    onPlayPause = {},
+                    onPrevious = {},
+                    onNext = {},
+                    embedded = false,
                 )
             }
         }
         compose.waitForIdle()
-        // 360dp wide, 16dp inset each side: a 328dp track at xhdpi is 656px; half is 328px.
-        assertEquals(328f, fillWidth().toFloat(), 2f)
+        val before = picture("ring-model-0")
+
+        modelProgress = 0.5f
+        Snapshot.sendApplyNotifications()
+        compose.waitForIdle()
+        val after = picture("ring-model-50")
+
+        val ring = Area(280f, 12f, 320f, 52f)
+        val changedInRing = before.changedPixels(after, inside = ring)
+        val changedElsewhere = before.changedPixels(after, outside = ring)
+        assertTrue("the ring did not draw model progress ($changedInRing pixels changed)", changedInRing > 40)
+        assertEquals("model progress changed pixels outside the ring", 0, changedElsewhere)
     }
 
     /** Rectangle in dp. */

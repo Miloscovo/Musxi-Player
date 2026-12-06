@@ -393,6 +393,7 @@ private data class SongInfoSnapshot(
     val title: String,
     val rows: List<Pair<String, String>>,
     val heading: String,
+    val format: AudioFormatRows,
 )
 
 /**
@@ -407,10 +408,10 @@ internal fun SongInfoSheet(
     rows: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     heading: String = "歌曲信息",
+    /** The "音频格式" group under the metadata; empty leaves the group out. */
+    format: AudioFormatRows = AudioFormatRows(emptyList()),
 ) {
-    val last = remember { arrayOfNulls<SongInfoSnapshot>(1) }
-    if (visible) last[0] = SongInfoSnapshot(title, rows, heading)
-    val shown = if (visible) SongInfoSnapshot(title, rows, heading) else last[0]
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(if (visible) SongInfoSnapshot(title, rows, heading, format) else null)
     MusxiSheet(visible = visible, onDismiss = onDismiss) {
         val snapshot = shown ?: return@MusxiSheet
         val cs = MaterialTheme.colorScheme
@@ -447,59 +448,80 @@ internal fun SongInfoSheet(
                 .padding(horizontal = Space.page),
         ) {
             if (snapshot.rows.isNotEmpty()) {
+                InfoGroup(snapshot.rows, largeFont, labelWidth, dark)
+            }
+            // The format facts are their own group: they describe a boundary of the sound, not the
+            // song, and the note under them says which boundary (spec: never a physical format).
+            if (!snapshot.format.isEmpty) {
+                Text(
+                    "音频格式",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Space.section, bottom = RowSpec.headingGap),
+                )
+                InfoGroup(snapshot.format.rows, largeFont, labelWidth, dark)
+                Text(
+                    AudioFormatNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = RowSpec.headingGap, start = Space.inner, end = Space.inner),
+                )
+            }
+            Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(Space.inner))
+        }
+    }
+}
+
+/** One card of label / value rows; at large font sizes the value goes under its label. */
+@Composable
+private fun InfoGroup(
+    rows: List<Pair<String, String>>,
+    largeFont: Boolean,
+    labelWidth: androidx.compose.ui.unit.Dp,
+    dark: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.onSurface.copy(alpha = if (dark) 0.07f else 0.045f)),
+    ) {
+        rows.forEachIndexed { index, (label, value) ->
+            if (index > 0) {
+                RowDivider(start = Space.inner)
+            }
+            if (largeFont) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .background(cs.onSurface.copy(alpha = if (dark) 0.07f else 0.045f)),
+                        .padding(horizontal = Space.inner, vertical = Space.sibling),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    snapshot.rows.forEachIndexed { index, (label, value) ->
-                        if (index > 0) {
-                            RowDivider(start = Space.inner)
-                        }
-                        if (largeFont) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = Space.inner, vertical = Space.sibling),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                )
-                                Text(
-                                    value,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurface,
-                                )
-                            }
-                        } else {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = Space.inner, vertical = Space.sibling),
-                                horizontalArrangement = Arrangement.spacedBy(RowSpec.leadGap),
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier.width(labelWidth),
-                                )
-                                Text(
-                                    value,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    Text(value, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.inner, vertical = Space.sibling),
+                    horizontalArrangement = Arrangement.spacedBy(RowSpec.leadGap),
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.width(labelWidth),
+                    )
+                    Text(
+                        value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
-            Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(Space.inner))
         }
     }
 }

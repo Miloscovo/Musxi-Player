@@ -62,6 +62,8 @@ class AppLocalAudioRepository internal constructor(
     private var importJob: Job? = null
     private var importRunId = 0L
     private var transferJob: Job? = null
+    private val transferGate = Any()
+    private var transferRunId = 0L
     private val transferring = MutableStateFlow(LocalAudioTransferState())
     val transfers = transferring.asStateFlow()
     private var searchJob: Job? = null
@@ -109,6 +111,9 @@ class AppLocalAudioRepository internal constructor(
     }
     fun renameFolder(id: String, name: String, result: (Result<Unit>) -> Unit = {}): Job = submit(result) {
         store.renameFolder(id, name.trim())
+    }
+    fun moveFolder(id: String, toStart: Boolean, result: (Result<Unit>) -> Unit = {}): Job = submit(result) {
+        store.moveFolder(id, toStart)
     }
     fun setContinuePlayback(id: String, enabled: Boolean, result: (Result<Unit>) -> Unit = {}): Job = submit(result) {
         store.setContinuePlayback(id, enabled)
@@ -395,9 +400,9 @@ class AppLocalAudioRepository internal constructor(
         if (artworkJob?.isCompleted == false) return scope.launch {
             result(Result.failure(LocalAudioFailure(LocalAudioError.LIMIT_REACHED)))
         }
-        return scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             fillingArtwork.value = LocalAudioArtworkState(running = true)
-            try {
+            val response = try {
                 initialization.join()
                 val results = withContext(Dispatchers.IO) {
                     val context = currentCoroutineContext()
@@ -454,16 +459,21 @@ class AppLocalAudioRepository internal constructor(
                     observations.toList()
                 }
                 fillingArtwork.value = fillingArtwork.value.copy(running = false, currentAudioId = null, completed = true)
-                result(Result.success(results))
+                Result.success(results)
             } catch (error: CancellationException) {
                 fillingArtwork.value = fillingArtwork.value.copy(running = false, currentAudioId = null, cancelled = true)
                 throw error
             } catch (error: Exception) {
                 val reason = failure(error)
                 fillingArtwork.value = fillingArtwork.value.copy(running = false, currentAudioId = null, error = reason.error)
-                result(Result.failure(reason))
+                Result.failure(reason)
             }
-        }.also { artworkJob = it }
+            artworkJob = null // Cleanup completed; callbacks may submit the next batch.
+            result(response)
+        }
+        artworkJob = job
+        job.start()
+        return job
     }
 
     fun cancelArtworkFill() { artworkJob?.cancel() }
@@ -519,10 +529,11 @@ class AppLocalAudioRepository internal constructor(
         result: (Result<List<LocalAudioItem>>) -> Unit): Job {
         val uris = audioUris.toList()
         val mapping = bindings.toMap()
-        val accepted = cuePreview.stampFor(expectedPreviewRevision)
         if (importJob?.isCompleted == false || transferJob?.isCompleted == false) return scope.launch {
             result(Result.failure(LocalAudioFailure(LocalAudioError.LIMIT_REACHED)))
         }
+        // Capture at confirmation. Closing or replacing the preview does not revoke this import.
+        val accepted = cuePreview.stampFor(expectedPreviewRevision)
         val runId = ++importRunId
         importing.value = LocalAudioImportState(running = true, runId = runId)
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -536,8 +547,7 @@ class AppLocalAudioRepository internal constructor(
                         try {
                             commands.withLock {
                                 requireReady()
-                                if ((expectedVersion?.matches(state.value) ?: (state.value.revision == expectedRevision)).not() || accepted == null ||
-                                    cuePreview.stampFor(expectedPreviewRevision) != accepted)
+                                if (!(expectedVersion?.matches(state.value) ?: (state.value.revision == expectedRevision)) || accepted == null)
                                     throw LocalAudioFailure(LocalAudioError.STALE_STATE)
                                 if (state.value.folders.none { it.id == folderId }) throw LocalAudioFailure(LocalAudioError.NOT_FOUND)
                             }
@@ -593,7 +603,6 @@ class AppLocalAudioRepository internal constructor(
                             }
                             commands.withLock {
                                 context.ensureActive()
-                                if (cuePreview.stampFor(expectedPreviewRevision) != accepted) throw LocalAudioFailure(LocalAudioError.STALE_STATE)
                                 val stored = if (expectedVersion != null) {
                                     store.importCue(folderId, tracks, expectedVersion) { context.ensureActive() }
                                 } else store.importCue(folderId, tracks, requireNotNull(expectedRevision)) { context.ensureActive() }
@@ -695,6 +704,20 @@ class AppLocalAudioRepository internal constructor(
 
     fun cancelTransfer() { transferJob?.cancel() }
 
+    /** Acknowledge only the matching terminal result; never cancel a running transfer. */
+    fun clearTransfer(runId: Long) {
+        transferring.update { state ->
+            if (state.runId == runId && !state.running &&
+                (state.completed || state.cancelled || state.error != null || state.cleanupFailed))
+                LocalAudioTransferState(runId = runId)
+            else state
+        }
+    }
+
+    private inline fun updateTransfer(runId: Long, change: (LocalAudioTransferState) -> LocalAudioTransferState) {
+        transferring.update { if (it.runId == runId) change(it) else it }
+    }
+
     /** Writes original bytes, including COPY content verification, to a new empty SAF document. */
     fun exportAudio(audioId: String, target: Uri, grantedFlags: Int,
         result: (Result<LocalAudioExportResult>) -> Unit = {}): Job =
@@ -708,7 +731,7 @@ class AppLocalAudioRepository internal constructor(
                 else value.source.grantUri?.let(transferringGrants::add)
                 value
             }
-            transferring.value = transferring.value.copy(expectedBytes = stored.item.metadata.sizeBytes)
+            updateTransfer(run.id) { it.copy(expectedBytes = stored.item.metadata.sizeBytes) }
             val source = if (stored.source.mode == LocalImportMode.COPY) {
                 try { files.resolve(stored.source.location).inputStream() }
                 catch (error: LocalAudioFailure) { throw error }
@@ -731,7 +754,7 @@ class AppLocalAudioRepository internal constructor(
                         stored.source.location.takeIf { stored.source.mode == LocalImportMode.COPY }, { context.ensureActive() }) { count ->
                         val now = System.nanoTime()
                         if (now - lastPublished >= 200_000_000L) {
-                            transferring.value = transferring.value.copy(completedBytes = count)
+                            updateTransfer(run.id) { it.copy(completedBytes = count) }
                             lastPublished = now
                         }
                     }
@@ -741,7 +764,7 @@ class AppLocalAudioRepository internal constructor(
                 context.ensureActive()
                 if (store.source(audioId)?.let(::sourceVersion) != sourceVersion(stored)) throw LocalAudioFailure(LocalAudioError.SOURCE_CHANGED)
             }
-            transferring.value = transferring.value.copy(completedBytes = bytes)
+            updateTransfer(run.id) { it.copy(completedBytes = bytes) }
             LocalAudioExportResult(audioId, bytes)
         }
 
@@ -756,7 +779,7 @@ class AppLocalAudioRepository internal constructor(
                     state.items.map { item ->
                         context.ensureActive()
                         val source = store.source(item.id) ?: throw LocalAudioFailure(LocalAudioError.SOURCE_CHANGED)
-                        // Version-1 organization backups carry no derived image resources or media-kind fields.
+                        // Organization backups carry no derived image resources or media-kind fields.
                         // Restore merges organization into existing imports and retains their current metadata.
                         LocalAudioBackupItem(item.copy(metadata = item.metadata.copy(kind = LocalMediaKind.AUDIO, artworkKey = null),
                             customArtworkKey = null, playbackSpeed = 1f),
@@ -811,7 +834,7 @@ class AppLocalAudioRepository internal constructor(
             }
         }
 
-    private class TransferRun(var incompleteTarget: Uri? = null)
+    private class TransferRun(val id: Long, var incompleteTarget: Uri? = null)
 
     private suspend fun <T> writeTransferDocument(run: TransferRun, target: Uri, flags: Int, additionalProtected: Set<String> = emptySet(),
         write: (java.io.OutputStream) -> T): T {
@@ -830,51 +853,68 @@ class AppLocalAudioRepository internal constructor(
 
     private fun <T> startTransfer(kind: LocalAudioTransferKind, result: (Result<T>) -> Unit,
         action: suspend (TransferRun) -> T): Job {
-        if (transferJob?.isCompleted == false || importJob?.isCompleted == false) return scope.launch {
-            result(Result.failure(LocalAudioFailure(LocalAudioError.LIMIT_REACHED)))
-        }
-        return scope.launch {
-            initialization.join()
-            val run = TransferRun()
-            val response = try {
-                transferring.value = LocalAudioTransferState(running = true, kind = kind)
-                val value = withContext(Dispatchers.IO) {
-                    commands.withLock { requireReady() }
-                    action(run).also { currentCoroutineContext().ensureActive() }
-                }
-                transferring.value = transferring.value.copy(completed = true)
-                Result.success(value)
-            } catch (error: CancellationException) {
-                transferring.value = transferring.value.copy(cancelled = true)
-                throw error
-            } catch (error: Exception) {
-                val reason = failure(error)
-                transferring.value = transferring.value.copy(error = reason.error)
-                Result.failure(reason)
-            } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    if (!transferring.value.completed) run.incompleteTarget?.let {
-                        val cleaned = runCatching { requireTransferDocuments().discardIncomplete(it) }.getOrDefault(false)
-                        transferring.value = transferring.value.copy(cleanupFailed = !cleaned)
+        val job = synchronized(transferGate) {
+            if (transferJob?.isCompleted == false || importJob?.isCompleted == false) return scope.launch {
+                result(Result.failure(LocalAudioFailure(LocalAudioError.LIMIT_REACHED)))
+            }
+            val run = TransferRun(++transferRunId)
+            // Replace any previous result before returning, even if initialization is still pending.
+            transferring.value = LocalAudioTransferState(running = true, kind = kind, runId = run.id)
+            scope.launch(start = CoroutineStart.LAZY) {
+                executeTransfer(run, result, action)
+            }.also { accepted ->
+                transferJob = accepted
+                accepted.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) updateTransfer(run.id) {
+                        if (it.running) it.copy(running = false, cancelled = true) else it
                     }
-                    commands.withLock {
-                        try {
-                            val retained = store.retainedCopyNames()
-                            transferringCopies.filter { it !in retained && it !in importingCopies }.forEach { files.discard(it) }
-                        } catch (_: Exception) {
-                            transferring.value = transferring.value.copy(cleanupFailed = true)
-                        } finally {
-                            transferringCopies.clear(); transferringGrants.clear()
-                        }
-                        try { releaseUnusedGrants() } catch (_: Exception) {
-                            transferring.value = transferring.value.copy(cleanupFailed = true)
-                        }
-                    }
-                    transferring.value = transferring.value.copy(running = false)
                 }
             }
-            result(response)
-        }.also { transferJob = it }
+        }
+        job.start()
+        return job
+    }
+
+    private suspend fun <T> executeTransfer(run: TransferRun, result: (Result<T>) -> Unit,
+        action: suspend (TransferRun) -> T) {
+        val response = try {
+            initialization.join()
+            val value = withContext(Dispatchers.IO) {
+                commands.withLock { requireReady() }
+                action(run).also { currentCoroutineContext().ensureActive() }
+            }
+            updateTransfer(run.id) { it.copy(completed = true) }
+            Result.success(value)
+        } catch (error: CancellationException) {
+            updateTransfer(run.id) { it.copy(cancelled = true) }
+            throw error
+        } catch (error: Exception) {
+            val reason = failure(error)
+            updateTransfer(run.id) { it.copy(error = reason.error) }
+            Result.failure(reason)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (!transferring.value.completed) run.incompleteTarget?.let {
+                    val cleaned = runCatching { requireTransferDocuments().discardIncomplete(it) }.getOrDefault(false)
+                    updateTransfer(run.id) { it.copy(cleanupFailed = !cleaned) }
+                }
+                commands.withLock {
+                    try {
+                        val retained = store.retainedCopyNames()
+                        transferringCopies.filter { it !in retained && it !in importingCopies }.forEach { files.discard(it) }
+                    } catch (_: Exception) {
+                        updateTransfer(run.id) { it.copy(cleanupFailed = true) }
+                    } finally {
+                        transferringCopies.clear(); transferringGrants.clear()
+                    }
+                    try { releaseUnusedGrants() } catch (_: Exception) {
+                        updateTransfer(run.id) { it.copy(cleanupFailed = true) }
+                    }
+                }
+                updateTransfer(run.id) { it.copy(running = false) }
+            }
+        }
+        result(response)
     }
 
     /** Save an explicit SAF tree association. Even COPY needs a persistent grant for later refresh. */
@@ -1034,7 +1074,7 @@ class AppLocalAudioRepository internal constructor(
             LocalAudioPlaybackQueue(saved.folderId?.takeIf { id -> snapshot.folders.any { it.id == id } },
                 surviving.map { it.second }, current,
                 position.coerceAtMost(surviving[current].second.audio.segment?.durationMs ?: LocalAudioLimits.MAX_POSITION_MS), saved.continuePlayback,
-                saved.repeatMode, saved.shuffleEnabled, order, saved.useStoredProgress)
+                saved.repeatMode, saved.shuffleEnabled, order, saved.useStoredProgress, restorePlaybackModes = true)
         }
     }
 

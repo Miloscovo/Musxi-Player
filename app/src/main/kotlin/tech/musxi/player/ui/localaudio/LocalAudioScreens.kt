@@ -2,9 +2,11 @@
 
 package tech.musxi.player.ui.localaudio
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,14 +24,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -38,6 +44,9 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -45,31 +54,58 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tech.musxi.core.localaudio.LocalAudioProgressFilter
+import tech.musxi.player.ui.components.AnchoredMenu
+import tech.musxi.player.ui.components.AutoLoadMore
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.GlassStyle
+import tech.musxi.player.ui.components.LoadMorePill
+import tech.musxi.player.ui.components.MenuAlign
+import tech.musxi.player.ui.components.MenuHeader
+import tech.musxi.player.ui.components.MenuItem
 import tech.musxi.player.ui.components.PlainRow
 import tech.musxi.player.ui.components.PlayingBars
 import tech.musxi.player.ui.components.ProgressArc
+import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.components.RowCheckbox
 import tech.musxi.player.ui.components.RowDivider
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.RowText
 import tech.musxi.player.ui.components.SectionCard
 import tech.musxi.player.ui.components.SectionTitle
+import tech.musxi.player.ui.components.SegmentedTabs
+import tech.musxi.player.ui.components.TactileIconButton
 import tech.musxi.player.ui.components.CardRow
+import tech.musxi.player.ui.components.expandedTouchSlot
+import tech.musxi.player.ui.components.glass
 import tech.musxi.player.ui.components.listLines
+import tech.musxi.player.ui.components.sheetGlass
+import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.tabular
 
 /*
@@ -90,6 +126,8 @@ data class LocalHomeUi(
     val resume: LocalResumeUi? = null,
     /** A running import or refresh, shown as a card that can be cancelled from here. */
     val importing: String? = null,
+    /** A running export, backup or restore transfer, shown as a card that can be cancelled. */
+    val transferring: String? = null,
 )
 
 data class LocalResumeUi(val title: String, val detail: String, val restoring: Boolean)
@@ -111,65 +149,162 @@ fun LocalAudioHome(
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     /** The library page's title and segments, first in this page's list so they scroll away with it. */
     header: @Composable () -> Unit = {},
+    artworkFile: (String) -> java.io.File? = { null },
+    onFolderLongClick: (String) -> Unit = {},
+    folderMenu: @Composable (LocalFolderUi) -> Unit = {},
+    menuFolderId: String? = null,
+    onCancelTransfer: () -> Unit = {},
+    onBackupOrganization: () -> Unit = {},
+    onRestoreOrganization: () -> Unit = {},
+    transferBusy: Boolean = false,
 ) {
     val pageInset = Modifier.padding(horizontal = Space.page)
+    var backupMenu by remember { mutableStateOf(false) }
     val note = @Composable { content: @Composable () -> Unit ->
         Column(Modifier.fillMaxSize()) {
             header()
             Box(Modifier.fillMaxWidth().weight(1f)) { content() }
         }
     }
-    when {
-        ui.loading -> note { CenterNote("正在打开本地音频…", bottomInset) }
-        ui.failed -> note { CenterNote("本地音频库暂时打不开，原有数据都还在", bottomInset) }
-        ui.folders.isEmpty() && ui.unfiled == 0 && ui.importing == null ->
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                header()
-                LocalEmpty(onNewFolder, bottomInset, Modifier)
-            }
-        else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomInset)) {
-            item(key = "header") { header() }
-            item(key = "modules") {
-                Column(pageInset) {
-                    ui.importing?.let { line ->
-                        SectionTitle("正在导入")
-                        SectionCard { ImportingRow(line, onCancelImport) }
-                        Spacer(Modifier.height(Space.section))
-                    }
-                    ui.resume?.let { resume ->
-                        SectionTitle("继续播放")
-                        SectionCard { LocalResumeRow(resume, onResume) }
-                        Spacer(Modifier.height(Space.section))
-                    }
-                    SectionTitle("文件夹", trailing = {
-                        TextButton(onClick = onNewFolder, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("新建", style = MaterialTheme.typography.labelLarge)
+    ReadableWidthBox {
+        when {
+            ui.loading -> note { CenterNote("正在打开本地音频…", bottomInset) }
+            ui.failed -> note { CenterNote("本地音频库暂时打不开，原有数据都还在", bottomInset) }
+            ui.folders.isEmpty() && ui.unfiled == 0 && ui.importing == null && ui.transferring == null ->
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    header()
+                    LocalEmpty(onNewFolder, onRestoreOrganization, transferBusy, bottomInset, Modifier)
+                }
+            else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomInset)) {
+                item(key = "header") { header() }
+                item(key = "modules") {
+                    Column(pageInset) {
+                        ui.importing?.let { line ->
+                            SectionTitle("正在导入")
+                            SectionCard { ImportingRow(line, onCancelImport) }
+                            Spacer(Modifier.height(Space.section))
                         }
-                    })
+                        ui.transferring?.let { line ->
+                            SectionTitle("正在处理")
+                            SectionCard { TransferringRow(line, onCancelTransfer) }
+                            Spacer(Modifier.height(Space.section))
+                        }
+                        ui.resume?.let { resume ->
+                            SectionTitle("继续播放")
+                            SectionCard { LocalResumeRow(resume, onResume) }
+                            Spacer(Modifier.height(Space.section))
+                        }
+                        SectionTitle("文件夹", trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = onNewFolder, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("新建", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { backupMenu = true },
+                                        modifier = Modifier.expandedTouchSlot(RowSpec.action, LocalAudioSpec.touchTarget),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MoreHoriz,
+                                            contentDescription = "整理备份",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    AnchoredMenu(
+                                        expanded = backupMenu,
+                                        onDismiss = { backupMenu = false },
+                                        align = MenuAlign.END,
+                                        preferAbove = false,
+                                    ) {
+                                        MenuHeader("整理备份", "保存整理记录与播放进度，不含音频")
+                                        MenuItem(
+                                            "备份整理记录",
+                                            icon = Icons.Outlined.Upload,
+                                            enabled = !transferBusy,
+                                            supporting = if (transferBusy) "已有任务在进行" else "保存为备份文件",
+                                            onClick = {
+                                                backupMenu = false
+                                                onBackupOrganization()
+                                            },
+                                        )
+                                        MenuItem(
+                                            "从备份恢复",
+                                            icon = Icons.Outlined.Restore,
+                                            enabled = !transferBusy,
+                                            supporting = if (transferBusy) "已有任务在进行" else "先预览匹配结果再合并",
+                                            onClick = {
+                                                backupMenu = false
+                                                onRestoreOrganization()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        })
+                    }
                 }
-            }
-            itemsIndexed(ui.folders, key = { _, f -> f.id }) { index, folder ->
-                Column(pageInset) {
-                    FolderRow(folder, playing = folder.id == nowPlayingFolderId) { onOpenFolder(folder.id) }
-                    if (index < ui.folders.lastIndex || ui.unfiled > 0) RowDivider(start = RowSpec.textStart(RowSpec.cover))
+                itemsIndexed(ui.folders, key = { _, f -> f.id }) { index, folder ->
+                    Column(pageInset) {
+                        Box {
+                            FolderRow(folder, playing = folder.id == nowPlayingFolderId,
+                                artwork = folder.artworkKey?.let(artworkFile),
+                                menuOpen = folder.id == menuFolderId,
+                                onLongClick = { onFolderLongClick(folder.id) },
+                                onClick = { onOpenFolder(folder.id) })
+                            folderMenu(folder)
+                        }
+                        if (index < ui.folders.lastIndex || ui.unfiled > 0) RowDivider(start = RowSpec.textStart(RowSpec.cover))
+                    }
                 }
-            }
-            if (ui.unfiled > 0) {
-                item(key = "unfiled") {
-                    Column(pageInset) { UnfiledRow(ui.unfiled, onOpenUnfiled) }
+                if (ui.unfiled > 0) {
+                    item(key = "unfiled") {
+                        Column(pageInset) { UnfiledRow(ui.unfiled, onOpenUnfiled) }
+                    }
                 }
             }
         }
     }
 }
 
+/** Layout and touch-target metrics for the 本地音频 pages (spec §15). */
+private object LocalAudioSpec {
+    val touchTarget = 48.dp
+    val topBarHeight = 56.dp
+    val searchBarHeight = 40.dp
+    val searchBarInset = 12.dp
+    val searchIcon = 18.dp
+    val filterGap = 8.dp
+    val filterBottomGap = 4.dp
+    val chipVerticalPadding = 6.dp
+    val chipHorizontalPadding = 12.dp
+    val chipIconGap = 4.dp
+    val chipIconSize = 14.dp
+    val noteActionHorizontalPadding = 10.dp
+    val noteActionVerticalPadding = 8.dp
+    val emptyTopPadding = 40.dp
+}
+
+/** Same frame and gestures as a playlist row: tap opens, long press or "⋯" manages it. */
 @Composable
-private fun FolderRow(folder: LocalFolderUi, playing: Boolean, onClick: () -> Unit) {
+private fun FolderRow(
+    folder: LocalFolderUi, playing: Boolean, artwork: java.io.File?, menuOpen: Boolean,
+    onLongClick: () -> Unit, onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
-    PlainRow(onClick = onClick) {
-        Cover(seed = folder.id, modifier = Modifier.size(RowSpec.cover), shape = MaterialTheme.shapes.small)
+    PlainRow(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "文件夹操作", menuOpen = menuOpen) {
+        Box(
+            Modifier.size(RowSpec.cover).clip(MaterialTheme.shapes.small).background(cs.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.FolderOpen, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            if (artwork != null) coil3.compose.AsyncImage(
+                model = artwork, contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         Spacer(Modifier.width(RowSpec.leadGap))
         RowText(
             folder.name,
@@ -180,6 +315,10 @@ private fun FolderRow(folder: LocalFolderUi, playing: Boolean, onClick: () -> Un
         if (folder.unavailable > 0) {
             Spacer(Modifier.width(RowSpec.trailGap))
             Text("${folder.unavailable} 条不可用", style = MaterialTheme.typography.labelSmall, color = cs.error)
+        }
+        Spacer(Modifier.width(RowSpec.trailGap))
+        IconButton(onClick = onLongClick, modifier = Modifier.expandedTouchSlot(RowSpec.action, LocalAudioSpec.touchTarget)) {
+            Icon(Icons.Filled.MoreVert, "文件夹操作：${folder.name}", tint = cs.onSurfaceVariant)
         }
     }
 }
@@ -219,7 +358,7 @@ private fun LocalResumeRow(ui: LocalResumeUi, onResume: () -> Unit) {
 }
 
 @Composable
-private fun ImportingRow(line: String, onCancel: () -> Unit) {
+private fun ActiveTaskRow(line: String, onCancel: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     CardRow(onClick = null) {
         ProgressArc(color = cs.onSurfaceVariant, size = 16.dp, strokeWidth = 2.dp)
@@ -229,9 +368,21 @@ private fun ImportingRow(line: String, onCancel: () -> Unit) {
     }
 }
 
+@Composable
+private fun ImportingRow(line: String, onCancel: () -> Unit) = ActiveTaskRow(line, onCancel)
+
+@Composable
+internal fun TransferringRow(line: String, onCancel: () -> Unit) = ActiveTaskRow(line, onCancel)
+
 /** First visit: what this is for, and the one step that starts it. */
 @Composable
-private fun LocalEmpty(onNewFolder: () -> Unit, bottomInset: Dp, modifier: Modifier = Modifier.fillMaxSize()) {
+private fun LocalEmpty(
+    onNewFolder: () -> Unit,
+    onRestoreOrganization: () -> Unit,
+    transferBusy: Boolean,
+    bottomInset: Dp,
+    modifier: Modifier = Modifier.fillMaxSize(),
+) {
     val cs = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 56.dp, bottom = bottomInset),
@@ -249,6 +400,10 @@ private fun LocalEmpty(onNewFolder: () -> Unit, bottomInset: Dp, modifier: Modif
         )
         Spacer(Modifier.height(20.dp))
         InkButton("新建文件夹", Icons.Outlined.CreateNewFolder, onClick = onNewFolder)
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onRestoreOrganization, enabled = !transferBusy) {
+            Text("从备份恢复", style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -278,6 +433,8 @@ data class LocalFolderPageUi(
     val playingId: String? = null,
     /** A running import or refresh, so the page the user imported from shows it is under way. */
     val importing: String? = null,
+    /** A running export, backup or restore transfer, shown above the list. */
+    val transferring: String? = null,
 )
 
 /**
@@ -314,37 +471,105 @@ fun LocalFolderPage(
     folderMenu: @Composable () -> Unit = {},
     rowMenu: @Composable (String) -> Unit = {},
     onCancelImport: () -> Unit = {},
+    onCancelTransfer: () -> Unit = {},
+    search: LocalFolderSearchUi? = null,
+    onOpenSearch: (() -> Unit)? = null,
+    onSearchQueryChange: (String) -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onSelectProgressFilter: (LocalAudioProgressFilter) -> Unit = {},
+    onToggleBookmarkedOnly: () -> Unit = {},
+    onLoadMoreSearch: () -> Unit = {},
+    onRetrySearch: () -> Unit = {},
 ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
-        if (ui.selecting) {
+    val searchingActive = search != null && search.open && search.filter.hasCriteria && !ui.selecting
+    val shownRows = if (searchingActive) search.rows else ui.rows
+    val listState = rememberLazyListState()
+    if (searchingActive) {
+        AutoLoadMore(
+            listState = listState,
+            canLoadMore = search.hasMore && !search.loadingMore && !search.stale,
+            failed = search.loadMoreError != null,
+            onLoadMore = onLoadMoreSearch,
+        )
+    }
+    ReadableWidthBox {
+        Column(Modifier.fillMaxSize().padding(horizontal = Space.page)) {
+            if (ui.selecting) {
             SelectionTopBar(ui.selected.size, ui.rows.size, onEndSelect, onSelectAll)
+        } else if (search?.open == true) {
+            LocalSearchBar(
+                query = search.filter.query,
+                onChange = onSearchQueryChange,
+                onClose = onCloseSearch,
+            )
+            LocalSearchFilters(
+                search = search,
+                onSelectProgress = onSelectProgressFilter,
+                onToggleBookmarked = onToggleBookmarkedOnly,
+                onRetry = onRetrySearch,
+            )
         } else {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurface)
+            Row(Modifier.fillMaxWidth().height(LocalAudioSpec.topBarHeight), verticalAlignment = Alignment.CenterVertically) {
+                TactileIconButton(onBack, "返回", Modifier.size(RowSpec.minTouchTarget)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(Modifier.weight(1f))
+                if (onOpenSearch != null) {
+                    TactileIconButton(onOpenSearch, "在文件夹中搜索", Modifier.size(RowSpec.minTouchTarget)) {
+                        Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
                 if (!unfiled) {
                     Box {
-                        IconButton(onClick = onAdd) {
-                            Icon(Icons.Outlined.Add, "添加音频", tint = MaterialTheme.colorScheme.onSurface)
+                        TactileIconButton(onAdd, "添加音频", Modifier.size(RowSpec.minTouchTarget)) {
+                            Icon(Icons.Outlined.Add, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                         addMenu()
                     }
                 }
                 if (onFolderMore != null) {
                     Box {
-                        IconButton(onClick = onFolderMore) {
-                            Icon(Icons.Filled.MoreHoriz, "文件夹操作", tint = MaterialTheme.colorScheme.onSurface)
+                        TactileIconButton(onFolderMore, "文件夹操作", Modifier.size(RowSpec.minTouchTarget)) {
+                            Icon(Icons.Filled.MoreHoriz, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                         folderMenu()
                     }
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
-            item(key = "header") { FolderHeader(ui, onContinue, onFromStart, onAdd, unfiled, onCancelImport) }
-            itemsIndexed(ui.rows, key = { _, row -> row.id }) { index, row ->
+        ui.transferring?.let { line ->
+            SectionCard(Modifier.padding(bottom = Space.sibling)) { TransferringRow(line, onCancelTransfer) }
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomInset)) {
+            if (!searchingActive) {
+                item(key = "header") { FolderHeader(ui, onContinue, onFromStart, onAdd, unfiled, onCancelImport) }
+            }
+            if (searchingActive && shownRows.isEmpty()) {
+                item(key = "search-empty") {
+                    when {
+                        search.loading -> Row(
+                            Modifier.fillMaxWidth().padding(top = LocalAudioSpec.emptyTopPadding),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProgressArc(color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(LocalAudioSpec.filterGap))
+                            Text("正在搜索…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        search.answered && search.errorText == null -> Box(
+                            Modifier.fillMaxWidth().padding(top = LocalAudioSpec.emptyTopPadding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (unfiled) "未归入文件夹里没有找到" else "这个文件夹里没有找到",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            itemsIndexed(shownRows, key = { _, row -> row.id }) { index, row ->
                 AudioRow(
                     row = row,
                     index = index,
@@ -356,7 +581,181 @@ fun LocalFolderPage(
                     onMore = { onMore(row.id) },
                     menu = { rowMenu(row.id) },
                 )
-                if (index < ui.rows.lastIndex) RowDivider(start = 36.dp)
+                if (index < shownRows.lastIndex) RowDivider(start = 36.dp)
+            }
+            if (searchingActive) {
+                if (search.hasMore || search.loadingMore || search.loadMoreError != null) {
+                    item(key = "search-more") {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            search.loadMoreError?.let { err ->
+                                Text(
+                                    err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = LocalAudioSpec.filterGap),
+                                )
+                            }
+                            LoadMorePill(loading = search.loadingMore, onClick = onLoadMoreSearch)
+                        }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalSearchBar(
+    query: String,
+    onChange: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BackHandler(onBack = onClose)
+    Row(
+        Modifier.fillMaxWidth().height(LocalAudioSpec.topBarHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = query,
+            onValueChange = onChange,
+            modifier = Modifier
+                .weight(1f)
+                .height(LocalAudioSpec.searchBarHeight)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerHigh)
+                .focusRequester(focus),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+            cursorBrush = SolidColor(cs.primary),
+            decorationBox = { inner ->
+                Row(
+                    Modifier.fillMaxSize().padding(start = LocalAudioSpec.searchBarInset, end = LocalAudioSpec.filterGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(LocalAudioSpec.searchIcon))
+                    Spacer(Modifier.width(LocalAudioSpec.filterGap))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "搜索标题、文件名或作者",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onChange("") },
+                            modifier = Modifier.expandedTouchSlot(RowSpec.action, LocalAudioSpec.touchTarget),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Close,
+                                contentDescription = "清除搜索",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(LocalAudioSpec.searchIcon),
+                            )
+                        }
+                    }
+                }
+            },
+        )
+        TextButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize()) {
+            Text("取消", style = MaterialTheme.typography.bodyLarge, color = cs.primary)
+        }
+    }
+}
+
+private val ProgressFilterOptions = listOf(
+    LocalAudioProgressFilter.ANY to "全部",
+    LocalAudioProgressFilter.UNPLAYED to "未听",
+    LocalAudioProgressFilter.IN_PROGRESS to "在听",
+    LocalAudioProgressFilter.COMPLETED to "听完",
+)
+
+@Composable
+private fun LocalSearchFilters(
+    search: LocalFolderSearchUi,
+    onSelectProgress: (LocalAudioProgressFilter) -> Unit,
+    onToggleBookmarked: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val selectedIndex = ProgressFilterOptions.indexOfFirst { it.first == search.filter.progress }.coerceAtLeast(0)
+    val note = localSearchNote(search)
+    Column(Modifier.fillMaxWidth().padding(bottom = LocalAudioSpec.filterBottomGap)) {
+        SegmentedTabs(
+            labels = ProgressFilterOptions.map { it.second },
+            selectedIndex = selectedIndex,
+            onSelect = { idx -> onSelectProgress(ProgressFilterOptions[idx].first) },
+        )
+        Spacer(Modifier.height(LocalAudioSpec.filterGap))
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(LocalAudioSpec.filterBottomGap),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!note.isNullOrBlank()) {
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall.tabular,
+                        color = if (search.errorText != null) cs.error else cs.onSurfaceVariant,
+                        maxLines = listLines(),
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (search.stale || search.errorText != null) {
+                    Text(
+                        "重新搜索",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.primary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(role = Role.Button, onClick = onRetry)
+                            .padding(
+                                horizontal = LocalAudioSpec.noteActionHorizontalPadding,
+                                vertical = LocalAudioSpec.noteActionVerticalPadding,
+                            ),
+                    )
+                }
+            }
+            val bookmarked = search.filter.bookmarkedOnly
+            Row(
+                Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(if (bookmarked) cs.primaryContainer else cs.surfaceContainerHigh)
+                    .clickable(role = Role.Checkbox, onClick = onToggleBookmarked)
+                    .semantics { selected = bookmarked }
+                    .padding(
+                        horizontal = LocalAudioSpec.chipHorizontalPadding,
+                        vertical = LocalAudioSpec.chipVerticalPadding,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (bookmarked) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = cs.onPrimaryContainer,
+                        modifier = Modifier.size(LocalAudioSpec.chipIconSize),
+                    )
+                    Spacer(Modifier.width(LocalAudioSpec.chipIconGap))
+                }
+                Text(
+                    "只看有书签",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (bookmarked) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                )
             }
         }
     }
@@ -435,11 +834,17 @@ private fun AudioRow(
     val cs = MaterialTheme.colorScheme
     val accent = nowPlayingAccent()
     val lines = listLines()
+    val haptic = rememberHaptics()
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, role = if (selecting) Role.Checkbox else Role.Button)
+            .combinedClickable(
+                onClick = onClick, role = if (selecting) Role.Checkbox else Role.Button,
+                // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
+                hapticFeedbackEnabled = false,
+                onLongClick = { haptic(Haptic.LONG_PRESS); onLongClick() },
+            )
             .semantics { if (selecting) this.selected = selected }
             .heightIn(min = RowSpec.minHeight)
             .padding(vertical = RowSpec.vertical),
@@ -512,10 +917,10 @@ private fun AudioRow(
         }
         if (!selecting) {
             Box {
-                IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onMore, modifier = Modifier.expandedTouchSlot(RowSpec.action, LocalAudioSpec.touchTarget)) {
                     Icon(
                         Icons.Filled.MoreVert, contentDescription = "更多操作",
-                        tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp),
+                        tint = cs.onSurfaceVariant, modifier = Modifier.size(RowSpec.actionGlyph),
                     )
                 }
                 menu()
@@ -552,7 +957,7 @@ enum class LocalBatchAction(val label: String, val icon: ImageVector) {
 
 /**
  * The bar shown while picking: five plain actions, the destructive one last and red. It sits where
- * the dock sits, so the caller hides the dock while it shows.
+ * the dock sits, so the caller hides the dock while it shows and uses the same regular glass chrome.
  */
 @Composable
 fun LocalSelectionBar(
@@ -563,17 +968,24 @@ fun LocalSelectionBar(
 ) {
     val cs = MaterialTheme.colorScheme
     val actions = LocalBatchAction.entries.filter { inFolder || (it != LocalBatchAction.MOVE && it != LocalBatchAction.REMOVE) }
-    SectionCard(modifier, padded = false) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    val shape = MaterialTheme.shapes.extraLarge
+    Box(modifier.fillMaxWidth().glass(sheetGlass(), shape, GlassStyle.REGULAR)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             actions.forEach { action ->
                 val danger = action == LocalBatchAction.DELETE
                 val enabled = count > 0
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .combinedClickable(enabled = enabled, role = Role.Button, onClick = { onAction(action) })
+                        .heightIn(min = LocalAudioSpec.touchTarget)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     val tint = when {
                         !enabled -> cs.onSurfaceVariant.copy(alpha = 0.38f)

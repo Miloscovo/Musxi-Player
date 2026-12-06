@@ -5,6 +5,7 @@ import tech.musxi.core.localaudio.LocalAudioAvailability
 import tech.musxi.core.localaudio.LocalAudioError
 import tech.musxi.core.localaudio.LocalAudioFolder
 import tech.musxi.core.localaudio.LocalAudioItem
+import tech.musxi.core.localaudio.LocalAudioRecoveryAction
 import tech.musxi.core.localaudio.LocalImportMode
 import tech.musxi.playback.LocalAudioQueueState
 import tech.musxi.playback.PlaybackState
@@ -21,18 +22,24 @@ fun isLocalPlayback(state: PlaybackState): Boolean =
 /** The controller's media ID prefix for a local queue slot (`local:<audioId>`), as PlaybackConnection matches it. */
 private const val LOCAL_MEDIA_PREFIX = "local:"
 
+internal const val COPY_REQUIRED_PLAYBACK_TEXT = "这个文件需要复制到 Musxi 里才能播放"
+
 /**
  * Why a local recording did not play, said about the file. A file on the phone has no source,
  * account or platform, so none of those words appear, and nothing here suggests another version:
  * a local read failure pauses instead of switching to a platform song.
  */
-fun localAudioErrorText(error: LocalAudioError?): String = when (error) {
-    LocalAudioError.PERMISSION_REQUIRED -> "需要重新授权访问这个文件"
-    LocalAudioError.NOT_FOUND -> "文件已不存在或已移动"
-    LocalAudioError.SOURCE_CHANGED -> "文件已被替换，请重新选择"
-    LocalAudioError.UNSUPPORTED_AUDIO -> "不支持这个音频格式"
-    LocalAudioError.READ_FAILED -> "读取失败，请检查文件"
-    LocalAudioError.TOO_LARGE -> "文件太大，无法播放"
+fun localAudioErrorText(
+    error: LocalAudioError?,
+    recovery: LocalAudioRecoveryAction? = null,
+): String = when {
+    recovery == LocalAudioRecoveryAction.COPY_REQUIRED -> COPY_REQUIRED_PLAYBACK_TEXT
+    error == LocalAudioError.PERMISSION_REQUIRED -> "需要重新授权访问这个文件"
+    error == LocalAudioError.NOT_FOUND -> "文件已不存在或已移动"
+    error == LocalAudioError.SOURCE_CHANGED -> "文件已被替换，请重新选择"
+    error == LocalAudioError.UNSUPPORTED_AUDIO -> "不支持这个音频格式"
+    error == LocalAudioError.READ_FAILED -> "读取失败，请检查文件"
+    error == LocalAudioError.TOO_LARGE -> "文件太大，无法播放"
     else -> "音频暂时无法播放"
 }
 

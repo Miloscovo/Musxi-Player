@@ -15,6 +15,18 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class LocalAudioExportTest {
+    @Test fun exportMimePreservesOriginalVideoContainerEvenForAudioOnlyPlayback() {
+        assertEquals("video/mp4", LocalAudioMetadata("录音.MP4", kind = LocalMediaKind.VIDEO).suggestedExportMimeType)
+        assertEquals("audio/mp4", LocalAudioMetadata("有声书.m4b").suggestedExportMimeType)
+        assertEquals("audio/dsf", LocalAudioMetadata("音乐.DSF").suggestedExportMimeType)
+        assertEquals("audio/flac", LocalAudioMetadata("音乐.flac").suggestedExportMimeType)
+    }
+
+    @Test fun unknownOrMissingExportExtensionUsesBinaryFallback() {
+        assertEquals("application/octet-stream", LocalAudioMetadata("录音").suggestedExportMimeType)
+        assertEquals("application/octet-stream", LocalAudioMetadata("录音.unknown").suggestedExportMimeType)
+    }
+
     @Test fun zeroReadAtEndDoesNotLoopForever() {
         val source = object : InputStream() {
             override fun read(bytes: ByteArray, offset: Int, length: Int) = 0
