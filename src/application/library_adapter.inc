@@ -257,12 +257,10 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto platform=requiredText(p,"platform",12),id=requiredText(p,"id");
             if(!platformConnected(platform))return {409,"请先登录音乐平台",{}};
             const auto rows=discoveryRows.find(platform+":songs");
-            if(rows==discoveryRows.end() || std::none_of(rows->begin(),rows->end(),[&](const Json& row){return row.value("id","")==id;}))
-                return {404,"歌曲已不在当前推荐中",{}};
-            std::set<std::string> ids;
-            for(const auto& row:*rows)ids.insert(row.value("id",""));
-            cloudQueue.erase(std::remove_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return ids.count(row.value("id",""));}),cloudQueue.end());
-            for(const auto& row:*rows)cloudQueue.push_back(row);
+            if(rows==discoveryRows.end())return {404,"歌曲已不在当前推荐中",{}};
+            const auto song=std::find_if(rows->begin(),rows->end(),[&](const Json& row){return row.value("id","")==id;});
+            if(song==rows->end())return {404,"歌曲已不在当前推荐中",{}};
+            enqueuePlayedTrack(*song);
             cloudCurrent=-1;
             for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==audioTrackId)cloudCurrent=i;
             libraryQualityChange=false;

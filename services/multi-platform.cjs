@@ -225,15 +225,17 @@ class MultiPlatform {
     }
     if(request.op==='logout') {this.accounts[platform]={connected:false};delete this.sessions[platform];delete this.favoriteKeys[platform];this.playlists[platform]=[];
       if(this.startupJob){delete this.startupJob.snapshots[platform];this.startupJob.verified[platform]='';this.startupJob.revision++;}}
-    if(result.playlists){this.playlists[platform]=result.playlists;if(this.startupJob && request.op==='sync')this.accounts[platform].playlistsReady=true;}
+    // Song menus return only editable targets, while these operations return the full library.
+    const hasFullPlaylists=['sync','song_update','playlist_covers'].includes(request.op) && Array.isArray(result.playlists);
+    if(hasFullPlaylists){this.playlists[platform]=result.playlists;if(this.startupJob && request.op==='sync')this.accounts[platform].playlistsReady=true;}
     if(['tracks','song_update'].includes(request.op) && result.playlist && Array.isArray(result.tracks)) {
       const playlist={...result.playlist,count:result.tracks.length};
       if(playlist.automaticCover || !playlist.cover)playlist.cover=result.tracks[0]?.cover || '';
       result.playlist=playlist;
       this.playlists[platform]=(this.playlists[platform] || []).map(row=>row.id===playlist.id?{...row,...playlist}:row);
-      if(result.playlists)result.playlists=this.playlists[platform];
+      if(hasFullPlaylists)result.playlists=this.playlists[platform];
     }
-    if(this.startupJob && result.playlists && this.accounts[platform]?.connected && this.accounts[platform]?.profile?.id) {
+    if(this.startupJob && hasFullPlaylists && this.accounts[platform]?.connected && this.accounts[platform]?.profile?.id) {
       const accountId=String(this.accounts[platform].profile.id);this.startupJob.verified[platform]=accountId;
       this.startupJob.snapshots[platform]={accountId,syncedAt:new Date().toISOString(),playlists:structuredClone(this.playlists[platform])};this.startupJob.revision++;
     }

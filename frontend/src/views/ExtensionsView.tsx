@@ -133,6 +133,5 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
       </div>
     </div>}
     {readError && <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取扩展状态</Button>}
-    {entry && !missing && wp.error && wp.canRetry && <Button variant="secondary" className="wallpaper-retry" disabled={wp.busy} onClick={() => void wp.retry()}>重试</Button>}
   </section>;
 }

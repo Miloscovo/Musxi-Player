@@ -83,6 +83,16 @@ int main() try {
         cloudTick();
         require(dispatched["op"]=="qr" && dispatched["platform"]=="netease","queued login did not request a QR code");
         (void)cloudFuture.get();cloudInitialized=wasInitialized;
+        cloudAccounts=Json::array({{{"platform","netease"},{"connected",true}}});
+        const Json queued={{"id","netease:queued"}},selected={{"id","netease:selected"}},other={{"id","netease:other"}};
+        discoveryRows["netease:songs"]=Json::array({queued,selected,other});
+        cloudQueue=Json::array({queued,{{"id","existing"}}});
+        const auto playRecommendation=[&]{return invoke("library.playDiscovery",{{"platform","netease"},{"id",selected["id"]}});};
+        require(playRecommendation().code==0 && libraryNextPlay["id"]==selected["id"],"recommendation did not schedule selected song");
+        require(cloudQueue==Json::array({queued,{{"id","existing"}},selected}),"recommendation changed the existing queue or added other songs");
+        require(playRecommendation().code==0 && cloudQueue.size()==3,"replaying a recommendation duplicated the queue entry");
+        require(invoke("library.cancel").code==0,"could not clear recommendation test intent");
+        cloudQueue.clear();
         discoveryRows.clear();discoveryResponses.clear();
         cloudRequestOverride={};libraryOperationStatus="idle";
         cloudConnect(guest);cloudAccounts.clear();cloud::testProfile=false;

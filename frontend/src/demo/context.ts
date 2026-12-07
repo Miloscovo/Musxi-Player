@@ -238,8 +238,7 @@ export function createDemoTransport(): CefTransport {
       case 'library.playDiscovery': {
         const rows = recommendationSongs(p.platform);
         const song = rows.find(row => row.id === p.id) || fail('歌曲不在当前推荐中', 404);
-        library.queue = queue().filter(queued => !rows.some(row => row.id === queued.id));
-        rows.forEach(enqueue); play(song); break;
+        play(song); break;
       }
       case 'library.playPlaylist': {
         const rows = p.id === 'musxi:cloud-favorites' ? favoriteRows() : p.id === 'musxi:local' ? songs.filter(song => song.id.startsWith('local:')) : lists.get(p.id);

@@ -4,6 +4,16 @@ import { createDemoTransport, isDemoMode } from '../src/demo/context.ts';
 import { createNativeClient } from '../src/native/client.ts';
 const client = () => createNativeClient(createDemoTransport());
 
+test('playing one recommendation preserves the queue and adds only the selected song',async()=>{
+  const c=client();
+  const {rows}=await c.library.discover('qq','songs','queue-check');
+  await c.library.queueNext('discovery',rows[0].id);
+  await c.library.playDiscovery('qq',rows[1].id);
+  assert.equal((await c.player.getState()).trackId,rows[1].id);
+  await c.library.playDiscovery('qq',rows[1].id);
+  assert.deepEqual((await c.library.getState()).queue?.map(row=>row.id),[rows[0].id,rows[1].id]);
+});
+
 test('recent history moves replayed tracks first and removal leaves playback and queue intact',async()=>{
   const c=client();await c.library.open('demo-focus');
   await c.library.play('library','demo-2');await c.library.play('library','demo-4');await c.library.play('recent','demo-2');

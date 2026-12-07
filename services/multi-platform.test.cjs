@@ -510,6 +510,35 @@ test('song menus query signed-in matching providers and preserve the actual-sour
   const failed=await manager.run({op:'song_menu',id:'original',track});assert.equal(failed.providers.length,1);assert.equal(failed.warnings.length,1);assert.ok(!JSON.stringify(failed).includes('private'));
 });
 
+test('song menu targets do not replace saved playlists in the library or startup snapshots',async()=>{
+  const {manager,adapters}=fixture();
+  for(const platform of ['kugou','netease']){
+    const id=platform==='kugou'?'':platform+':';
+    const created={id:id+'1',editable:true};
+    const saved={id:id+'2',editable:false};
+    adapters[platform].run=async request=>{
+      if(request.op==='init')return {connected:true,profile:{id:platform}};
+      if(request.op==='sync')return {playlists:[created,saved]};
+      if(request.op==='song_menu')return {id:request.id,playlists:[created]};
+      return {};
+    };
+  }
+  await manager.run({op:'startup',session:{platform:'multi',accounts:{
+    kugou:{platform:'lite',cookie:{token:'fixture',userid:'kugou'},profile:{id:'kugou'}},
+    netease:{cookie:'fixture',profile:{id:'netease'}}
+  }}});
+  await manager.startupJob.promise;
+  const before=await manager.run({op:'startup_state'});
+  const track={id:'netease:track',name:'Song',artist:'Artist',sources:[{id:'kugou-track',name:'Song',artist:'Artist'}]};
+  const menu=await manager.run({op:'song_menu',id:track.id,track});
+  assert.deepEqual(menu.providers.map(provider=>[provider.platform,provider.playlists.map(row=>row.id)]),
+    [['netease',['netease:1']],['kugou',['1']]]);
+  const after=await manager.run({op:'startup_state'});
+  assert.deepEqual(after.playlists.filter(row=>!row.editable).map(row=>row.id),['2','netease:2']);
+  assert.deepEqual(after.playlistSnapshots,before.playlistSnapshots);
+  assert.equal(after.startupRevision,before.startupRevision);
+});
+
 test('default quality falls down without changing explicit per-song selection',async()=>{
  const seen=[];
  const manager=new MultiPlatform({kugou:{async run(r){seen.push(r.quality);if(r.quality==='flac')throw Error('Unavailable');return {track:{id:'one'},path:'fixture',quality:r.quality};}}});

@@ -77,8 +77,27 @@ class NeteaseAdapter {
   }
   auth(){if(!this.profile)throw Error('请先扫码登录网易云音乐');}
   song(row){const song={id:`netease:${row.id}`,serviceId:String(row.id),platform:'netease',name:row.name || '未命名歌曲',artist:(row.ar || row.artists || []).map(a=>a.name).join('、'),album:(row.al || row.album)?.name || '',cover:(row.al || row.album)?.picUrl || '',duration:Number(row.dt || row.duration || 0),count:0,editable:false};this.tracks.set(song.id,song);return song;}
-  async sync(){this.auth();const rows=[];for(let offset=0;offset<10000;offset+=100){const b=await this.api('user_playlist',{uid:this.profile.id,limit:100,offset});rows.push(...(b.playlist || []));if(!b.more)break;if(offset===9900)throw Error('网易云歌单过多，请缩小范围');}
-    const lists=rows.map(p=>({id:`netease:${p.id}`,serviceId:String(p.id),platform:'netease',name:p.name,artist:'',cover:p.coverImgUrl || '',duration:0,count:p.trackCount || 0,editable:String(p.creator?.userId)===this.profile.id,favorite:!!p.specialType}));this.lists=new Map(lists.map(p=>[p.id,p]));return lists;}
+  async sync(){
+    this.auth();
+    const lists=new Map();
+    let offset=0;
+    for(;;){
+      const page=await this.api('user_playlist',{uid:this.profile.id,limit:100,offset});
+      if(!Array.isArray(page.playlist) || typeof page.more!=='boolean')throw Error('网易云歌单数据无效');
+      const previousSize=lists.size;
+      for(const p of page.playlist){
+        const row={id:`netease:${p.id}`,serviceId:String(p.id),platform:'netease',name:p.name,artist:'',cover:p.coverImgUrl || '',duration:0,count:p.trackCount || 0,editable:String(p.creator?.userId)===this.profile.id,favorite:!!p.specialType};
+        lists.set(row.id,row);
+      }
+      // The service can deliver fewer rows than the requested limit.
+      offset+=page.playlist.length;
+      if(offset>10000 || (page.more && offset===10000))throw Error('网易云歌单过多，请缩小范围');
+      if(!page.more)break;
+      if(lists.size===previousSize)throw Error('网易云歌单分页数据不完整，请稍后同步');
+    }
+    this.lists=lists;
+    return [...lists.values()];
+  }
   async playlist(id,onProgress,signal){
     const p=this.recommendedLists.get(id) || this.lists.get(id);if(!p)throw Error('请先同步网易云歌单');
     const read=(name,params)=>readPlaylistPage(()=>this.api(name,params),signal);
