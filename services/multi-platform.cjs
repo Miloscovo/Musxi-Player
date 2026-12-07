@@ -201,7 +201,7 @@ class MultiPlatform {
   }
   async call(platform,request,useCache=true) {
     request.signal?.throwIfAborted();
-    if(['init','poll','logout','sync','song_update'].includes(request.op)){
+    if(['init','poll','logout','sync','song_update','adopt_session'].includes(request.op)){
       this.readCache.clear();this.readEpoch++;
       if(['init','poll','logout','song_update'].includes(request.op) && !request.signal)this.loading?.controller.abort();
     }
@@ -218,6 +218,7 @@ class MultiPlatform {
     }
     if(result.session && !(request.op==='init' && !result.connected && this.sessions[platform]))this.sessions[platform]=result.session;
     if(request.op==='init')this.accounts[platform]={...this.accounts[platform],connected:result.connected,profile:result.profile,error:result.verificationFailed?`${NAMES[platform]}登录状态验证失败，请稍后重试`:''};
+    if(request.op==='adopt_session' && result.connected)this.accounts[platform]={connected:true,profile:result.profile,playlistsReady:false};
     if(request.op==='poll' && result.status==='connected')this.accounts[platform]={connected:true,profile:result.profile};
     if((request.op==='poll' && result.status==='connected') || request.op==='logout') {
       this.discoveryJobs.delete(platform+':songs');this.discoveryJobs.delete(platform+':playlists');
@@ -301,7 +302,8 @@ class MultiPlatform {
     if(op==='startup') {this.cancelPlayback();return this.startStartup(request);}
     if(op==='startup_state')return this.startupState(request.revision);
     if(!background && ['init','qr','poll','logout','sync'].includes(op) && this.startupJob) {
-      const targets=['init','sync'].includes(op)?PLATFORMS:[request.platform || this.active];
+      const targets=op==='sync' && Array.isArray(request.platforms)?PLATFORMS.filter(p=>request.platforms.includes(p)):
+        ['init','sync'].includes(op)?PLATFORMS:[request.platform || this.active];
       for(const platform of targets)this.startupJob.controllers[platform]?.abort();
       await Promise.allSettled(targets.map(platform=>this.startupJob.tasks[platform]));
     }
@@ -349,6 +351,38 @@ class MultiPlatform {
       }
     }
     request.signal?.throwIfAborted();
+    if(op==='import_sessions') {
+      const incoming=request.sessions && typeof request.sessions==='object' && !Array.isArray(request.sessions)?request.sessions:{};
+      const targets=PLATFORMS.filter(platform=>Object.hasOwn(incoming,platform));
+      if(!targets.length)throw Error('没有可导入的账号');
+      if(request.savedSession && !this.startupJob && !Object.keys(this.sessions).length) {
+        this.startStartup({session:request.savedSession,profileDir:this.profileDir,cachedPlaylists:request.cachedPlaylists});
+      }
+      this.loading?.controller.abort();
+      this.cancelPreparation();
+      for(const platform of targets)this.startupJob?.controllers[platform]?.abort();
+      await Promise.allSettled(targets.map(platform=>this.startupJob?.tasks[platform]));
+      const results=await Promise.all(targets.map(async platform=>{
+        const session=incoming[platform];
+        let adopted;
+        try {
+          if(!hasCredentials(platform,session))throw Error();
+          adopted=await this.call(platform,{op:'adopt_session',session});
+          if(!adopted.connected || !adopted.profile?.id)throw Error();
+        } catch {return {platform,ok:false,error:`${NAMES[platform]}会话导入失败，已保留原登录`};}
+        this.playlists[platform]=[];
+        delete this.favoriteKeys[platform];
+        this.discoveryJobs.delete(platform+':songs');
+        this.discoveryJobs.delete(platform+':playlists');
+        if(this.startupJob) {
+          delete this.startupJob.snapshots[platform];
+          this.startupJob.verified[platform]='';
+          this.startupJob.revision++;
+        }
+        return {platform,ok:true,user:adopted.profile.name || ''};
+      }));
+      return this.decorate({results,importedPlatforms:results.filter(row=>row.ok).map(row=>row.platform),playlists:this.allPlaylists()});
+    }
     if(op==='tracks' && request.id===FAVORITES)return this.decorate(await this.favorites(request));
     if(op==='init') {
       const saved=request.session?.platform==='multi'?request.session.accounts:{kugou:request.session};
@@ -367,20 +401,27 @@ class MultiPlatform {
       await this.call(platform,request);return this.decorate({playlists:this.allPlaylists(),platform});
     }
     if(op==='sync' || op==='search') {
-      const targets=op==='sync'?PLATFORMS.filter(p=>this.accounts[p]?.connected):PLATFORMS;
+      const scoped=op==='sync' && Array.isArray(request.platforms);
+      const targets=op==='sync'?PLATFORMS.filter(p=>this.accounts[p]?.connected && (!scoped || request.platforms.includes(p))):PLATFORMS;
       const favoriteWarnings=[];
       const favoriteTracks=new Map();
       const results=await Promise.allSettled(targets.map(async platform=>{
         const result=await this.call(platform,request);
-        if(op==='sync')try {favoriteTracks.set(platform,await this.readFavorites(platform));} catch {favoriteWarnings.push(`${NAMES[platform]}收藏数量读取失败，已保留原有数量`);}
+        if(op==='sync') {
+          this.accounts[platform].playlistsReady=true;
+          if(scoped)this.accounts[platform].error='';
+          try {favoriteTracks.set(platform,await this.readFavorites(platform));}
+          catch {favoriteWarnings.push(`${NAMES[platform]}收藏数量读取失败，已保留原有数量`);}
+        }
         return result;
       }));
       const fulfilled=results.filter(r=>r.status==='fulfilled').map(r=>r.value);
-      if(!fulfilled.length)throw Error('各平台请求均失败，请检查网络和登录状态');
       const warnings=targets.filter((p,i)=>results[i].status==='rejected').map(p=>`${NAMES[p]}请求失败，已保留原有数据`);
+      if(scoped) targets.forEach((platform,i)=>{if(results[i].status==='rejected')this.accounts[platform].error=`${NAMES[platform]}歌单暂未同步，请稍后刷新`;});
+      if(!fulfilled.length && !scoped)throw Error('各平台请求均失败，请检查网络和登录状态');
       if(op==='sync') {
         warnings.push(...favoriteWarnings);
-        if(!warnings.length)this.favoriteSnapshot(targets.flatMap(platform=>favoriteTracks.get(platform)),[]);
+        if(!scoped && !warnings.length)this.favoriteSnapshot(targets.flatMap(platform=>favoriteTracks.get(platform)),[]);
         return this.decorate({playlists:this.allPlaylists(),syncedAt:new Date().toISOString(),warnings});
       }
       if(request.page===1 || this.searchKeywords!==request.keywords){this.searchGroups.clear();this.searchKeywords=request.keywords;}

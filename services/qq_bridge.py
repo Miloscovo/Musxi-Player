@@ -182,6 +182,19 @@ class Adapter:
                 self.client.credential = Credential.model_validate(saved['credential'])
                 if not await self.client.login.check_expired(): await self.identify()
             return {'connected':bool(self.profile), 'profile':self.profile, 'session':self.session()}
+        if op=='adopt_session':
+            saved = r.get('session') or {}
+            cred = saved.get('credential')
+            prof = saved.get('profile')
+            if not isinstance(cred, dict) or not isinstance(prof, dict) or not prof.get('id'):
+                raise PublicError('QQ 会话参数无效')
+            parsed = Credential.model_validate(cred)
+            if not parsed.is_valid(): raise PublicError('QQ 会话凭证无效')
+            self.client.credential = parsed
+            self.profile = {'id':str(prof['id']), 'name':str(prof.get('name') or 'QQ 音乐用户'), 'avatar':str(prof.get('avatar') or '')}
+            self.qr = None
+            self.lists.clear()
+            return {'connected':True, 'profile':self.profile, 'session':self.session()}
         if op=='qr':
             self.qr = await self.client.login.get_qrcode(QRLoginType.QQ)
             return {'image':'data:image/png;base64,'+base64.b64encode(self.qr.data).decode(), 'status':'waiting'}

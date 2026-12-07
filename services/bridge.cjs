@@ -561,6 +561,18 @@ class Adapter {
         }
         return { connected: !!this.profile, profile: this.profile, session: this.session() };
       }
+      case 'adopt_session': {
+        const s = request.session;
+        if (s?.platform !== 'lite' || !s.cookie?.token || !s.cookie?.userid || !s.profile?.id)
+          throw new Error('酷狗会话参数无效');
+        this.cookie = { ...s.cookie };
+        this.profile = { id: text(s.profile.id), name: text(s.profile.name) || '酷狗用户' };
+        this.key = '';
+        this.knownPlaylists.clear();
+        this.recommendedLists.clear();
+        this.vipAttempts.clear();
+        return { connected: true, profile: this.profile, session: this.session() };
+      }
       case 'qr': {
         const tracks=this.knownTracks, recommended=this.recommendedLists;
         this.reset();this.knownTracks=tracks;this.recommendedLists=recommended;

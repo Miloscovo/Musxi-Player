@@ -24,6 +24,24 @@ export function parsePlaybackSettings(value: unknown): PlaybackSettings {
   }
   return value as PlaybackSettings;
 }
+export type LanPairingStatus = 'idle' | 'starting' | 'waiting' | 'verifying' | 'importing' | 'completed' | 'failed' | 'expired';
+export interface LanPairingResult {
+  platform: MusicPlatform;
+  ok: boolean;
+  user?: string;
+  error?: string;
+}
+export interface LanPairingState {
+  status: LanPairingStatus;
+  mode?: 'multi' | 'single' | '';
+  platforms?: MusicPlatform[];
+  qr?: string;
+  code?: string;
+  computerName?: string;
+  expiresAt?: number;
+  results?: LanPairingResult[];
+  error?: string;
+}
 export interface LibraryState {
   playlistsRefreshing?: boolean;
   favoritesCountKnown?: boolean;
@@ -33,6 +51,7 @@ export interface LibraryState {
   recent?:Track[];
   accounts?: {platform: MusicPlatform;name:string;connected:boolean;user:string;error:string;avatar?:string;verifying?:boolean;playlistsReady?:boolean;membership?:{name:string;expiresAt?:number}}[];
   loginPlatform?: MusicPlatform;
+  pairing?: LanPairingState;
   connected: boolean; busy: boolean; user: string; status: string; notice: string; qr: string; avatar: string;
   playlists: Track[]; localPlaylists?: Track[]; tracks: Track[]; trackCount: number; playlistId: string; playlistName: string;
   queue?: Track[]; queueCurrentId?: string;
@@ -69,6 +88,8 @@ export interface LibraryCommands {
   'library.favorite': { id: string; enabled: boolean; platform?: MusicPlatform };
   'library.add': { id: string; playlistId: string; platform?: MusicPlatform };
   'library.login': {platform?:MusicPlatform}; 'library.logout': {platform?:MusicPlatform};
+  'library.pairStart': { mode: 'multi' } | { mode: 'single'; platform: MusicPlatform };
+  'library.pairStop': Record<string, never>;
   'library.sync': Record<string, never>; 'library.cancel': Record<string, never>;
 }
 export type LyricsSource = 'search' | 'library' | 'queue' | 'local' | 'recent';
@@ -138,6 +159,28 @@ export function parseLibraryState(value: unknown): LibraryState {
     for(const value of v.accounts){const account=object(value);if(account.membership!==undefined){const membership=object(account.membership);fields(membership,['name'],'string');if(membership.expiresAt!==undefined && (typeof membership.expiresAt!=='number' || !Number.isFinite(membership.expiresAt) || membership.expiresAt<=0 || membership.expiresAt>253402300799999))throw new NativeError(502,'Invalid membership expiry');}}
   }
   if(v.loginPlatform !== undefined && !['kugou','netease','qq'].includes(v.loginPlatform as string))throw new NativeError(502,'Invalid login platform');
+  if(v.pairing !== undefined) {
+    const pairing=object(v.pairing);
+    if(!['idle','starting','waiting','verifying','importing','completed','failed','expired'].includes(pairing.status as string))
+      throw new NativeError(502,'Invalid pairing status');
+    if(pairing.mode !== undefined && !['','multi','single'].includes(pairing.mode as string))
+      throw new NativeError(502,'Invalid pairing mode');
+    if(pairing.platforms !== undefined && (!Array.isArray(pairing.platforms) || pairing.platforms.length>3 || pairing.platforms.some(p=>!['kugou','netease','qq'].includes(p as string))))
+      throw new NativeError(502,'Invalid pairing platforms');
+    for(const key of ['qr','code','computerName','error'])if(pairing[key]!==undefined)fields(pairing,[key],'string');
+    if(pairing.expiresAt!==undefined && (typeof pairing.expiresAt!=='number' || !Number.isFinite(pairing.expiresAt) || pairing.expiresAt<0))
+      throw new NativeError(502,'Invalid pairing expiry');
+    if(pairing.results!==undefined) {
+      if(!Array.isArray(pairing.results) || pairing.results.length>3)throw new NativeError(502,'Invalid pairing results');
+      for(const row of pairing.results) {
+        const entry=object(row);
+        if(!['kugou','netease','qq'].includes(entry.platform as string))throw new NativeError(502,'Invalid pairing result platform');
+        fields(entry,['ok'],'boolean');
+        if(entry.user!==undefined)fields(entry,['user'],'string');
+        if(entry.error!==undefined)fields(entry,['error'],'string');
+      }
+    }
+  }
   const now = object(v.now); fields(now, ['name', 'artist', 'cover'], 'string');
   if(now.platform !== undefined && !['','local','kugou','netease','qq'].includes(now.platform as string))throw new NativeError(502,'Invalid playback platform');
   if(now.platforms !== undefined && (!Array.isArray(now.platforms) || now.platforms.length>3 || new Set(now.platforms).size!==now.platforms.length || now.platforms.some(p=>!['kugou','netease','qq'].includes(p))))throw new NativeError(502,'Invalid playback platforms');
@@ -239,6 +282,9 @@ export function createLibraryClient(host: CefTransport) {
     add: (id: string, playlistId: string, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.add', { id, playlistId, ...(platform ? {platform} : {}) }, signal),
     login: (signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.login', platform ? {platform} : {}, signal),
     logout: (signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.logout', platform ? {platform} : {}, signal),
+    pairStart: (mode: 'multi' | 'single', platform?: MusicPlatform, signal?: AbortSignal) =>
+      dispatch('library.pairStart', mode === 'single' && platform ? { mode: 'single', platform } : { mode: 'multi' }, signal),
+    pairStop: (signal?: AbortSignal) => dispatch('library.pairStop', {}, signal),
     sync: (signal?: AbortSignal) => dispatch('library.sync', {}, signal),
     cancel: (signal?: AbortSignal) => dispatch('library.cancel', {}, signal)
   });

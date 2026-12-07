@@ -535,7 +535,7 @@ export async function verifyWebPage() {
     recentRemove: async id=>{actions.push(`recentRemove:${id}`);},
     recentClear: async ()=>{actions.push('recentClear');},
     loadNextPage: async () => false, refresh: async () => true,
-    search: async () => {}, skip: async () => {}, login: async () => {}, logout: async () => {}, sync: async () => {}, cancel: async () => {},
+    search: async () => {}, skip: async () => {}, login: async () => {}, logout: async () => {}, pairStart: async () => {}, pairStop: async () => {}, sync: async () => {}, cancel: async () => {},
     play: async (source, id) => { actions.push(`play:${id}`, `play:${source}:${id}`); },
   };
   try {

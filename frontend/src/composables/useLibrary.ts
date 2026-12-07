@@ -85,6 +85,8 @@ export function useLibrary() {
       favorite: (id: string, enabled: boolean, platform?: MusicPlatform) => run(signal => native.library.favorite(id, enabled, signal, platform)),
       add: (id: string, playlistId: string, platform?: MusicPlatform) => run(signal => native.library.add(id, playlistId, signal, platform)),
       login: (platform?:MusicPlatform) => run(signal => native.library.login(signal,platform)), logout: (platform?:MusicPlatform) => run(signal => native.library.logout(signal,platform)),
+      pairStart: (mode: 'multi' | 'single', platform?: MusicPlatform) => run(signal => native.library.pairStart(mode, platform, signal)),
+      pairStop: () => playback(signal => native.library.pairStop(signal)),
       sync: () => run(signal => native.library.sync(signal)), cancel: () => run(signal => native.library.cancel(signal)) };
   }, []);
   useEffect(() => {
@@ -92,7 +94,8 @@ export function useLibrary() {
     r.controller = new AbortController(); setPending(false);
     void actions.refresh(); let lastRead = Date.now();
     const timer = setInterval(() => {
-      if (r.state && !r.pending && !r.state.busy && !r.state.playlistLoading && !r.state.playlistsRefreshing && Date.now() - lastRead < 800) return;
+      const pairingActive = r.state?.pairing?.status === 'starting' || r.state?.pairing?.status === 'waiting' || r.state?.pairing?.status === 'verifying' || r.state?.pairing?.status === 'importing';
+      if (r.state && !r.pending && !r.state.busy && !r.state.playlistLoading && !r.state.playlistsRefreshing && !pairingActive && Date.now() - lastRead < 800) return;
       lastRead = Date.now(); void actions.refresh();
     }, 120);
     function stop() { r.active = false; clearInterval(timer); r.controller.abort(); }

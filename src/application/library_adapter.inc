@@ -292,6 +292,9 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             return reply({{"connected",cloudConnected},{"busy",localView?(localImportPending || localScan.valid()):(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
                 {"user",utf8(cloudUser)},{"status",utf8(cloudStatus)},{"notice",utf8(toast)},
                 {"accounts",cloudAccounts},{"loginPlatform",loginPlatform},{"qr",libraryQr},{"avatar",libraryAvatar},{"playlists",publicRows(cloudPlaylists,0,10000)},{"localPlaylists",localPlaylistRows()},
+                {"pairing",{{"status",pairingState.status},{"mode",pairingState.mode},{"platforms",pairingState.platforms},
+                    {"qr",pairingState.qr},{"code",pairingState.code},{"computerName",pairingState.computerName},
+                    {"expiresAt",pairingState.expiresAt},{"results",pairingState.results},{"error",pairingState.error}}},
                 {"tracks",publicRows(tracks,(page-1)*50,50)},{"trackCount",tracks.size()},{"favoritesCount",cloudFavoritesCount},
                 {"playlistLoading",!localView && playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
                 {"playlistsRefreshing",playlistsRefreshing},{"favoritesCountKnown",favoritesCountKnown},
@@ -335,6 +338,33 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(id.rfind("local:",0)==0) {if(!findLocalTrack(id))return {404,"本地歌曲不存在",{}};}
             else if(!knownTrack(id))return {404,"歌曲不存在",{}};
             return reply(requestLyrics(source,id,p.value("retryTranslation",false)));
+        }
+        if(name=="library.pairStart") {
+            if(cloudBusy() && cloudOperation=="import_sessions") return {409,"正在导入账号，请等待完成",{}};
+            if(p.size()<1 || p.size()>2 || !p.contains("mode") || !p["mode"].is_string()) return {400,"无效配对参数",{}};
+            const auto mode=p["mode"].get<std::string>();
+            if(mode!="multi" && mode!="single") return {400,"无效配对模式",{}};
+            Json platforms=Json::array();
+            if(mode=="single") {
+                if(p.size()!=2) return {400,"单平台配对缺少平台参数",{}};
+                const auto platform=requiredText(p,"platform");
+                if(platform!="netease" && platform!="kugou" && platform!="qq")
+                    return {400,"该平台暂未开放手机扫码导入",{}};
+                platforms.push_back(platform);
+            } else {
+                if(p.size()!=1) return {400,"多平台配对参数无效",{}};
+                platforms.push_back("netease");
+                platforms.push_back("kugou");
+                platforms.push_back("qq");
+            }
+            pairStart(mode,platforms);
+            return reply({{"id",std::to_string(libraryOperationId)}});
+        }
+        if(name=="library.pairStop") {
+            if(!p.empty()) return {400,"无效取消配对参数",{}};
+            if(cloudBusy() && cloudOperation=="import_sessions") return {409,"正在导入账号，请等待完成",{}};
+            pairStop();
+            return reply({{"id",std::to_string(libraryOperationId)}});
         }
         if(name=="library.cancel") {
             if(!p.empty()) return {400,"无效取消参数",{}};
