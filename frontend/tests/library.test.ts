@@ -160,6 +160,12 @@ test('library client sends typed business actions and preserves operation IDs', 
   assert.deepEqual(seen.at(-1),{version:1,command:'library.login',params:{platform:'netease'}});
   await native.library.logout(undefined,'qq');
   assert.deepEqual(seen.at(-1),{version:1,command:'library.logout',params:{platform:'qq'}});
+  await native.library.pairStart('multi');
+  assert.deepEqual(seen.at(-1),{version:1,command:'library.pairStart',params:{mode:'multi'}});
+  await native.library.pairStart('single','netease');
+  assert.deepEqual(seen.at(-1),{version:1,command:'library.pairStart',params:{mode:'single',platform:'netease'}});
+  await native.library.pairStop();
+  assert.deepEqual(seen.at(-1),{version:1,command:'library.pairStop',params:{}});
 });
 test('lyrics replies are validated before reaching the UI', () => {
   const reply = { status: 'ready', source: 'local', id: 'local:1', platform: 'local', origin: 'lrc-file', kind: 'synced', lines: [{ timeMs: 500, text: 'line' }] };
@@ -182,6 +188,18 @@ test('advanced quality IDs survive native snapshots without accepting unknown ti
  const state={...snapshot,qualities:{id:'song',current:'netease:hires',options}};
  assert.deepEqual(parseLibraryState(state).qualities,state.qualities);
  assert.throws(()=>parseLibraryState({...state,qualities:{...state.qualities,options:[{id:'qq:nac',name:'Unsupported'}]}}));
- for(const id of ['netease:jymaster','qq:master','qq:atmos2','kugou:viper_clear','kugou:viper_tape'])
-  assert.throws(()=>parseLibraryState({...state,qualities:{...state.qualities,options:[{id,name:'Removed'}]}}));
+  for(const id of ['netease:jymaster','qq:master','qq:atmos2','kugou:viper_clear','kugou:viper_tape'])
+   assert.throws(()=>parseLibraryState({...state,qualities:{...state.qualities,options:[{id,name:'Removed'}]}}));
+});
+
+test('lan pairing state validates status, mode, platforms, and results',()=>{
+  const pairing={
+    status:'waiting',mode:'multi',platforms:['netease','kugou','qq'],
+    qr:'data:image/png;base64,AAAA',code:'4829',computerName:'Desk',expiresAt:1800000000000,
+    results:[{platform:'netease',ok:true,user:'测试用户'}],error:''
+  };
+  assert.deepEqual(parseLibraryState({...snapshot,pairing}).pairing,pairing);
+  assert.throws(()=>parseLibraryState({...snapshot,pairing:{...pairing,status:'bad'}}),{code:502});
+  assert.throws(()=>parseLibraryState({...snapshot,pairing:{...pairing,platforms:['spotify']}}),{code:502});
+  assert.throws(()=>parseLibraryState({...snapshot,pairing:{...pairing,results:[{platform:'qq',ok:'yes'}]}}),{code:502});
 });
