@@ -33,7 +33,7 @@ target_include_directories(cef_bridge PRIVATE "${CEF_ROOT}")
 target_link_libraries(cef_bridge PRIVATE music_application libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32)
 
 # CEF is the application host; Core and Application remain C++17 targets.
-add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp extension_registry.cpp)
+add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp extension_registry.cpp webwallgl_package.cpp)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt" official_webwallgl_key LIMIT_COUNT 1)
 set(MUSXI_WEBWALLGL_PUBLIC_KEY "${official_webwallgl_key}" CACHE STRING "Official WebWallGL P-256 public point as 128 hexadecimal digits")
@@ -48,7 +48,7 @@ target_compile_definitions(cef_host PRIVATE MUSXI_VERSION="${PROJECT_VERSION}" M
 musxi_standard(cef_host 20)
 SET_LIBRARY_TARGET_PROPERTIES(cef_host)
 target_include_directories(cef_host PRIVATE "${CEF_ROOT}")
-target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi windowsapp shcore crypt32 bcrypt)
+target_link_libraries(cef_host PRIVATE cef_bridge musxi_wallpaper music_updates libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32 shlwapi imm32 d3d11 dcomp dwmapi windowsapp shcore crypt32 bcrypt)
 if(MUSXI_ENABLE_FFMPEG)
   target_compile_definitions(cef_host PRIVATE MUSXI_ENABLE_FFMPEG)
   add_custom_command(TARGET cef_host POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -123,6 +123,16 @@ if(BUILD_TESTING)
     -File "${PROJECT_SOURCE_DIR}/tests/extension-sandbox.ps1"
     -Worker "$<TARGET_FILE:extension-sandbox-worker>" -Probe "$<TARGET_FILE:extension-sandbox-test>")
   set_tests_properties(extension-sandbox PROPERTIES TIMEOUT 60)
+  add_executable(webwallgl-native-select-test "${PROJECT_SOURCE_DIR}/tests/webwallgl-native-select.cpp"
+    extension_packages.cpp webwallgl_package.cpp)
+  musxi_standard(webwallgl-native-select-test 20)
+  target_compile_definitions(webwallgl-native-select-test PRIVATE NOMINMAX MUSXI_VERSION="${PROJECT_VERSION}"
+    MUSXI_WEBWALLGL_PUBLIC_KEY="${official_webwallgl_key}")
+  target_link_libraries(webwallgl-native-select-test PRIVATE music_updates bcrypt advapi32 ole32)
+  add_test(NAME webwallgl-native-select COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+    -File "${PROJECT_SOURCE_DIR}/tests/webwallgl-native-select.ps1"
+    -Probe "$<TARGET_FILE:webwallgl-native-select-test>" -Archive "${PROJECT_SOURCE_DIR}/tests/fixtures/dynamic-wallpaper-v1.0.0.zip")
+  set_tests_properties(webwallgl-native-select PROPERTIES TIMEOUT 30)
   add_executable(system-media-test "${PROJECT_SOURCE_DIR}/tests/system-media.cpp" system_media.cpp)
   musxi_standard(system-media-test 20)
   target_link_libraries(system-media-test PRIVATE windowsapp shcore shlwapi crypt32)

@@ -1,5 +1,6 @@
 #include "extension_packages.hpp"
 #include "extension_child.hpp"
+#include "webwallgl_package.hpp"
 #include "../../third_party/json.hpp"
 #include <shobjidl.h>
 #include <mutex>
@@ -27,9 +28,11 @@ void initExtensionPackages(const std::filesystem::path& profile,const std::files
 }
 std::string officialWallpaperPackage(const std::string& operation) {
     std::lock_guard lock(packageMutex);
+    const auto storage=root.parent_path()/L"webwallgl-package";
+    if(operation=="select")return selectWebWallglPackage(storage,MUSXI_VERSION,MUSXI_WEBWALLGL_PUBLIC_KEY).dump();
     const ULONGLONG timeoutMs = operation == "download" ? 90000 : operation == "check" ? 30000 : 20000;
     return run({{"officialWallpaper",true},{"operation",operation},{"public",MUSXI_WEBWALLGL_PUBLIC_KEY}},
-               root.parent_path()/L"webwallgl-package",timeoutMs).dump();
+               storage,timeoutMs).dump();
 }
 std::filesystem::path chooseExtensionPackage(void* owner) {
     IFileOpenDialog* dialog=nullptr;

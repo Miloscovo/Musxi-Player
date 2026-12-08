@@ -1,11 +1,10 @@
 #include "extension_sandbox.hpp"
 #include "../src/cef/extension_child.hpp"
+#include "../src/cef/extension_crypto.hpp"
 #include "../third_party/json.hpp"
 #include <aclapi.h>
-#include <bcrypt.h>
 #include <userenv.h>
 #include <objbase.h>
-#include <array>
 #include <fstream>
 
 namespace musxi::cef_adapter {
@@ -13,11 +12,6 @@ namespace {
 namespace fs=std::filesystem;
 using Json=nlohmann::json;
 constexpr char workerName[]="worker.exe";
-struct Algorithm {
-    BCRYPT_ALG_HANDLE handle=nullptr;
-    explicit Algorithm(LPCWSTR name){if(BCryptOpenAlgorithmProvider(&handle,name,nullptr,0)<0)throw std::runtime_error("signature_unavailable");}
-    ~Algorithm(){BCryptCloseAlgorithmProvider(handle,0);}
-};
 std::vector<unsigned char> read(const fs::path& path,size_t limit) {
     const auto attributes=GetFileAttributesW(path.c_str());
     if(attributes==INVALID_FILE_ATTRIBUTES || attributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))
@@ -30,31 +24,6 @@ std::vector<unsigned char> read(const fs::path& path,size_t limit) {
     if(!file.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))
         throw std::runtime_error("invalid_signed_package");
     return bytes;
-}
-std::array<unsigned char,32> hash(std::vector<unsigned char>& bytes) {
-    Algorithm provider(BCRYPT_SHA256_ALGORITHM);
-    std::array<unsigned char,32> digest{};
-    if(BCryptHash(provider.handle,nullptr,0,bytes.data(),static_cast<ULONG>(bytes.size()),digest.data(),static_cast<ULONG>(digest.size()))<0)
-        throw std::runtime_error("signature_unavailable");
-    return digest;
-}
-std::string hex(const std::array<unsigned char,32>& bytes) {
-    std::string result;
-    for(const auto value:bytes){result+="0123456789abcdef"[value>>4];result+="0123456789abcdef"[value&15];}
-    return result;
-}
-void verify(std::array<unsigned char,32>& digest,std::vector<unsigned char>& signature,const std::string& publicPoint) {
-    if(publicPoint.size()!=128 || publicPoint.find_first_not_of("0123456789abcdef")!=std::string::npos || signature.size()!=64)throw std::runtime_error("invalid_signature");
-    struct {BCRYPT_ECCKEY_BLOB header;unsigned char point[64];} blob{{BCRYPT_ECDSA_PUBLIC_P256_MAGIC,32},{}};
-    for(size_t i=0;i<64;++i)blob.point[i]=static_cast<unsigned char>(std::stoi(publicPoint.substr(2*i,2),nullptr,16));
-    Algorithm provider(BCRYPT_ECDSA_P256_ALGORITHM);
-    BCRYPT_KEY_HANDLE key=nullptr;
-    if(BCryptImportKeyPair(provider.handle,nullptr,BCRYPT_ECCPUBLIC_BLOB,&key,reinterpret_cast<PUCHAR>(&blob),sizeof(blob),0)<0)
-        throw std::runtime_error("invalid_signature");
-    const auto status=BCryptVerifySignature(key,nullptr,digest.data(),static_cast<ULONG>(digest.size()),signature.data(),
-        static_cast<ULONG>(signature.size()),0);
-    BCryptDestroyKey(key);
-    if(status<0)throw std::runtime_error("invalid_signature");
 }
 void allowWorkerRead(const fs::path& path,PSID sid) {
     PSECURITY_DESCRIPTOR descriptor=nullptr;
@@ -103,10 +72,10 @@ struct Sandbox {
 std::string runSandboxFixture(const fs::path& package,const std::string& expectedDigest,const std::string& publicPoint,const std::string& operation,
     const std::function<std::string(const std::string&)>& broker) {
     auto raw=read(package/L"manifest.json",64*1024);
-    auto digest=hash(raw);
-    if(hex(digest)!=expectedDigest)throw std::runtime_error("invalid_signed_package");
+    auto digest=extension_crypto::sha256(raw);
+    if(extension_crypto::hex(digest)!=expectedDigest)throw std::runtime_error("invalid_signed_package");
     auto signature=read(package/L"manifest.sig",64);
-    verify(digest,signature,publicPoint);
+    extension_crypto::verifyP256(digest,signature,publicPoint);
     const auto manifest=Json::parse(raw);
     if(manifest.value("id",std::string{})!="org.musxi-labs.sandbox-fixture"
         || manifest.at("permissions")!=Json::array({"fixture.account.read"})
@@ -114,7 +83,7 @@ std::string runSandboxFixture(const fs::path& package,const std::string& expecte
         || manifest.at("files").size()!=1 || manifest["files"][0].at("path")!=workerName)
         throw std::runtime_error("invalid_signed_package");
     auto image=read(package/L"worker.exe",4*1024*1024);
-    if(manifest["files"][0].at("size")!=image.size() || manifest["files"][0].at("sha256")!=hex(hash(image)))
+    if(manifest["files"][0].at("size")!=image.size() || manifest["files"][0].at("sha256")!=extension_crypto::hex(extension_crypto::sha256(image)))
         throw std::runtime_error("invalid_signed_package");
     Sandbox sandbox;
     sandbox.create();

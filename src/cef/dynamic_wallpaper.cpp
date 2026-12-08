@@ -1,5 +1,6 @@
 #include "dynamic_wallpaper.hpp"
 #include "dynamic_wallpaper_store.hpp"
+#include "extension_crypto.hpp"
 #include "extension_preferences.hpp"
 #include "extension_packages.hpp"
 #include "extension_registry.hpp"
@@ -7,7 +8,6 @@
 #include "include/cef_scheme.h"
 #include "include/cef_parser.h"
 #include <windows.h>
-#include <bcrypt.h>
 #include <shobjidl.h>
 #include <mutex>
 #include <atomic>
@@ -51,15 +51,7 @@ void selectPackage(const Json& package) {
         bytes.resize(static_cast<size_t>(size));
         input.seekg(0);
         if(!input.read(reinterpret_cast<char*>(bytes.data()),size))throw std::runtime_error("invalid_wallpaper_asset");
-        BCRYPT_ALG_HANDLE algorithm=nullptr;
-        if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)
-            throw std::runtime_error("wallpaper_hash_unavailable");
-        unsigned char digest[32]{};
-        const auto status=BCryptHash(algorithm,nullptr,0,bytes.data(),static_cast<ULONG>(bytes.size()),digest,sizeof(digest));
-        BCryptCloseAlgorithmProvider(algorithm,0);
-        std::string hex;
-        for(const auto byte:digest){hex+="0123456789abcdef"[byte>>4];hex+="0123456789abcdef"[byte&15];}
-        if(status<0 || expected!=hex)throw std::runtime_error("invalid_wallpaper_asset");
+        if(expected!=extension_crypto::hex(extension_crypto::sha256(bytes)))throw std::runtime_error("invalid_wallpaper_asset");
     }
     installedAssets=std::move(assets);
     installedVersion=package.at("version").get<std::string>();
