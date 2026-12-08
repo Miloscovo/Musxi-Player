@@ -9,7 +9,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -23,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import tech.musxi.core.net.FormEncoding;
 
 /**
  * Account-authorized KuGou audio chain from the pinned MIT KuGouMusicApi modules
@@ -467,20 +467,7 @@ public final class KugouAuthorizedAudio {
     }
 
     private static String query(Map<String, String> params) {
-        StringBuilder value = new StringBuilder();
-        for (Map.Entry<String, String> entry : params.entrySet()) {
-            if (value.length() > 0) value.append('&');
-            value.append(encode(entry.getKey())).append('=').append(encode(entry.getValue()));
-        }
-        return value.toString();
-    }
-
-    private static String encode(String value) {
-        try {
-            return URLEncoder.encode(value, "UTF-8");
-        } catch (java.io.UnsupportedEncodingException impossible) {
-            throw new AssertionError(impossible);
-        }
+        return FormEncoding.encode(params);
     }
 
     private static long now() {

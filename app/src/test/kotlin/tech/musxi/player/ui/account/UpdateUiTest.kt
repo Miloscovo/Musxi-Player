@@ -103,7 +103,7 @@ class UpdateUiTest {
         assertNull(checking.checkNote)
         fun failed(reason: UpdateFailure?) =
             ui(state(check = UpdateCheckState(UpdateCheckPhase.FAILED, reason), latest = null)).checkNote
-        assertEquals("请求太频繁，稍后再试", failed(UpdateFailure.RATE_LIMITED))
+        assertEquals("请求过于频繁，请稍后重试", failed(UpdateFailure.RATE_LIMITED))
         assertEquals("连接超时，点按重试", failed(UpdateFailure.TIMEOUT))
         assertEquals("发布信息异常，点按重试", failed(UpdateFailure.INVALID_MANIFEST))
         assertEquals("检查失败，点按重试", failed(UpdateFailure.NETWORK))

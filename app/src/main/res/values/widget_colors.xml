@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="musxi_widget_bg">#FAFFFFFF</color>
+    <color name="musxi_widget_border">#1418191B</color>
+    <color name="musxi_widget_text_primary">#17191C</color>
+    <color name="musxi_widget_text_secondary">#626870</color>
+    <color name="musxi_widget_lyric_text">#3B5F8A</color>
+    <color name="musxi_widget_control_tint">#2C3138</color>
+    <color name="musxi_widget_play_bg">#17191C</color>
+    <color name="musxi_widget_play_tint">#FFFFFF</color>
+    <color name="musxi_widget_cover_placeholder">#EBECEF</color>
+</resources>

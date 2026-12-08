@@ -22,10 +22,14 @@ import tech.musxi.core.settings.AppSettings
 import tech.musxi.core.settings.LyricsTranslationPreference
 import tech.musxi.core.settings.ThemeMode as StoredThemeMode
 import tech.musxi.player.ui.account.AboutUpdateUi
+import tech.musxi.player.ui.account.UpdateActions
+import tech.musxi.player.ui.me.MeAboutPage
 import tech.musxi.player.ui.me.MeAccountsGroup
 import tech.musxi.player.ui.me.MeActions
+import tech.musxi.player.ui.me.MeLyricsSettingsPage
 import tech.musxi.player.ui.me.MeScreen
 import tech.musxi.player.ui.me.MeUi
+import tech.musxi.player.ui.me.OpenSourceLicensesPage
 import tech.musxi.player.ui.me.meAccountRowOf
 import tech.musxi.player.ui.me.meUiOf
 import tech.musxi.player.ui.theme.Accent
@@ -68,6 +72,45 @@ fun MeAccountsSheet(accent: Accent, mode: ThemeMode, common: Boolean = false) {
                 val states = if (common) meCommonAccountStates() else meMixedAccountStates()
                 SampleAvatars { MeAccountsGroup(states.map(::meAccountRowOf)) {} }
             }
+        }
+    }
+}
+
+/** Sub-page "我的 → 歌词与锁屏" with its live preview card. */
+@Composable
+fun MeLyricsSettingsSheet(accent: Accent, mode: ThemeMode, ui: MeUi = meSampleUi(accent)) {
+    MusxiTheme(accent = accent, mode = mode) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            MeLyricsSettingsPage(lyrics = ui.lyrics, actions = MeActions(), onBack = {})
+        }
+    }
+}
+
+/** Sub-page "我的 → 关于". */
+@Composable
+fun MeAboutSheet(accent: Accent, mode: ThemeMode) {
+    MusxiTheme(accent = accent, mode = mode) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            MeAboutPage(
+                appVersion = "0.2.0-alpha01",
+                update = AboutUpdateUi(
+                    developmentBuild = false, checking = false, checkNote = "已是最新", release = null,
+                    autoCheck = true, badge = false,
+                ),
+                updateActions = UpdateActions(),
+                onOpenOpenSource = {},
+                onBack = {},
+            )
+        }
+    }
+}
+
+/** Sub-page "我的 → 关于 → 开源致谢". */
+@Composable
+fun OpenSourceLicensesSheet(accent: Accent, mode: ThemeMode) {
+    MusxiTheme(accent = accent, mode = mode) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            OpenSourceLicensesPage(onSelectEntry = {}, onBack = {})
         }
     }
 }

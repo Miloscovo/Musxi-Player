@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -388,7 +388,7 @@ private fun LocalEmpty(
         modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 56.dp, bottom = bottomInset),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("还没有本地音频", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+        Text("暂无本地音频", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
         Spacer(Modifier.height(8.dp))
         Text(
             // Three short lines that each fit a phone's width: a long line wrapped its last
@@ -838,7 +838,7 @@ private fun AudioRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(LocalRowShape)
             .combinedClickable(
                 onClick = onClick, role = if (selecting) Role.Checkbox else Role.Button,
                 // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
@@ -883,7 +883,7 @@ private fun AudioRow(
                         color = cs.onSurfaceVariant,
                         modifier = Modifier
                             .padding(end = 6.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(LocalVideoTagShape)
                             .background(cs.surfaceContainerHighest)
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     )
@@ -980,7 +980,7 @@ fun LocalSelectionBar(
                 val enabled = count > 0
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(LocalBatchItemShape)
                         .combinedClickable(enabled = enabled, role = Role.Button, onClick = { onAction(action) })
                         .heightIn(min = LocalAudioSpec.touchTarget)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1001,6 +1001,11 @@ fun LocalSelectionBar(
     }
 }
 
+private val LocalRowShape = ContinuousRoundedShape(12.dp)
+private val LocalVideoTagShape = ContinuousRoundedShape(6.dp)
+private val LocalBatchItemShape = ContinuousRoundedShape(14.dp)
+private val LocalCapsuleButtonShape = ContinuousRoundedShape(20.dp)
+
 /** Ink capsule, the page's one strong action. Same shape as the library's 播放全部. */
 @Composable
 internal fun InkButton(label: String, icon: ImageVector?, onClick: () -> Unit, enabled: Boolean = true) {
@@ -1009,7 +1014,7 @@ internal fun InkButton(label: String, icon: ImageVector?, onClick: () -> Unit, e
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.height(40.dp),
-        shape = RoundedCornerShape(20.dp),
+        shape = LocalCapsuleButtonShape,
         colors = ButtonDefaults.buttonColors(containerColor = cs.onSurface, contentColor = cs.surface),
         contentPadding = PaddingValues(horizontal = 18.dp),
     ) {
@@ -1029,7 +1034,7 @@ internal fun QuietButton(label: String, icon: ImageVector?, onClick: () -> Unit,
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.height(40.dp),
-        shape = RoundedCornerShape(20.dp),
+        shape = LocalCapsuleButtonShape,
         colors = ButtonDefaults.buttonColors(containerColor = cs.surfaceContainerHigh, contentColor = cs.onSurface),
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {

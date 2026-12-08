@@ -122,6 +122,6 @@ class FavoriteIntentControllerTest {
         )
         assertNull(controller.intent)
         assertEquals(1, controller.failures)
-        assertEquals(listOf("收藏同步太久，请稍后再试"), notices)
+        assertEquals(listOf("收藏同步超时，请稍后重试"), notices)
     }
 }

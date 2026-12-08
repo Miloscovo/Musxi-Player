@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,6 +61,7 @@ import tech.musxi.player.ui.components.TactileIconButton
 import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.displayName
+import tech.musxi.player.ui.theme.isDarkSurface
 import tech.musxi.player.ui.theme.nowPlayingAccent
 import tech.musxi.player.ui.theme.rememberReducedMotion
 
@@ -218,7 +220,10 @@ fun MiniPlayer(
     val minRowHeight = miniRowHeight()
     Box(
         Modifier.fillMaxWidth().heightIn(min = minRowHeight)
-            .then(if (embedded) Modifier else Modifier.clip(shape).background(cs.surfaceContainerHigh))
+            .then(
+                if (embedded) Modifier
+                else Modifier.clip(shape).background(if (cs.background.isDarkSurface()) cs.surfaceContainerHigh else Color.White),
+            )
             .clickable(onClickLabel = "展开播放页", onClick = onExpand),
     ) {
         Row(

@@ -58,14 +58,14 @@ class PlaylistSearchUiTest {
 
     @Test fun aFillThatStoppedShortSaysWhy() {
         assertEquals("歌单太长，只能载入前 5000 首", playlistFillErrorText("fill_limit"))
-        assertEquals("请求太频繁，稍后再试", playlistFillErrorText("risk"))
+        assertEquals("请求过于频繁，请稍后重试", playlistFillErrorText("risk"))
         assertNull("finished or cancelled", playlistFillErrorText(null))
-        assertEquals("没能载入全部，请稍后再试", playlistFillErrorText("unclassified"))
+        assertEquals("未能加载全部歌曲，请稍后重试", playlistFillErrorText("unclassified"))
     }
 
     @Test fun aFailureIsNotPassedOffAsNoResults() {
         val ui = PlaylistSearchUi(open = true).with("雨", Result.failure(RuntimeException("storage")))
         assertTrue(ui.failed)
-        assertEquals("暂时搜不了，请稍后再试", playlistSearchNote(ui))
+        assertEquals("暂无法搜索，请稍后重试", playlistSearchNote(ui))
     }
 }

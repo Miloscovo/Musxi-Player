@@ -423,8 +423,8 @@ private fun LibraryEmptyBody(
         Spacer(Modifier.height(16.dp))
         Text(
             when {
-                failed -> "网络异常，没能读取歌单"
-                else -> "这个平台还没有歌单"
+                failed -> "网络异常，未能加载歌单"
+                else -> "该平台暂无歌单"
             },
             style = MaterialTheme.typography.titleSmall, color = cs.onSurface,
         )

@@ -147,7 +147,7 @@ private fun checkNoteOf(state: UpdateState): String? = when (state.check.phase) 
 
 /** Short enough for the right side of the 64dp "检查更新" row. */
 fun checkFailureNote(reason: UpdateFailure?): String = when (reason) {
-    UpdateFailure.RATE_LIMITED -> "请求太频繁，稍后再试"
+    UpdateFailure.RATE_LIMITED -> "请求过于频繁，请稍后重试"
     UpdateFailure.TIMEOUT -> "连接超时，点按重试"
     UpdateFailure.INVALID_MANIFEST -> "发布信息异常，点按重试"
     else -> "检查失败，点按重试"
@@ -228,7 +228,7 @@ fun downloadFailureText(reason: UpdateFailure): String = when (reason) {
     UpdateFailure.INSTALL_FAILED -> "安装失败"
     UpdateFailure.RELEASE_CHANGED -> "版本已变化"
     UpdateFailure.DEVELOPMENT_BUILD -> "开发版本不提供应用内更新"
-    UpdateFailure.BUSY -> "更新正忙，请稍后再试"
+    UpdateFailure.BUSY -> "更新任务进行中，请稍后重试"
     UpdateFailure.NOT_READY -> "安装包尚未就绪"
     UpdateFailure.CHECKPOINT_FAILED -> "播放进度保存失败"
     UpdateFailure.UNSUPPORTED_SDK -> "系统版本不受支持"

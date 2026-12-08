@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/qwt1011/Musxi-Player-Android/releases/latest">下载安装包</a> ·
-  <a href="docs/android-v0.3.1-release.md">v0.3.1 更新说明</a> ·
+  <a href="docs/android-v0.3.2-release.md">v0.3.2 更新说明</a> ·
   <a href="docs/README.md">开发文档</a> ·
   <a href="https://github.com/qwt1011/Musxi-Player-Android/issues">反馈问题</a>
 </p>
@@ -36,16 +36,14 @@ Musxi Player 的原生安卓版本，基于 [Miloscovo/Musxi-Player](https://git
 
 功能与实机覆盖范围见 [v0.3.1 说明](docs/android-v0.3.1-release.md)。
 
-## 正在开发的内容
-
-以下变化已进入开发源码，尚未随正式安装包发布：
+## v0.3.2 的进展
 
 - **横屏与分屏**：宽屏播放页左边保留封面和控制，右边显示歌词；矮窗口和大字号下重新安排空间，仍可操作播放与队列。
 - **歌词与锁屏**：原文和译文字重可分别保存，支持左对齐与轻度模糊非当前行；锁屏歌词提供两种布局，退场回到系统锁屏。
 - **本地曲库**：接入检索、筛选、规则排序、CUE＋单 FLAC 分轨导入、音频原样导出和整理备份／恢复。引用的 DSF 需要复制时，播放页会说明下一步。
 - **播放和账号**：播放模式在平台和本地队列之间共用；账号正在重新登录时会提示，待同步的收藏不会落到切换后的账号。
 
-完整变化与验证边界见[开发更新记录](docs/android-development-update-20261205.md)。
+本版还新增 PC 局域网扫码登录、桌面微件冷启动续播、歌词分享卡片和 Lyricon 状态栏歌词接入。完整变化与实机覆盖见 [v0.3.2 发布说明](docs/android-v0.3.2-release.md)。
 
 ## 可以做什么
 
@@ -86,11 +84,11 @@ Musxi Player 的原生安卓版本，基于 [Miloscovo/Musxi-Player](https://git
 
 ## 下载与安装
 
-当前版本为 [Android v0.3.1](https://github.com/qwt1011/Musxi-Player-Android/releases/tag/v0.3.1)，应用版本 **0.3.1／versionCode 7**。支持 Android 8.0 / API 26 及以上。
+当前版本为 [Android v0.3.2](https://github.com/qwt1011/Musxi-Player-Android/releases/tag/v0.3.2)，应用版本 **0.3.2／versionCode 8**。支持 Android 8.0 / API 26 及以上。
 
-在 [GitHub Releases](https://github.com/qwt1011/Musxi-Player-Android/releases/latest) 下载 `Musxi-Player-0.3.1.apk`，并取得 `SHA256SUMS.txt` 和应用内更新清单。沿用 v0.2／v0.3.0 的正式包名 `tech.musxi.player` 与长期签名，可覆盖更新并保留应用数据。
+在 [GitHub Releases](https://github.com/qwt1011/Musxi-Player-Android/releases/latest) 下载 `Musxi-Player-0.3.2.apk`，并取得 `SHA256SUMS.txt` 和应用内更新清单。沿用 v0.2／v0.3.0 的正式包名 `tech.musxi.player` 与长期签名，可覆盖更新并保留应用数据。
 
-开发包 `tech.musxi.player.dev` 与正式包可并存，账号、设置及队列独立保存，不能用正式包自动迁移开发包数据。具体变化及验证边界见 [v0.3.1 发布说明](docs/android-v0.3.1-release.md)。
+开发包 `tech.musxi.player.dev` 与正式包可并存，账号、设置及队列独立保存，不能用正式包自动迁移开发包数据。具体变化及验证边界见 [v0.3.2 发布说明](docs/android-v0.3.2-release.md)。
 
 本版包含本地 DSF 的 DSD64／128／256 到 PCM 播放，开发包已补正常启动、复制／引用与重启实机验收，见 [启用记录](docs/backend-dsf-enablement-20261117.md)。不提供原生 DSD 或 USB 独占输出；其他 Android 版本、数小时后台／深度休眠、来电与更多音频设备继续按需验证；完整状态见 [能力状态](docs/feature-status.md)。
 

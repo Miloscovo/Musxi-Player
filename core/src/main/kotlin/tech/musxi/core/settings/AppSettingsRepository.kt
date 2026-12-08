@@ -99,6 +99,9 @@ class AppSettingsRepository(
     fun setLockScreenLyricsMode(value: LockScreenLyricsMode): AppSettings =
         update { it.copy(lockScreenLyricsMode = value, mediaCardLyrics = value == LockScreenLyricsMode.CARD) }
 
+    fun setStatusBarLyricsEnabled(value: Boolean): AppSettings =
+        update { it.copy(statusBarLyricsEnabled = value) }
+
     fun setLockScreenLyricsLayout(value: LockScreenLyricsLayout): AppSettings =
         update { it.copy(lockScreenLyricsLayout = value) }
 

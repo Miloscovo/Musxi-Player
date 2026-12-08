@@ -25,7 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.filled.DragHandle
@@ -451,7 +451,7 @@ private fun QueueHeader(count: Int, noun: String, editing: Boolean, onClear: () 
         Text(
             "清空",
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .clip(QueueClearShape)
                 .then(
                     if (editing && count > 0) Modifier.combinedClickable(onClick = onClear) else Modifier,
                 )
@@ -462,6 +462,11 @@ private fun QueueHeader(count: Int, noun: String, editing: Boolean, onClear: () 
     }
 }
 
+private val QueueClearShape = ContinuousRoundedShape(14.dp)
+private val QueueNowPlayingShape = ContinuousRoundedShape(16.dp)
+private val QueueUndoBarShape = ContinuousRoundedShape(14.dp)
+private val QueueUndoActionShape = ContinuousRoundedShape(10.dp)
+
 /** The song that is playing, set apart above the list: what "you are here" means in a queue. */
 @Composable
 private fun NowPlayingCard(row: QueueRowUi, showCover: Boolean, onClick: () -> Unit) {
@@ -471,7 +476,7 @@ private fun NowPlayingCard(row: QueueRowUi, showCover: Boolean, onClick: () -> U
         Modifier
             .padding(horizontal = Space.page - 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(QueueNowPlayingShape)
             .background(accent.copy(alpha = 0.10f))
             .combinedClickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -742,7 +747,7 @@ private fun UndoBar(title: String, onUndo: () -> Unit, modifier: Modifier = Modi
         modifier
             .padding(horizontal = Space.page, vertical = 12.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(QueueUndoBarShape)
             .background(cs.inverseSurface)
             .testTag(QueueUndoTag)
             .padding(start = 16.dp, end = 4.dp),
@@ -762,7 +767,7 @@ private fun UndoBar(title: String, onUndo: () -> Unit, modifier: Modifier = Modi
             style = MaterialTheme.typography.labelLarge,
             color = cs.inversePrimary,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(QueueUndoActionShape)
                 .combinedClickable(onClick = onUndo)
                 .padding(horizontal = 12.dp, vertical = 12.dp),
         )

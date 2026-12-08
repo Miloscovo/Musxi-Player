@@ -229,7 +229,7 @@ class AccountViewModelTest {
                 lastFailureAtEpochMs = 100L,
             ),
         )
-        assertEquals("上次失败原因：没能打开发起登录的应用", noCurrentError.lastFailureNote)
+        assertEquals("上次失败原因：未能打开用于登录的应用", noCurrentError.lastFailureNote)
 
         val withCurrentError = state(AccountPhase.RETRYABLE_ERROR, name = "阿青", error = AccountError.NETWORK).toRowUi(
             AccountVerification(

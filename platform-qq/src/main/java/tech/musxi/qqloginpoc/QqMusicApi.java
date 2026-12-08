@@ -12,7 +12,6 @@ import java.net.HttpCookie;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLDecoder;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -24,6 +23,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
+import tech.musxi.core.net.FormEncoding;
 
 /**
  * Device-local HTTPS experiment. Run on a worker thread; no global cookie jar.
@@ -628,15 +628,7 @@ public final class QqMusicApi {
         return value & 0x7fffffff;
     }
     static String query(Map<String, String> params) {
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, String> entry : params.entrySet()) {
-            if (out.length() > 0) out.append('&'); out.append(encode(entry.getKey())).append('=').append(encode(entry.getValue()));
-        }
-        return out.toString();
-    }
-    private static String encode(String value) {
-        try { return URLEncoder.encode(value, "UTF-8"); }
-        catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
+        return FormEncoding.encode(params);
     }
     private static JSONObject json(byte[] bytes) throws IOException {
         try { return new JSONObject(new String(bytes, StandardCharsets.UTF_8)); }

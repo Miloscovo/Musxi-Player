@@ -12,7 +12,8 @@ internal class QueueCommandMailbox {
         class LocalJump(val index: Int, val expectedRevision: Long, val fromStart: Boolean = false) : Action
         class LocalEdit(val expectedRevision: Long, val edit: tech.musxi.core.playback.QueueEdit) : Action
         class Replace(val queue: PlaybackQueue, val positionMs: Long = 0, val playWhenReady: Boolean = true,
-            val repeatMode: String? = null, val shuffleEnabled: Boolean? = null) : Action
+            val repeatMode: String? = null, val shuffleEnabled: Boolean? = null,
+            val isCurrent: () -> Boolean = { true }) : Action
         data object Clear : Action
         class Jump(val index: Int, val expectedRevision: Long) : Action
         class Edit(val expectedRevision: Long, val edit: tech.musxi.core.playback.QueueEdit) : Action

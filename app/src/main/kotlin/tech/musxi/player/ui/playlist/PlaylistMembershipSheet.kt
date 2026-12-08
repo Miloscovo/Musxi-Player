@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -156,8 +156,8 @@ private fun ColumnScope.SheetBody(
                 }
                 if (lists.isEmpty()) item(key = "empty") {
                     Text(
-                        if (ui.canCreate) "还没有自建歌单，可以在上面新建一个"
-                        else "还没有自建歌单。可以先在${ui.song.key.platform.displayName}官方客户端创建，再回来添加",
+                        if (ui.canCreate) "暂无自建歌单，可在上方新建"
+                        else "暂无自建歌单。可先在${ui.song.key.platform.displayName}官方客户端创建，再回来添加。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 16.dp),
@@ -327,6 +327,8 @@ private fun Header(ui: MembershipSheetUi, dark: Boolean, onSave: () -> Unit) {
  * Ink capsule, like the library's "播放全部". It names how many changes it will send, so the user
  * sees that untouched lists are not part of the save.
  */
+private val MembershipSaveShape = ContinuousRoundedShape(18.dp)
+
 @Composable
 private fun SaveButton(ui: MembershipSheetUi, onSave: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -342,7 +344,7 @@ private fun SaveButton(ui: MembershipSheetUi, onSave: () -> Unit) {
         enabled = ui.canSave,
         modifier = Modifier.heightIn(min = 36.dp).testTag(MembershipSaveTag)
             .semantics { if (busy) stateDescription = label },
-        shape = RoundedCornerShape(18.dp),
+        shape = MembershipSaveShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = cs.onSurface,
             contentColor = cs.surface,

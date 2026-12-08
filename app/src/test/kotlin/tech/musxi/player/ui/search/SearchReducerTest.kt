@@ -131,10 +131,10 @@ class SearchReducerTest {
     }
 
     @Test fun errorCategoriesThatNeedADifferentStepDoNotSayRetry() {
-        assertEquals("该平台还没登录，先去「我的」连接", errorText("account_unavailable"))
+        assertEquals("该平台尚未登录，请前往「我的」连接账号", errorText("account_unavailable"))
         assertEquals("登录已过期，需要重新登录", errorText("expired"))
         assertEquals("账号状态已变化，请重新搜索", errorText("account_changed"))
-        assertEquals("搜索词无效，换个关键词试试", errorText("request"))
+        assertEquals("搜索词无效，请更换关键词重试", errorText("request"))
         // An unknown category still has to say something actionable.
         assertTrue(errorText("something_new").isNotBlank())
     }

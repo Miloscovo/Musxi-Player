@@ -65,7 +65,7 @@ class MeTabTest {
     ) {
         compose.setContent {
             dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            nav = rememberNavStackState(MeRootKey, maxDepth = 2)
+            nav = rememberNavStackState(MeRootKey, maxDepth = 4)
             MusxiTheme {
                 MeTab(
                     nav = nav,
@@ -107,6 +107,9 @@ class MeTabTest {
         setTab(MeTabActions(onSetThemeMode = { picked += it }))
         assertEquals(1, nav.depth)
 
+        click("外观与壁纸")
+        assertEquals(listOf(MeRootKey, MeAppearanceKey), nav.stack.keys)
+
         // The sample is on "跟随系统": picking it again is not a change, picking the others is.
         for (label in listOf("跟随系统", "深色", "浅色")) {
             click("深色模式")
@@ -114,7 +117,7 @@ class MeTabTest {
             compose.onAllNodes(isPopup()).assertCountEquals(0)
         }
         assertEquals(listOf(ThemeMode.DARK, ThemeMode.LIGHT), picked)
-        assertEquals("no page is pushed for a picker", listOf(MeRootKey), nav.stack.keys)
+        assertEquals("no extra page is pushed for a picker", listOf(MeRootKey, MeAppearanceKey), nav.stack.keys)
     }
 
     @Test fun qualityFontSizeAndAccentReachTheirCallbacks() {
@@ -126,14 +129,23 @@ class MeTabTest {
                 onSetAccent = { seen += it },
             ),
         )
+        click("播放与曲库")
         click("默认音质")
         pick("最高")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitForIdle()
+
+        click("歌词与锁屏")
         click("字号")
         pick("大")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitForIdle()
+
+        click("外观与壁纸")
         click("主题色")
         pick(Accent.TEAL.label)
         assertEquals(listOf(PreferredAudioQuality.BEST, LyricsFontSize.LARGE, Accent.TEAL), seen)
-        assertEquals("no page is pushed for a picker", 1, nav.depth)
+        assertEquals("picker menus stay on the Appearance sub-page", 2, nav.depth)
     }
 
     // --- rows that open a page ------------------------------------------------------------------
@@ -161,13 +173,39 @@ class MeTabTest {
     @Test fun lockScreenLyricsRowPushesSettingsSubpageAndSelectsMode() {
         val picked = mutableListOf<tech.musxi.core.settings.LockScreenLyricsMode>()
         setTab(MeTabActions(onSelectLockScreenLyricsMode = { picked += it }))
-        click("锁屏歌词")
-        assertEquals(listOf(MeRootKey, MeLockScreenLyricsKey), nav.stack.keys)
+        click("歌词与锁屏")
+        assertEquals(listOf(MeRootKey, MeLyricsSettingsKey), nav.stack.keys)
+        compose.onNodeWithText("锁屏歌词").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(MeRootKey, MeLyricsSettingsKey, MeLockScreenLyricsKey), nav.stack.keys)
         click("锁屏歌词页")
         assertEquals(listOf(tech.musxi.core.settings.LockScreenLyricsMode.PAGE), picked)
         compose.onNodeWithContentDescription("返回").performClick()
         compose.waitForIdle()
+        assertEquals(2, nav.depth)
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitForIdle()
         assertEquals(1, nav.depth)
+    }
+
+    @Test fun aboutAndOpenSourceSubpagesNavigateFourLevelsDeepAndPopCleanly() {
+        setTab()
+        click("关于")
+        assertEquals(listOf(MeRootKey, MeAboutKey), nav.stack.keys)
+        compose.onNodeWithText("0.2.0-alpha01").assertExists()
+
+        click("开源致谢")
+        assertEquals(listOf(MeRootKey, MeAboutKey, MeOpenSourceKey), nav.stack.keys)
+        compose.onNodeWithText("Haze").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(MeRootKey, MeAboutKey, MeOpenSourceKey, meOpenSourceDetailKey("haze")), nav.stack.keys)
+        compose.onNodeWithText("许可原文").assertExists()
+
+        repeat(3) {
+            compose.runOnIdle { dispatcher!!.onBackPressed() }
+            compose.waitForIdle()
+        }
+        assertEquals(listOf(MeRootKey), nav.stack.keys)
     }
 
     @Test fun thePlatformPageKeepsTheConnectFlowOfTheOldAccountScreen() {
@@ -217,9 +255,21 @@ class MeTabTest {
                 onSetTransparency = { seen += "glass=$it" },
             ),
         )
-        for (title in listOf(
-            "放不了时自动换到其他平台", "放宽时长匹配", "颜色跟随封面", "显示翻译", "透明效果",
-        )) click(title)
+        click("播放与曲库")
+        click("自动切换音源")
+        click("放宽时长匹配")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitForIdle()
+
+        click("歌词与锁屏")
+        click("颜色跟随封面")
+        click("显示翻译")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitForIdle()
+
+        click("外观与壁纸")
+        click("透明效果")
+
         // The sample: auto-switch, follow cover and glass are on; relaxed duration and translation off.
         assertEquals(
             listOf("auto=false", "relax=true", "cover=false", "translation=true", "glass=false"),
@@ -233,6 +283,7 @@ class MeTabTest {
         var cleared = 0
         setTab(MeTabActions(onClearCache = { cleared++ }))
 
+        click("本地音频与存储")
         compose.onNodeWithText("缓存").performScrollTo()
         click("缓存")
         compose.onNodeWithText("清除缓存？").assertExists()
@@ -268,21 +319,21 @@ class MeTabTest {
         val result = CacheOperationResult(
             measured(0, 12 * MIB, 0), failed = setOf(CacheKind.LYRICS),
         )
-        assertEquals("歌词缓存没能清除，剩余占用 12 MB", cacheClearNotice(result))
+        assertEquals("歌词缓存未能清除，剩余占用 12 MB", cacheClearNotice(result))
     }
 
     @Test fun severalFailuresAreListedInTheOrderOfTheKinds() {
         val result = CacheOperationResult(
             measured(3 * MIB, 0, 5 * MIB), failed = setOf(CacheKind.LIBRARY_PAGES, CacheKind.COVERS),
         )
-        assertEquals("封面、曲库缓存没能清除，剩余占用 8.0 MB", cacheClearNotice(result))
+        assertEquals("封面、曲库缓存未能清除，剩余占用 8.0 MB", cacheClearNotice(result))
     }
 
     @Test fun aTotalThatCannotBeReadIsUnknownNeverZero() {
         // Lyrics could not even be measured, so the three kinds do not add up to a total.
         val usage = CacheUsage(mapOf(CacheKind.COVERS to 0L, CacheKind.LIBRARY_PAGES to 0L))
         val result = CacheOperationResult(usage, failed = setOf(CacheKind.LYRICS))
-        assertEquals("歌词缓存没能清除，剩余占用未知", cacheClearNotice(result))
+        assertEquals("歌词缓存未能清除，剩余占用未知", cacheClearNotice(result))
     }
 
     private fun measured(covers: Long, lyrics: Long, library: Long) = CacheUsage(

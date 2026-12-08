@@ -189,12 +189,12 @@ internal fun reduce(
  * the two that need a different next step, so they must not read as "just try again".
  */
 internal fun errorText(category: String): String = when (category) {
-    "request" -> "搜索词无效，换个关键词试试"
-    "account_unavailable" -> "该平台还没登录，先去「我的」连接"
+    "request" -> "搜索词无效，请更换关键词重试"
+    "account_unavailable" -> "该平台尚未登录，请前往「我的」连接账号"
     "account_changed" -> "账号状态已变化，请重新搜索"
     "expired" -> "登录已过期，需要重新登录"
     "network", "http", "timeout" -> "网络连接异常，请稍后重试"
-    "rate", "limit", "risk" -> "请求太频繁，稍等一会儿再试"
+    "rate", "limit", "risk" -> "请求过于频繁，请稍后重试"
     "permission" -> "当前账号没有搜索权限"
     "protocol", "incomplete", "endpoint", "platform", "identity" -> "平台返回异常，请重试"
     else -> "搜索失败，请重试"

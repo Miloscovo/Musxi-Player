@@ -115,7 +115,7 @@ class LyricsMatchSheetTest {
     @Test fun previewNoteSaysLoadingFailedOrEmpty() {
         val empty = LyricsPreviewUi(qqKey, "", emptyList(), loading = false, bound = false, canBind = false)
         assertEquals("正在取歌词…", lyricsPreviewNote(empty.copy(loading = true), failed = false))
-        assertEquals("没能取到这份歌词", lyricsPreviewNote(empty, failed = true))
+        assertEquals("未能获取该歌词", lyricsPreviewNote(empty, failed = true))
         assertEquals("这个版本没有歌词", lyricsPreviewNote(empty, failed = false))
         assertNull(lyricsPreviewNote(empty.copy(lines = listOf("甲")), failed = false))
     }
@@ -125,9 +125,9 @@ class LyricsMatchSheetTest {
         assertEquals("该平台账号未连接或已过期，请到「我的」重新连接", lyricsMatchErrorText("account_unavailable", true))
         assertEquals("该平台账号未连接或已过期，请到「我的」重新连接", lyricsMatchErrorText("expired", true))
         assertEquals("网络异常，请稍后重试", lyricsMatchErrorText("timeout", true))
-        assertEquals("请求太频繁，稍后再试", lyricsMatchErrorText("rate", true))
-        assertEquals("没能读取或保存匹配结果，请重试", lyricsMatchErrorText("storage", true))
-        assertEquals("没能完成，请重试", lyricsMatchErrorText("something_new", true))
+        assertEquals("请求过于频繁，请稍后重试", lyricsMatchErrorText("rate", true))
+        assertEquals("未能保存歌词匹配结果，请重试", lyricsMatchErrorText("storage", true))
+        assertEquals("操作未能完成，请重试", lyricsMatchErrorText("something_new", true))
     }
 
     @Test fun noOriginalMeansDifferentThingsWithAndWithoutASong() {
@@ -142,7 +142,7 @@ class LyricsMatchSheetTest {
         val mapped = ui(LyricsMatchState(originalKey = original, searching = true, saving = true, error = "limit"))
         assertTrue(mapped.searching)
         assertTrue(mapped.saving)
-        assertEquals("请求太频繁，稍后再试", mapped.error)
+        assertEquals("请求过于频繁，请稍后重试", mapped.error)
         assertEquals(original, mapped.original)
     }
 
@@ -152,7 +152,7 @@ class LyricsMatchSheetTest {
         assertEquals("网络异常，请稍后重试", lyricsMatchNotice(base.copy(error = "网络异常，请稍后重试", searching = true), true))
         assertEquals("正在保存…", lyricsMatchNotice(base.copy(saving = true), true))
         assertEquals("正在搜索…", lyricsMatchNotice(base.copy(searching = true), true))
-        assertEquals("没有找到相关歌曲，换个关键词试试", lyricsMatchNotice(base, searched = true))
+        assertEquals("未找到相关歌曲，请更换关键词重试", lyricsMatchNotice(base, searched = true))
         assertEquals("输入歌名或歌手，点键盘上的搜索", lyricsMatchNotice(base, searched = false))
         val withRows = base.copy(candidates = listOf(LyricsCandidateUi(qqKey, "晴天", "", 0, false)))
         assertNull(lyricsMatchNotice(withRows, searched = true))

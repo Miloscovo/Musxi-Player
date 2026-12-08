@@ -33,6 +33,10 @@ import tech.musxi.player.ui.library.LibraryContent
 import tech.musxi.player.ui.me.meAccountRowOf
 import tech.musxi.player.ui.nav.NavStackState
 import tech.musxi.player.ui.nav.PageStack
+import tech.musxi.player.ui.shell.MeAboutKey
+import tech.musxi.player.ui.shell.MeAppearanceKey
+import tech.musxi.player.ui.shell.MeLyricsSettingsKey
+import tech.musxi.player.ui.shell.MeOpenSourceKey
 import tech.musxi.player.ui.shell.MeRootKey
 import tech.musxi.player.ui.shell.MeTab
 import tech.musxi.player.ui.shell.MeTabActions
@@ -122,7 +126,7 @@ private fun PinnedDock(mini: MiniPlayerUi, tab: ShellTab, page: @Composable (Dp)
  * Where the "我的" tab sheet rests: its page, or a platform's page already pushed onto it. The
  * pickers (深色模式 and the rest) are menus on the page itself, so a test opens them by tapping.
  */
-enum class ShellMePage { ROOT, ACCOUNT }
+enum class ShellMePage { ROOT, ACCOUNT, APPEARANCE, LYRICS, ABOUT, OPEN_SOURCE }
 
 /**
  * The "我的" tab under the real dock: the same [MeTab] the shell draws, on fake data, with the stack
@@ -143,14 +147,16 @@ fun ShellMeSheet(
             val scope = rememberCoroutineScope()
             val holder = rememberSaveableStateHolder()
             val nav = remember(page, platform) {
-                val root = PageStack.of(MeRootKey, maxDepth = 2)
-                NavStackState(
-                    scope, holder,
-                    when (page) {
-                        ShellMePage.ROOT -> root
-                        ShellMePage.ACCOUNT -> root.push(meAccountKey(platform))
-                    },
-                )
+                val root = PageStack.of(MeRootKey, maxDepth = 4)
+                val stack = when (page) {
+                    ShellMePage.ROOT -> root
+                    ShellMePage.ACCOUNT -> root.push(meAccountKey(platform))
+                    ShellMePage.APPEARANCE -> root.push(MeAppearanceKey)
+                    ShellMePage.LYRICS -> root.push(MeLyricsSettingsKey)
+                    ShellMePage.ABOUT -> root.push(MeAboutKey)
+                    ShellMePage.OPEN_SOURCE -> root.push(MeAboutKey).push(MeOpenSourceKey)
+                }
+                NavStackState(scope, holder, stack)
             }
             PinnedDock(mini, ShellTab.ME) { inset ->
                 SampleAvatars { MeTab(

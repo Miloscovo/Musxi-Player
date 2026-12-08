@@ -195,8 +195,8 @@ internal fun coverSaveNotice(result: Result<Unit>): String? = when {
     result.isSuccess -> "已更换封面"
     else -> when (result.localError()) {
         tech.musxi.core.localaudio.LocalAudioError.PERMISSION_REQUIRED -> "没有读取这张图片的权限，请重新选择"
-        tech.musxi.core.localaudio.LocalAudioError.READ_FAILED -> "这张图片读不出来或太大，请换一张"
-        tech.musxi.core.localaudio.LocalAudioError.INVALID_TARGET -> "取景范围太小，请缩小一些再试"
+        tech.musxi.core.localaudio.LocalAudioError.READ_FAILED -> "无法读取该图片或尺寸过大，请重新选择"
+        tech.musxi.core.localaudio.LocalAudioError.INVALID_TARGET -> "取景范围过小，请调整后重试"
         // A newer choice or a restore took over; it reports for itself.
         tech.musxi.core.localaudio.LocalAudioError.STALE_STATE -> null
         else -> localErrorText(result.localError())
@@ -451,7 +451,7 @@ private fun Actions(
  * Runs off the main thread.
  */
 internal fun loadCropPreview(context: Context, uri: Uri): CropPreview {
-    val unreadable = CropPreview.Failed("这张图片读不出来，请换一张")
+    val unreadable = CropPreview.Failed("无法读取该图片，请重新选择")
     return try {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -462,7 +462,7 @@ internal fun loadCropPreview(context: Context, uri: Uri): CropPreview {
         val height = bounds.outHeight
         if (width <= 0 || height <= 0) return unreadable
         if (!LocalArtworkImages.pickedSizeAccepted(width, height)) {
-            return CropPreview.Failed("图片太大，请换一张不超过 3200 万像素的")
+            return CropPreview.Failed("图片尺寸过大，请选择不超过 3200 万像素的图片")
         }
         val orientation = try {
             resolver.openInputStream(uri)?.use {

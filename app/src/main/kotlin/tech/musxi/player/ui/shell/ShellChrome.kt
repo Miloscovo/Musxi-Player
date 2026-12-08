@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,7 @@ import tech.musxi.player.ui.components.GlassHost
 import tech.musxi.player.ui.components.GlassLayer
 import tech.musxi.player.ui.components.LocalDialogOverlay
 import tech.musxi.player.ui.components.LocalMenuOverlay
+import tech.musxi.player.ui.components.LocalShimmerPaused
 import tech.musxi.player.ui.components.MenuOverlayLayer
 import tech.musxi.player.ui.components.MenuOverlayState
 import tech.musxi.player.ui.components.readableWidth
@@ -180,6 +182,7 @@ internal fun ShellOverlayLayout(
             LocalDialogOverlay provides dialogOverlay,
             LocalSelectionBarOverlay provides localSelectionOverlay,
             LocalScrollChrome provides scrollChrome,
+            LocalShimmerPaused provides playerProgress.covering,
         ) {
             Box(
                 Modifier.fillMaxWidth().fillMaxSize()
@@ -193,15 +196,18 @@ internal fun ShellOverlayLayout(
     }
 
     val chrome: @Composable BoxScope.() -> Unit = {
+        val chromeHidden = playerProgress.covering
+        val chromeSemantics = if (chromeHidden) Modifier.clearAndSetSemantics { } else Modifier
         ShellTopBar(
             scrollChrome,
-            Modifier.align(Alignment.TopCenter).fadesWithPlayer(playerProgress),
+            Modifier.align(Alignment.TopCenter).then(chromeSemantics).fadesWithPlayer(playerProgress),
         )
         CompositionLocalProvider(LocalNowPlayingAccent provides nowPlaying) {
             if (!dockHidden) Column(
                 Modifier.align(Alignment.BottomCenter).readableWidth()
                     .padding(horizontal = Space.page)
                     .windowInsetsPadding(WindowInsets.navigationBars)
+                    .then(chromeSemantics)
                     .swipeSwitch(swipe, tabsOnly = true)
                     .onSizeChanged { dockHeightNow.intValue = it.height }
                     .fadesWithPlayer(playerProgress),
@@ -232,6 +238,7 @@ internal fun ShellOverlayLayout(
                             .readableWidth()
                             .padding(horizontal = Space.page)
                             .windowInsetsPadding(WindowInsets.navigationBars)
+                            .then(chromeSemantics)
                             .onSizeChanged { dockHeightNow.intValue = it.height }
                             .fadesWithPlayer(playerProgress),
                     ) {

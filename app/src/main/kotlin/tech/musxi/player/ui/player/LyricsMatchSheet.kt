@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -60,6 +61,7 @@ import tech.musxi.player.ui.components.SheetDetent
 import tech.musxi.player.ui.model.formatDuration
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.displayName
+import tech.musxi.player.ui.theme.isDarkSurface
 import tech.musxi.player.ui.theme.tabular
 
 /** One search result. [key] is what preview and bind act on; it is never shown. */
@@ -162,9 +164,9 @@ internal fun lyricsMatchErrorText(code: String?, hasOriginal: Boolean): String? 
     "account_unavailable", "account_changed", "expired", "permission" ->
         "该平台账号未连接或已过期，请到「我的」重新连接"
     "network", "http", "timeout", "unavailable" -> "网络异常，请稍后重试"
-    "rate", "risk", "limit" -> "请求太频繁，稍后再试"
-    "storage" -> "没能读取或保存匹配结果，请重试"
-    else -> "没能完成，请重试"
+    "rate", "risk", "limit" -> "请求过于频繁，请稍后重试"
+    "storage" -> "未能保存歌词匹配结果，请重试"
+    else -> "操作未能完成，请重试"
 }
 
 internal fun lyricsSubtitleOf(title: String, artist: String): String = when {
@@ -198,7 +200,7 @@ internal fun lyricsMatchNotice(ui: LyricsMatchUi, searched: Boolean): String? = 
     ui.error != null -> ui.error
     ui.saving -> "正在保存…"
     ui.searching -> "正在搜索…"
-    ui.candidates.isEmpty() && searched -> "没有找到相关歌曲，换个关键词试试"
+    ui.candidates.isEmpty() && searched -> "未找到相关歌曲，请更换关键词重试"
     ui.candidates.isEmpty() -> "输入歌名或歌手，点键盘上的搜索"
     else -> null
 }
@@ -207,7 +209,7 @@ internal fun lyricsMatchNotice(ui: LyricsMatchUi, searched: Boolean): String? = 
 internal fun lyricsPreviewNote(preview: LyricsPreviewUi, failed: Boolean): String? = when {
     preview.lines.isNotEmpty() -> null
     preview.loading -> "正在取歌词…"
-    failed -> "没能取到这份歌词"
+    failed -> "未能获取该歌词"
     else -> "这个版本没有歌词"
 }
 
@@ -259,6 +261,10 @@ fun LyricsMatchSheetOverlay(
  * Standalone lyrics match sheet content (kept for direct design previews and tests). For live app
  * presentation over the player, prefer [LyricsMatchSheetOverlay].
  */
+private val MatchSheetShape = ContinuousRoundedShape(topStart = 28.dp, topEnd = 28.dp)
+private val MatchRowShape = ContinuousRoundedShape(14.dp)
+private val MatchPreviewShape = ContinuousRoundedShape(16.dp)
+
 @Composable
 fun LyricsMatchSheet(
     ui: LyricsMatchUi,
@@ -273,8 +279,8 @@ fun LyricsMatchSheet(
     Column(
         modifier.fillMaxWidth()
             .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(cs.surfaceContainerHigh),
+            .clip(MatchSheetShape)
+            .background(if (cs.background.isDarkSurface()) cs.surfaceContainerHigh else Color.White),
     ) {
         Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
             Box(
@@ -501,7 +507,7 @@ private fun CandidateRow(candidate: LyricsCandidateUi, selected: Boolean, onClic
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MatchRowShape)
             .background(if (selected) cs.onSurface.copy(alpha = 0.06f) else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -550,7 +556,7 @@ private fun PreviewCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        modifier.fillMaxWidth().clip(MatchPreviewShape)
             .background(cs.onSurface.copy(alpha = 0.04f)).padding(14.dp),
     ) {
         if (heading != null) {

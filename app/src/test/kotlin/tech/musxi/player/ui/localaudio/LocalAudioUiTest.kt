@@ -150,7 +150,7 @@ class LocalAudioUiTest {
         val card = index.folderUi(sleep)
         assertEquals(3, card.count)
         assertEquals("上次：第 2 条 · 1:01 · 共 3 条", card.subtitle)
-        assertEquals("还没有音频", index.folderUi(empty).subtitle)
+        assertEquals("暂无音频", index.folderUi(empty).subtitle)
         assertEquals("第 2 条 · 1:01", resumeLine(index.resumePoint(sleep.id), 3))
     }
 
@@ -250,17 +250,17 @@ class LocalAudioUiTest {
     }
 
     @Test fun aClashIsNotCalledALimit() {
-        assertEquals("已有任务在进行，请稍后再试", localErrorText(LocalAudioError.LIMIT_REACHED, busy = true))
+        assertEquals("已有任务在进行，请稍后重试", localErrorText(LocalAudioError.LIMIT_REACHED, busy = true))
         assertEquals("超出数量上限，每次最多 500 个", localErrorText(LocalAudioError.LIMIT_REACHED))
         // A caller that knows which ceiling it hit names it; a clash still wins.
         assertEquals("本地库数量已达上限", localErrorText(LocalAudioError.LIMIT_REACHED, limitText = "本地库数量已达上限"))
-        assertEquals("已有任务在进行，请稍后再试",
+        assertEquals("已有任务在进行，请稍后重试",
             localErrorText(LocalAudioError.LIMIT_REACHED, busy = true, limitText = "本地库数量已达上限"))
     }
 
     @Test fun aChangedSelectionIsNotCalledStale() {
         assertEquals("部分音频已不在此处，请重新选择", organizeFailureText(Result.failure<Unit>(SelectionChanged()), busy = false))
-        assertEquals("列表刚刚更新，请再试一次",
+        assertEquals("列表刚刚更新，请重试",
             organizeFailureText(Result.failure<Unit>(tech.musxi.core.localaudio.LocalAudioFailure(LocalAudioError.STALE_STATE)), busy = false))
     }
 

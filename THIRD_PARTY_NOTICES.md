@@ -1,5 +1,13 @@
 # Musxi Android 许可与来源
 
+2026-12-07 跨端扫码登录引入纯开源扫码栈 [AndroidX CameraX 1.4.2](https://developer.android.com/jetpack/androidx/releases/camera)（`camera-core`、`camera-camera2`、`camera-lifecycle`、`camera-view`，Android Open Source Project，Apache-2.0）与 [ZXing Core 3.5.3](https://github.com/zxing/zxing)（`com.google.zxing:core:3.5.3`，ZXing Authors，Apache-2.0），零 GMS / ML Kit，支持相机预览与相册选图解码；`:accounts` 端到端配对加密复用已有 `org.whispersystems:curve25519-java:0.5.0`（GPLv3）。CameraX 与 ZXing 共用随包的 [Apache-2.0 正文](app/src/main/assets/licenses/AndroidX-Apache-2.0.txt)，curve25519-java 保留随包的 [GPLv3 正文](platform-netease/src/main/assets/licenses/curve25519-java-GPL-3.0.txt)。应用内「我的 → 关于 → 开源致谢」提供各自的来源与许可入口。
+
+2026-12-08 v0.3.2 发版许可核对：CameraX `camera-core:1.4.2` 的 Maven POM 另声明 libyuv 的 BSD 许可（其 JNI 图像处理库随包）。补充 The LibYuv Project Authors, Copyright 2011，BSD-3-Clause，原版许可全文见 [libyuv-BSD-3-Clause.txt](app/src/main/assets/licenses/libyuv-BSD-3-Clause.txt)，来源为 [libyuv LICENSE](https://chromium.googlesource.com/libyuv/libyuv/+/refs/heads/main/LICENSE)；应用内 CameraX 条目同时展示该许可与 Apache-2.0。
+
+2026-12-05 前端连续圆角显式声明 [Shapes 1.2.0](https://github.com/Kyant0/Shapes)（`io.github.kyant0:shapes:1.2.0`，Kyant，Apache-2.0，Java 11 字节码，与现有 `backdrop:2.0.0-alpha03` 共享同一产物，零新增包体积，通过 `ContinuousRoundedShape` 接入 G2 连续曲率圆角与 `MusxiShapes`；原计划的 `capsule:2.1.x` 编译目标为 Java 21，与 JDK 17 宿主单测不兼容）；许可正文复用 `app/src/main/assets/licenses/AndroidX-Apache-2.0.txt`。
+
+2026-12-05 状态栏歌词引入 [Lyricon Provider / Model 0.1.70](https://repo.maven.apache.org/maven2/io/github/proify/lyricon/provider/0.1.70/)（Copyright 2026 Proify, Tomakino，Apache-2.0），通过系统侧桥接发布已授权开启的当前歌词。随包声明及全文见 [Lyricon-Apache-2.0.txt](app/src/main/assets/licenses/Lyricon-Apache-2.0.txt)。其传递依赖 AndroidX Core/AppCompat、Kotlin Parcelize 与 kotlinx.serialization 采用 Apache-2.0；沿用现有 AndroidX / Kotlin 许可文本。未打包 Lyricon 接收端、LSPosed 或 SuperLyricApi。
+
 2026-11-24 网易云歌曲取流适配 [api-enhanced `23d9e9d7ee5dfeccfc3b15916ccd9da1f76d3ea4`](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/tree/23d9e9d7ee5dfeccfc3b15916ccd9da1f76d3ea4) 的 `module/song_url_v1.js`、`module/register_xeapikey.js`、`util/xeapiKey.js`、`util/crypto.js` 和 `util/request.js`（MIT）。仅取流增加手机直连 XEAPI、公钥响应签名校验及有界解密；其余接口沿用原固定来源。新增 `org.whispersystems:curve25519-java:0.5.0`（Whisper Systems，GPLv3）纯 Java X25519 实现，以兼容 Android 8 及以上；与本项目 GPL-3.0-or-later 许可兼容，完整许可随包保留于 [curve25519-java-GPL-3.0.txt](platform-netease/src/main/assets/licenses/curve25519-java-GPL-3.0.txt)。不注册全局加密提供者，不打包官方登录 SDK。
 
 2026-11-13 发布后CI检查将自动换源的时间测试改为协程虚拟时钟，新增 `kotlinx-coroutines-test:1.10.2`（JetBrains，Apache-2.0）作为 playback 的 `testImplementation`，与既有 coroutines 版本一致。仅供宿主测试，不进入产品APK；许可全文沿用 `app/src/main/assets/licenses/` 中既有 Kotlin/coroutines 声明。
@@ -21,8 +29,9 @@
 | Kotlin 2.3.21、coroutines 1.10.2 | JetBrains，Apache-2.0 | app/src/main/assets/licenses/ |
 | AndroidX / Media3 1.8.0 | Android Open Source Project，Apache-2.0 | app/src/main/assets/licenses/AndroidX-Apache-2.0.txt |
 | Coil 3 3.3.0（io.coil-kt.coil3:coil-compose / coil-network-okhttp，封面图片加载；会引入 OkHttp 与 Okio，均为 Apache-2.0） | Coil Contributors，Apache-2.0 | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt；OkHttp、Okio 同为 Apache-2.0，沿用同一文本 |
-| Haze 1.6.10（dev.chrisbanes.haze:haze，用于浮卡、菜单、Sheet 等控件层的液态玻璃材质，见 ui/components/Glass.kt；不支持实时模糊时退回实色） | Chris Banes，Apache-2.0 |
-| Backdrop 2.0.0-alpha03（io.github.kyant0:backdrop，Android 13 及以上为同一玻璃材质加折射，见 ui/components/Glass.kt） | Kyant，Apache-2.0 | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt |
+| Haze 1.6.10（dev.chrisbanes.haze:haze，用于浮卡、菜单、Sheet 等控件层的液态玻璃材质，见 ui/components/Glass.kt；不支持实时模糊时退回实色） | Chris Banes，Apache-2.0 | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt |
+| Backdrop 2.0.0-alpha03（io.github.kyant0:backdrop，Android 13 及以上为同一玻璃材质加折射，见 ui/components/Glass.kt） | Kyant，Apache-2.0 | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt |
+| Shapes 1.2.0（io.github.kyant0:shapes，G2 连续曲率圆角形状，与 Backdrop 共享同一依赖，见 ui/theme/ContinuousShape.kt 与 Theme.kt） | Kyant，Apache-2.0 | 许可文本复用 app/src/main/assets/licenses/AndroidX-Apache-2.0.txt |
 | Guava 33.3.1-android / failureaccess 1.0.2 | Google / Guava Authors，Apache-2.0 | app/src/main/assets/licenses/Guava-LICENSE.txt、Guava-NOTICE.txt |
 | Gradle 8.13 wrapper | Gradle，Apache-2.0，构建工具 | wrapper 原文件头、app/src/main/assets/licenses/Gradle-Apache-2.0.txt |
 | JUnit 4.13.2 / Hamcrest 1.3 / JSON-java 20240303 | EPL-1.0 / BSD / Public Domain，仅宿主测试 | test-licenses/ |

@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -164,7 +164,7 @@ internal fun LocalCueImportDialog(
     val dark = cs.background.isDarkSurface()
     val preview = previewState.preview
     val cardBg = cs.onSurface.copy(alpha = if (dark) 0.08f else 0.045f)
-    val tileShape = RoundedCornerShape(12.dp)
+    val tileShape = CueTileShape
     val title = preview?.title?.takeIf { it.isNotBlank() } ?: "导入 CUE 分轨"
     val canCommit = canCommitCuePreview(previewState) && !importing
     val canEdit = visible && !importing
@@ -280,6 +280,9 @@ internal fun LocalCueImportDialog(
     )
 }
 
+private val CueTileShape = ContinuousRoundedShape(12.dp)
+private val CueCandidateShape = ContinuousRoundedShape(10.dp)
+
 @Composable
 private fun CueStepPill(
     label: String,
@@ -295,7 +298,7 @@ private fun CueStepPill(
     Box(
         modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(CueTileShape)
             .background(bg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -316,7 +319,7 @@ private fun CuePreviewBody(
     preview: CueImportPreview,
     hasAudioSelection: Boolean,
     cardBg: androidx.compose.ui.graphics.Color,
-    tileShape: RoundedCornerShape,
+    tileShape: ContinuousRoundedShape,
     enabled: Boolean,
     onPickAudio: () -> Unit,
     onBindFile: (Int, Int) -> Unit,
@@ -344,7 +347,7 @@ private fun CuePreviewBody(
             Modifier.fillMaxWidth().clip(tileShape).background(cs.primaryContainer.copy(alpha = 0.45f)).padding(10.dp),
         ) {
             Text(
-                "第 2 步：请点击上方「选择 FLAC 文件」或下方条目，选择同目录对应的整轨 FLAC 文件",
+                "第 2 步：点击上方「选择 FLAC 文件」或下方列表，选择同目录对应的整轨 FLAC 文件",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onPrimaryContainer,
             )
@@ -418,7 +421,7 @@ private fun CueFileAssociationBlock(
     hasAudioSelection: Boolean,
     candidates: List<CueAudioCandidate>,
     cardBg: androidx.compose.ui.graphics.Color,
-    tileShape: RoundedCornerShape,
+    tileShape: ContinuousRoundedShape,
     enabled: Boolean,
     onPickAudio: () -> Unit,
     onSelectCandidate: (Int) -> Unit,
@@ -467,10 +470,10 @@ private fun CueFileAssociationBlock(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CueCandidateShape)
                         .background(if (chosen) cs.primary.copy(alpha = 0.14f) else cs.surface.copy(alpha = 0.45f))
                         .then(
-                            if (chosen) Modifier.border(1.dp, cs.primary, RoundedCornerShape(10.dp)) else Modifier,
+                            if (chosen) Modifier.border(1.dp, cs.primary, CueCandidateShape) else Modifier,
                         )
                         .clickable(enabled = enabled && usable, role = Role.Button) {
                             onSelectCandidate(candidate.index)

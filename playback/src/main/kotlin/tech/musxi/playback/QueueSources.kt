@@ -19,6 +19,9 @@ interface PlaybackHost {
     /** Already-fetched, identity-fenced lyrics; the service owns the playback clock and timers. */
     val mediaCardLyrics: Flow<MediaCardLyricsState>
         get() = kotlinx.coroutines.flow.flowOf(MediaCardLyricsState())
+    val statusBarLyricsInput: Flow<StatusBarLyricsInput>
+        get() = kotlinx.coroutines.flow.flowOf(StatusBarLyricsInput())
+    val statusBarLyricsBridge: StatusBarLyricsBridge? get() = null
     val localAudioPlayback: LocalAudioPlaybackHost? get() = null
     /** Application-owned local DSF capability. Other hosts stay disabled unless explicitly enabled. */
     val dsfPlaybackEnabled: Boolean get() = experimentalDsfDecoding

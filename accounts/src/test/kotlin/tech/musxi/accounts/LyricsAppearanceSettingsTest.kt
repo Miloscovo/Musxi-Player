@@ -21,6 +21,18 @@ class LyricsAppearanceSettingsTest {
     private val preferences get() = context.getSharedPreferences("lyrics-appearance-test", Context.MODE_PRIVATE)
     private fun repository() = AppSettingsRepository(context, "lyrics-appearance-test", "lyrics-legacy-test")
 
+    @Test fun statusBarLyricsIsOffForWrongStoredTypeAndSurvivesChangingLockScreenMode() {
+        preferences.edit().putBoolean(Format.STATUS_BAR_LYRICS_ENABLED, true)
+            .putString(Format.MEDIA_CARD_LYRICS, "true").commit()
+        val repo = repository()
+        assertEquals(false, repo.settings.value.statusBarLyricsEnabled)
+        assertEquals(LockScreenLyricsMode.CARD, repo.setStatusBarLyricsEnabled(true).effectiveLockScreenLyricsMode)
+        repo.setLockScreenLyricsMode(LockScreenLyricsMode.PAGE)
+        assertEquals(true, repository().settings.value.statusBarLyricsEnabled)
+        assertEquals(LockScreenLyricsMode.PAGE, repo.setStatusBarLyricsEnabled(false).effectiveLockScreenLyricsMode)
+        assertEquals(false, repository().settings.value.statusBarLyricsEnabled)
+    }
+
     @Test
     fun settersWriteAndReloadAllFivePreferencesWithoutChangingPageMode() {
         preferences.edit().putString(Format.LOCK_SCREEN_LYRICS_MODE, "PAGE").commit()

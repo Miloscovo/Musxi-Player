@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +40,8 @@ import tech.musxi.core.settings.AppSettings
 import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
 import tech.musxi.core.settings.LyricsAlignment
+import tech.musxi.playback.StatusBarLyricsConnection
+import tech.musxi.playback.StatusBarLyricsStatus
 import tech.musxi.player.design.DesignTestApplication
 import tech.musxi.player.lockscreen.LockScreenLyricsEnvironment
 import tech.musxi.player.lockscreen.LockScreenLyricsPhase
@@ -69,6 +72,13 @@ class LyricsSettingsUiTest {
         compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
             .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
         return results.first().layoutInput.style.fontWeight
+    }
+
+    private fun textAlignOfTag(tag: String): TextAlign {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+        return results.first().layoutInput.style.textAlign
     }
 
     // --- pure mapping and labels ----------------------------------------------------------------
@@ -106,6 +116,31 @@ class LyricsSettingsUiTest {
         assertEquals(300, custom.lyrics.translationFontWeight)
         assertTrue(custom.lyrics.inactiveBlur)
         assertEquals(LockScreenLyricsLayout.TOP_HEADER_STAGE, custom.lyrics.lockScreenLyricsLayout)
+    }
+
+    @Test fun statusBarLyricsMappingAndSubtitlesCoverEveryConnectionState() {
+        val disabled = statusBarLyricsSubtitle(false, StatusBarLyricsStatus(connection = StatusBarLyricsConnection.CONNECTED))
+        assertTrue(disabled.contains("Lyricon"))
+
+        val byState = StatusBarLyricsConnection.entries.associateWith { conn ->
+            statusBarLyricsSubtitle(true, StatusBarLyricsStatus(connection = conn))
+        }
+        assertTrue(byState[StatusBarLyricsConnection.UNSUPPORTED]!!.contains("Android 9"))
+        assertTrue(byState[StatusBarLyricsConnection.CONNECTING]!!.contains("正在连接"))
+        assertTrue(byState[StatusBarLyricsConnection.CONNECTED]!!.contains("握手"))
+        assertTrue(byState[StatusBarLyricsConnection.NOT_CONNECTED]!!.contains("不影响正常播放"))
+        assertTrue(byState[StatusBarLyricsConnection.UNAVAILABLE]!!.contains("暂不可用"))
+        assertTrue(byState[StatusBarLyricsConnection.IDLE]!!.contains("连接 Lyricon 后"))
+
+        val mapped = meUiOf(
+            accounts = emptyList(),
+            settings = AppSettings(statusBarLyricsEnabled = true),
+            accent = Accent.MIST,
+            cache = CacheMaintenanceState(),
+            statusBarLyricsStatus = StatusBarLyricsStatus(connection = StatusBarLyricsConnection.CONNECTED),
+        )
+        assertTrue(mapped.lyrics.statusBarLyricsEnabled)
+        assertEquals(StatusBarLyricsConnection.CONNECTED, mapped.lyrics.statusBarLyricsStatus.connection)
     }
 
     // --- MeWeightSliderRow ----------------------------------------------------------------------
@@ -162,9 +197,9 @@ class LyricsSettingsUiTest {
         assertEquals(FontWeight(900), fontWeightOfTag("weight-test-sample"))
     }
 
-    // --- MeScreen integration -------------------------------------------------------------------
+    // --- MeLyricsSettingsPage integration + live preview ----------------------------------------
 
-    @Test fun meScreenLyricsAlignmentPickerAndInactiveBlurSwitchAndWeightSlidersWork() {
+    @Test fun meLyricsSettingsPagePreviewAndControlsWorkTogether() {
         var ui by mutableStateOf(meSampleUi())
         val alignments = mutableListOf<LyricsAlignment>()
         val mainWeights = mutableListOf<Int>()
@@ -173,9 +208,12 @@ class LyricsSettingsUiTest {
 
         compose.setContent {
             MusxiTheme {
-                MeScreen(
-                    ui = ui,
+                MeLyricsSettingsPage(
+                    lyrics = ui.lyrics,
                     actions = MeActions(
+                        onSetShowTranslation = {
+                            ui = ui.copy(lyrics = ui.lyrics.copy(showTranslation = it))
+                        },
                         onSelectLyricsAlignment = {
                             alignments += it
                             ui = ui.copy(lyrics = ui.lyrics.copy(alignment = it))
@@ -193,10 +231,23 @@ class LyricsSettingsUiTest {
                             ui = ui.copy(lyrics = ui.lyrics.copy(inactiveBlur = it))
                         },
                     ),
+                    onBack = {},
                 )
             }
         }
         compose.waitForIdle()
+
+        // Preview reflects initial state (translation hidden in meSampleUi, centered, 500 -> active 600).
+        compose.onNodeWithTag(MeLyricsPreviewTag).assertExists()
+        compose.onNodeWithTag(MeLyricsPreviewActiveTag).assertExists()
+        compose.onNodeWithTag(MeLyricsPreviewTranslationTag).assertDoesNotExist()
+        assertEquals(FontWeight(600), fontWeightOfTag(MeLyricsPreviewActiveTag))
+
+        // Toggling showTranslation reveals translation line in the live preview card.
+        compose.onNodeWithText("显示翻译").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(MeLyricsPreviewTranslationTag).assertExists()
+        assertEquals(FontWeight(400), fontWeightOfTag(MeLyricsPreviewTranslationTag))
 
         // Alignment picker row
         compose.onNodeWithText("歌词对齐").assertExists()
@@ -210,8 +261,9 @@ class LyricsSettingsUiTest {
         compose.onAllNodes(isPopup()).assertCountEquals(0)
         assertEquals(listOf(LyricsAlignment.START), alignments)
         compose.onNodeWithText("左对齐").assertExists()
+        assertEquals(TextAlign.Start, textAlignOfTag(MeLyricsPreviewActiveTag))
 
-        // Weight sliders on MeScreen
+        // Weight sliders update both callbacks and live preview card typography.
         compose.onNodeWithText("主文字重").assertExists()
         compose.onNodeWithText("译文字重").assertExists()
         compose.onNodeWithText("翻译示例").assertExists()
@@ -222,6 +274,8 @@ class LyricsSettingsUiTest {
         compose.waitForIdle()
         assertEquals(listOf(800), mainWeights)
         assertEquals(listOf(300), translationWeights)
+        assertEquals(FontWeight(900), fontWeightOfTag(MeLyricsPreviewActiveTag))
+        assertEquals(FontWeight(300), fontWeightOfTag(MeLyricsPreviewTranslationTag))
 
         // Inactive blur switch
         val blurRow = compose.onNodeWithText("非当前行轻度模糊")
@@ -299,9 +353,10 @@ class LyricsSettingsUiTest {
         val translationWeights = mutableListOf<Int>()
         val blurs = mutableListOf<Boolean>()
         val layouts = mutableListOf<LockScreenLyricsLayout>()
+        val statusBarToggles = mutableListOf<Boolean>()
 
         compose.setContent {
-            val nav = rememberNavStackState("me", maxDepth = 2)
+            val nav = rememberNavStackState("me", maxDepth = 4)
             MusxiTheme {
                 MeTab(
                     nav = nav,
@@ -314,6 +369,7 @@ class LyricsSettingsUiTest {
                         onSetLyricsTranslationFontWeight = { translationWeights += it },
                         onSetLyricsInactiveBlur = { blurs += it },
                         onSelectLockScreenLyricsLayout = { layouts += it },
+                        onSetStatusBarLyricsEnabled = { statusBarToggles += it },
                     ),
                     accountActions = AccountPageActions(),
                     appVersion = "0.2.0-alpha01",
@@ -328,6 +384,8 @@ class LyricsSettingsUiTest {
         }
         compose.waitForIdle()
 
+        compose.onNodeWithText("歌词与锁屏").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("歌词对齐").performClick()
         compose.waitForIdle()
         compose.onNode(hasText("左对齐") and hasAnyAncestor(isPopup())).performClick()
@@ -336,12 +394,14 @@ class LyricsSettingsUiTest {
         compose.onNodeWithTag("me-lyrics-translation-weight-slider")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(200f) }
         compose.onNodeWithText("非当前行轻度模糊").performClick()
+        compose.onNodeWithText("状态栏 / 灵动岛歌词").performScrollTo().performClick()
         compose.waitForIdle()
 
         assertEquals(listOf(LyricsAlignment.START), alignments)
         assertEquals(listOf(600), mainWeights)
         assertEquals(listOf(200), translationWeights)
         assertEquals(listOf(true), blurs)
+        assertEquals(listOf(true), statusBarToggles)
 
         ui = ui.copy(
             lyrics = ui.lyrics.copy(
@@ -350,7 +410,7 @@ class LyricsSettingsUiTest {
             ),
         )
         compose.waitForIdle()
-        compose.onNodeWithText("锁屏歌词").performClick()
+        compose.onNodeWithText("锁屏歌词").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("信息上收 · 大歌词舞台").performScrollTo().performClick()
         compose.waitForIdle()

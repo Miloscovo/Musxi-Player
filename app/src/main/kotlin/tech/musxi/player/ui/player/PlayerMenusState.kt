@@ -30,6 +30,26 @@ internal class PlayerMenusState(
     var showMore by mutableStateOf(false)
     var showSongInfo by mutableStateOf(false)
     var showLyricsMatch by mutableStateOf(false)
+    var showLyricsShare by mutableStateOf(false)
+    var shareInitialLineIndex by mutableStateOf<Int?>(null)
+    var lyricsShareInput by mutableStateOf<LyricsShareSheetInput?>(null)
+        private set
+
+    fun openLyricsShare(initialLineIndex: Int? = null) {
+        shareInitialLineIndex = initialLineIndex
+        showLyricsShare = true
+    }
+
+    fun openLyricsShare(input: LyricsShareSheetInput) {
+        lyricsShareInput = input
+        openLyricsShare(input.initialSelectedIndex)
+    }
+
+    fun dismissLyricsShare() {
+        showLyricsShare = false
+        lyricsShareInput = null
+        shareInitialLineIndex = null
+    }
 
     var qualityLoading by mutableStateOf(false)
     var qualityOptions by mutableStateOf<QualityOptions?>(null)
@@ -40,6 +60,7 @@ internal class PlayerMenusState(
         showBookmarks = false
         showSongInfo = false
         showLyricsMatch = false
+        dismissLyricsShare()
         showPlayMode = false
         showQuality = false
         showOutput = false
@@ -49,6 +70,7 @@ internal class PlayerMenusState(
     fun onLocalPlaybackStarted() {
         showQuality = false
         showLyricsMatch = false
+        dismissLyricsShare()
     }
 
     fun beginQualityLoad() {
@@ -102,6 +124,10 @@ internal class PlayerMenusState(
         }
         showSongInfo -> {
             showSongInfo = false
+            true
+        }
+        showLyricsShare -> {
+            dismissLyricsShare()
             true
         }
         showLyricsMatch -> {

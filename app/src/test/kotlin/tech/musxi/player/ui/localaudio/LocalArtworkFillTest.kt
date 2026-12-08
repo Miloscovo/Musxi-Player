@@ -56,7 +56,7 @@ class LocalArtworkFillTest {
 
         assertFalse(runner.active)
         assertTrue(controller.fillArtworkCalls.isEmpty())
-        assertEquals(listOf("已导入的条目都有封面了"), notices)
+        assertEquals(listOf("已导入的本地音频均已有封面"), notices)
     }
 
     @Test
@@ -94,7 +94,7 @@ class LocalArtworkFillTest {
             Result.success(listOf(LocalAudioArtworkResult(items[LocalAudioLimits.MAX_BATCH].id, artworkKey = "c".repeat(64)))),
         )
         assertFalse(runner.active)
-        assertEquals(listOf("补到 2 张封面"), notices)
+        assertEquals(listOf("已补取 2 张封面"), notices)
     }
 
     @Test
@@ -118,7 +118,7 @@ class LocalArtworkFillTest {
 
         runner.fillMissing(notices::add)
         assertEquals(listOf(5L, 6L), controller.fillArtworkCalls.map { it.expectedRevision })
-        assertEquals(listOf("没有找到新的封面"), notices)
+        assertEquals(listOf("未找到新的封面"), notices)
 
         // Second consecutive STALE_STATE aborts with retry message.
         notices.clear()
@@ -127,7 +127,7 @@ class LocalArtworkFillTest {
         }
         runner.fillMissing(notices::add)
         assertFalse(runner.active)
-        assertEquals(listOf("补取没能完成，请稍后重试"), notices)
+        assertEquals(listOf("封面补取未能完成，请稍后重试"), notices)
 
         // INVALID_TARGET means auto artwork was turned off.
         notices.clear()

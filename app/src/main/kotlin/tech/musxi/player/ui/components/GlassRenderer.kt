@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 
 /**
  * How glass is drawn, best first (docs/design/interaction-spec.md, section 3). [GlassHost] picks one
@@ -62,7 +63,12 @@ internal fun GlassStyle.refraction(): RefractionSpec = when (this) {
 internal fun fitLens(valuePx: Float, shortSidePx: Float): Float = minOf(valuePx, shortSidePx / 2f)
 
 /**
- * The library's lens and rim light are signed-distance shaders for rounded rectangles and throw for
- * any other shape. Those shapes still get blur and tint, just no bending.
+ * The library's lens and rim light are signed-distance shaders for rounded rectangles
+ * (`CornerBasedShape` / `RoundedRectangularShape`) and throw for other shapes. Both standard
+ * rounded corners and G2 continuous rounded rectangles extend `CornerBasedShape` and are accepted,
+ * while `CutCornerShape` and `RectangleShape` stay blur-and-tint only without bending.
  */
-internal fun Shape.supportsLens(): Boolean = this is RoundedCornerShape || this is AbsoluteRoundedCornerShape
+internal fun Shape.supportsLens(): Boolean =
+    this is RoundedCornerShape ||
+        this is AbsoluteRoundedCornerShape ||
+        this is ContinuousRoundedShape

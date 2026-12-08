@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,7 +74,7 @@ fun Modifier.pressableRow(
         layout(width, placeable.height) { placeable.place(-extra, 0) }
     }
     .then(decoration)
-    .clip(RoundedCornerShape(corner))
+    .clip(ContinuousRoundedShape(corner))
     .then(
         if (onLongClick == null) Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
         else Modifier.combinedClickable(

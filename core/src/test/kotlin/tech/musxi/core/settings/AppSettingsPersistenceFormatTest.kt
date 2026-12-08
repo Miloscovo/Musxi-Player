@@ -5,6 +5,21 @@ import org.junit.Test
 import tech.musxi.core.playback.PreferredAudioQuality
 
 class AppSettingsPersistenceFormatTest {
+    @Test fun statusBarLyricsRoundTripsIndependentlyAndFallsBackOff() {
+        val format = AppSettingsPersistenceFormat
+        val key = format.STATUS_BAR_LYRICS_ENABLED
+        for (mode in LockScreenLyricsMode.entries) {
+            val settings = AppSettings(lockScreenLyricsMode = mode, statusBarLyricsEnabled = true)
+            val saved = format.encode(settings)
+            assertEquals(true, format.decode(saved).statusBarLyricsEnabled)
+            assertEquals(mode, format.decode(saved).effectiveLockScreenLyricsMode)
+            assertEquals(false, format.decode(saved - key).statusBarLyricsEnabled)
+            val damaged = format.decode(saved + (key to "broken"))
+            assertEquals(false, damaged.statusBarLyricsEnabled)
+            assertEquals(mode, damaged.effectiveLockScreenLyricsMode)
+        }
+    }
+
     @Test
     fun defaultsMatchProductPolicy() {
         val settings = AppSettingsPersistenceFormat.decode(emptyMap())

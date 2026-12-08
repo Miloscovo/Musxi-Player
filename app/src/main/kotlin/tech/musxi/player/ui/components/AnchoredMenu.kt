@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -164,7 +164,7 @@ private fun PopupAnchoredMenu(
 
 internal object MenuSpec {
     val Corner = 16.dp
-    val Shape = RoundedCornerShape(Corner)
+    val Shape = ContinuousRoundedShape(Corner)
     val MinWidth = 168.dp
     val MaxWidth = 260.dp
     val VerticalPadding = 4.dp
@@ -274,6 +274,8 @@ fun MenuHeader(title: String, supporting: String? = null) {
  * 20dp lead such as a small cover; it takes the place of [icon] when both are given, and the row
  * keeps the same text start as an icon row.
  */
+private val MenuItemShape = ContinuousRoundedShape(10.dp)
+
 @Composable
 fun MenuItem(
     label: String,
@@ -293,7 +295,7 @@ fun MenuItem(
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
                 .alpha(if (enabled) 1f else 0.38f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MenuItemShape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { this.selected = selected }
                 .padding(horizontal = 12.dp),

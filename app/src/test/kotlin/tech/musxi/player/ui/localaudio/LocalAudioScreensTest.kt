@@ -43,7 +43,7 @@ class LocalAudioScreensTest {
             folder("a", "睡前音声", 12, "上次：第 3 条 · 23:18 · 共 12 条", links = 1),
             folder("b", "三体 有声书", 48, "上次：第 17 条 · 41:05 · 共 48 条"),
             folder("c", "录音", 6, "共 6 条", unavailable = 1),
-            folder("d", "新建文件夹", 0, "还没有音频"),
+            folder("d", "新建文件夹", 0, "暂无音频"),
         ),
         unfiled = 3,
         resume = LocalResumeUi("第三夜 · 雨声与低语", "睡前音声 · 第 3 / 12 条 · 上次听到 23:18", restoring = false),
@@ -102,7 +102,7 @@ class LocalAudioScreensTest {
 
     @Test fun homeEmpty() {
         show { LocalAudioHome(LocalHomeUi(), {}, {}, {}, {}, {}) }
-        compose.onNodeWithText("还没有本地音频").assertExists()
+        compose.onNodeWithText("暂无本地音频").assertExists()
         capture("local_audio_home_empty")
     }
 

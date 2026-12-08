@@ -18,8 +18,8 @@ android {
         applicationId = "tech.musxi.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.3.1"
+        versionCode = 8
+        versionName = "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -105,6 +105,16 @@ dependencies {
     // Refraction for that glass on Android 13+ (AGSL), Apache-2.0. 2.0.0 and later declare minCompileSdk 37,
     // which AGP 8.13.2 rejects; alpha03 is the newest release that builds with compileSdk 36.
     implementation("io.github.kyant0:backdrop:2.0.0-alpha03")
+    // G2 continuous-curvature rounded rectangles (squircle shapes), Apache-2.0, Java 11 bytecode
+    // (shared with backdrop:2.0.0-alpha03; capsule:2.1.x targets Java 21 bytecode which breaks JDK 17 tests).
+    implementation("io.github.kyant0:shapes:1.2.0")
+    // Pure open-source LAN QR scanner stack (CameraX + ZXing Core, Apache-2.0, zero GMS/ML Kit).
+    val cameraxVersion = "1.4.2"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")

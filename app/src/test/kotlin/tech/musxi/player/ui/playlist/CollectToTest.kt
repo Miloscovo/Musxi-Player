@@ -92,7 +92,7 @@ class CollectToTest {
         source.made.removeFirst().second(Result.failure(LibraryPageFailure("invalid_request")))
         assertTrue(editor.state!!.naming)
         assertFalse(editor.state!!.creating)
-        assertEquals("平台不接受这个名称，请换一个", editor.state!!.nameError)
+        assertEquals("平台不支持该名称，请修改后重试", editor.state!!.nameError)
         editor.create("雨天 2")
         source.made.removeFirst().second(Result.failure(LibraryPageFailure("network")))
         assertFalse(editor.state!!.naming)

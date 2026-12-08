@@ -1,7 +1,6 @@
 package tech.musxi.player.ui.theme
 
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -35,11 +34,11 @@ object MusxiColors {
 }
 
 val MusxiShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = ContinuousRoundedShape(6.dp),
+    small = ContinuousRoundedShape(10.dp),
+    medium = ContinuousRoundedShape(14.dp),
+    large = ContinuousRoundedShape(20.dp),
+    extraLarge = ContinuousRoundedShape(28.dp),
 )
 
 @Immutable

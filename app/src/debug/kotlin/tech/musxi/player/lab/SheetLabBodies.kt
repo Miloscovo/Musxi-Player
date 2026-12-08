@@ -140,7 +140,7 @@ private fun PlatformLine(platform: Platform, text: String, dark: Boolean, busy: 
 @Composable
 private fun SearchingBody(song: LabSong, dark: Boolean) {
     Column(Modifier.fillMaxSize()) {
-        SheetHeader("《${song.title}》在酷狗放不了（需要会员）", "正在其他平台找能播的版本")
+        SheetHeader("《${song.title}》在酷狗暂无法播放（需要会员）", "正在其他平台找能播的版本")
         Spacer(Modifier.height(8.dp))
         PlatformLine(Platform.QQ, "QQ音乐 · 正在找", dark, busy = true)
         PlatformLine(Platform.NETEASE, "网易云 · 找到 2 个版本", dark)
@@ -156,7 +156,7 @@ private fun ChooseBody(song: LabSong, dark: Boolean, onPick: (SourceCandidate) -
     val candidates = remember(song) { fakeCandidates(song) }
     val navBottom = navBottomPadding()
     Column(Modifier.fillMaxSize()) {
-        SheetHeader("换个音源", "《${song.title}》· ${song.artist} · ${formatDuration(song.durationMs)}")
+        SheetHeader("切换音源", "《${song.title}》· ${song.artist} · ${formatDuration(song.durationMs)}")
         Spacer(Modifier.height(4.dp))
         LazyColumn(
             Modifier.weight(1f),

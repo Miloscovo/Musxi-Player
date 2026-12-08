@@ -129,9 +129,9 @@ class CoverCropSheetTest {
     }
 
     @Test fun anUnreadablePictureSaysSoAndCannotBeConfirmed() {
-        show(CropPreview.Failed("这张图片读不出来，请换一张"))
+        show(CropPreview.Failed("无法读取该图片，请重新选择"))
         capture("cover-crop-failed")
-        compose.onNodeWithText("这张图片读不出来，请换一张").assertExists()
+        compose.onNodeWithText("无法读取该图片，请重新选择").assertExists()
         compose.onNodeWithTag(CoverCropConfirmTag).performClick()
         assertTrue(confirmed.isEmpty())
     }

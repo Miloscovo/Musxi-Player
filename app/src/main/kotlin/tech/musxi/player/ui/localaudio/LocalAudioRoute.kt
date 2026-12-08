@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,7 +105,7 @@ import tech.musxi.player.ui.theme.Space
  * [localErrorText] or one of the scene-specific sentences below.
  */
 
-private const val NOT_CONNECTED = "播放服务还没准备好，请稍后再试"
+private const val NOT_CONNECTED = "播放服务正在准备，请稍后重试"
 private const val NO_PICKER = "这台手机上没有可用的文件选择器"
 
 /** The library's status line for the 本地音频 segment, for `LibraryContent(localStatus = …)`. */
@@ -775,7 +775,7 @@ fun LocalAudioFolderRoute(
                             // Linking only remembers the folder; the user picked it to get its audio now.
                             controller.refreshDirectory(link.id) { refresh ->
                                 refresh.onSuccess { onNotice("已关联。" + refreshNotice(it.results, it.missingCount, link.mode)) }
-                                    .onFailure { onNotice("已关联，但刷新没有完成：" + localErrorText(refresh.localError(), busyNow())) }
+                                    .onFailure { onNotice("已关联，但刷新未能完成：" + localErrorText(refresh.localError(), busyNow())) }
                             }
                         }.onFailure {
                             onNotice(
@@ -1467,6 +1467,8 @@ private fun ImportMenu(
     }
 }
 
+private val ImportModeRowShape = ContinuousRoundedShape(10.dp)
+
 @Composable
 private fun ImportModeRow(mode: LocalImportMode, onToggle: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -1475,7 +1477,7 @@ private fun ImportModeRow(mode: LocalImportMode, onToggle: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(ImportModeRowShape)
                 .clickable(role = Role.Button, onClickLabel = "切换保存方式", onClick = onToggle)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {

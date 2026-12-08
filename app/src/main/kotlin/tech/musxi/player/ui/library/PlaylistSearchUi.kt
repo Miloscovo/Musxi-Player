@@ -59,7 +59,7 @@ internal fun playlistSearchNote(ui: PlaylistSearchUi): String? = when {
     // Nothing answered yet for this search: say nothing rather than flash a "searching" line that
     // is replaced a quarter of a second later. Later keystrokes keep the previous answer's note.
     ui.answered.isBlank() -> null
-    ui.failed -> "暂时搜不了，请稍后再试"
+    ui.failed -> "暂无法搜索，请稍后重试"
     ui.complete && ui.results.isEmpty() -> "这个歌单里没有找到"
     ui.complete -> "找到 ${ui.results.size} 首"
     ui.results.isEmpty() -> "在已载入的 ${ui.searched} 首里没有找到" + totalSuffix(ui.total)
@@ -72,9 +72,9 @@ private fun totalSuffix(total: Int?): String = if (total != null) "（共 $total
 internal fun playlistFillErrorText(error: String?): String? = when (error) {
     null -> null
     "fill_limit" -> "歌单太长，只能载入前 5000 首"
-    "cache_limit" -> "手机空间不足，没能载入全部"
-    "rate", "risk" -> "请求太频繁，稍后再试"
-    "network", "timeout", "http" -> "网络异常，没能载入全部"
+    "cache_limit" -> "存储空间不足，未能加载全部歌曲"
+    "rate", "risk" -> "请求过于频繁，请稍后重试"
+    "network", "timeout", "http" -> "网络异常，未能加载全部歌曲"
     "account_unavailable", "account_unverified", "account_changed", "expired" -> "账号未连接或已过期"
-    else -> "没能载入全部，请稍后再试"
+    else -> "未能加载全部歌曲，请稍后重试"
 }

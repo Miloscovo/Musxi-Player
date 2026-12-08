@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_playback_label">Musxi 氛围歌词 (4×2)</string>
+    <string name="widget_playback_description">在桌面查看封面、实时歌词与完整播控</string>
+    <string name="widget_compact_label">Musxi 播控条 (4×1)</string>
+    <string name="widget_compact_description">极简桌面单行封面与播控条</string>
+    <string name="widget_square_label">Musxi 唱片封面 (2×2)</string>
+    <string name="widget_square_description">满幅专辑封面与悬浮播放键</string>
+    <string name="widget_idle_title">Musxi</string>
+    <string name="widget_idle_subtitle">点按打开播放器</string>
+    <string name="widget_action_prev">上一首</string>
+    <string name="widget_action_play_pause">播放或暂停</string>
+    <string name="widget_action_play">播放</string>
+    <string name="widget_action_pause">暂停</string>
+    <string name="widget_action_next">下一首</string>
+    <string name="shortcut_resume_short">继续播放</string>
+    <string name="shortcut_resume_long">继续播放当前歌曲</string>
+    <string name="shortcut_search_short">搜索歌曲</string>
+    <string name="shortcut_search_long">跨平台搜索歌曲</string>
+    <string name="shortcut_local_short">本地音频</string>
+    <string name="shortcut_local_long">打开本地音频库</string>
+    <string name="shortcut_scan_pc_short">扫码登录电脑</string>
+    <string name="shortcut_scan_pc_long">扫码登录电脑端 Musxi</string>
+</resources>

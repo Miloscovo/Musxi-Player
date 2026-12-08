@@ -10,7 +10,6 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.SocketTimeoutException;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -22,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import javax.net.ssl.HttpsURLConnection;
+import tech.musxi.core.net.FormEncoding;
 
 /**
  * Direct, device-local login experiment; call on a worker thread.
@@ -368,7 +368,7 @@ public final class KugouApi {
 
     public static String authorizationUrl(String key) {
         if (!validKey(key)) throw new IllegalArgumentException("登录请求标识无效");
-        return "https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=" + encode(key);
+        return "https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=" + FormEncoding.encodeComponent(key);
     }
 
     public static String webSignature(Map<String, String> params) {
@@ -648,17 +648,7 @@ public final class KugouApi {
     }
 
     static String query(Map<String, String> params) {
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, String> entry : params.entrySet()) {
-            if (out.length() > 0) out.append('&');
-            out.append(encode(entry.getKey())).append('=').append(encode(entry.getValue()));
-        }
-        return out.toString();
-    }
-
-    private static String encode(String text) {
-        try { return URLEncoder.encode(text, "UTF-8"); }
-        catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
+        return FormEncoding.encode(params);
     }
 
     private static JSONObject executeHttps(Request request) throws IOException {

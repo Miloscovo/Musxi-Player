@@ -6,6 +6,12 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class LrcParserTest {
+    @Test fun retainsExplicitInterludeWithoutConsumingTranslation() {
+        val original = "[00:01.00]first\n[00:04.00]\n[00:05.00]\n[00:10.00]next\n[00:20.00]"
+        val parsed = LyricsTranslationAligner.parse(original, "[00:01.00]第一句\n[00:10.00]下一句")
+        assertEquals(listOf("first", "", "next"), parsed.lines.map { it.text })
+        assertEquals(listOf("第一句", null, "下一句"), parsed.lines.map { it.translation })
+    }
     @Test
     fun parsesMultipleTimestampsAndPreservesStableOrderAndDuplicates() {
         val parsed = LrcParser.parse(

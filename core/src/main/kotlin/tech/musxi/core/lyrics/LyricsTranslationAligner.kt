@@ -24,9 +24,10 @@ object LyricsTranslationAligner {
         if (translated.lyrics.plainText.isBlank()) return withoutTranslation(parsed)
         if (translated.lyrics.lines.isEmpty()) return failed(parsed, TranslationReason.UNSUPPORTED_FORMAT)
 
-        val originals = parsed.lines.indices.sortedWith(compareBy<Int> { originalTimeline.signedTimes[it] }.thenBy { it })
+        val originals = parsed.lines.indices.filter { parsed.lines[it].text.isNotBlank() }
+            .sortedWith(compareBy<Int> { originalTimeline.signedTimes[it] }.thenBy { it })
         val translations = translated.lyrics.lines.indices.filter {
-            translated.lyrics.lines[it].text.trim() != "//"
+            translated.lyrics.lines[it].text.trim().let { text -> text.isNotEmpty() && text != "//" }
         }.sortedWith(compareBy<Int> { translated.signedTimes[it] }.thenBy { it })
         if (translations.isEmpty()) return withoutTranslation(parsed)
 

@@ -4,16 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -23,6 +27,7 @@ import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DevicesOther
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lyrics
@@ -35,12 +40,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tech.musxi.player.ui.theme.nowPlayingAccent
 import tech.musxi.player.ui.components.AnchoredMenu
 import tech.musxi.player.ui.components.MenuAlign
 import tech.musxi.player.ui.components.MenuChevron
@@ -269,6 +278,8 @@ internal fun MoreMenu(
     onAction: (MoreAction) -> Unit,
     onManagePlaylists: (() -> Unit)? = null,
     onMatchLyrics: (() -> Unit)? = null,
+    /** Opens the lyric share card studio; null hides "分享歌词". */
+    onShareLyrics: (() -> Unit)? = null,
     /** "换个音源": a manual search of the other platforms. Null hides the item. */
     onFindSources: (() -> Unit)? = null,
     /** Flips "到点后播完当前…" on the timer page. The menu stays open: it is a setting, not a choice. */
@@ -356,7 +367,7 @@ internal fun MoreMenu(
             // Also offered while the song plays: the user may want another platform's version.
             if (onFindSources != null) {
                 MenuItem(
-                    label = "换个音源",
+                    label = "切换音源",
                     onClick = {
                         onDismiss()
                         onFindSources()
@@ -372,6 +383,16 @@ internal fun MoreMenu(
                         onMatchLyrics()
                     },
                     icon = Icons.Outlined.Lyrics,
+                )
+            }
+            if (onShareLyrics != null) {
+                MenuItem(
+                    label = "分享歌词",
+                    onClick = {
+                        onDismiss()
+                        onShareLyrics()
+                    },
+                    icon = Icons.Outlined.FormatQuote,
                 )
             }
             MenuItem(
@@ -394,6 +415,8 @@ private data class SongInfoSnapshot(
     val rows: List<Pair<String, String>>,
     val heading: String,
     val format: AudioFormatRows,
+    val activeOutputDevice: String?,
+    val outputInferred: Boolean,
 )
 
 /**
@@ -410,8 +433,13 @@ internal fun SongInfoSheet(
     heading: String = "歌曲信息",
     /** The "音频格式" group under the metadata; empty leaves the group out. */
     format: AudioFormatRows = AudioFormatRows(emptyList()),
+    /** Currently selected system output route (e.g. Bluetooth / Speaker), appended to the signal path. */
+    activeOutputDevice: String? = null,
+    outputInferred: Boolean = false,
 ) {
-    val shown = tech.musxi.player.ui.components.rememberLastNonNull(if (visible) SongInfoSnapshot(title, rows, heading, format) else null)
+    val shown = tech.musxi.player.ui.components.rememberLastNonNull(
+        if (visible) SongInfoSnapshot(title, rows, heading, format, activeOutputDevice, outputInferred) else null,
+    )
     MusxiSheet(visible = visible, onDismiss = onDismiss) {
         val snapshot = shown ?: return@MusxiSheet
         val cs = MaterialTheme.colorScheme
@@ -450,16 +478,22 @@ internal fun SongInfoSheet(
             if (snapshot.rows.isNotEmpty()) {
                 InfoGroup(snapshot.rows, largeFont, labelWidth, dark)
             }
-            // The format facts are their own group: they describe a boundary of the sound, not the
-            // song, and the note under them says which boundary (spec: never a physical format).
-            if (!snapshot.format.isEmpty) {
+            // The format facts are their own signal-path group: they describe the observed audio
+            // chain boundary without inventing physical DAC claims.
+            val pathNodes = buildList {
+                addAll(snapshot.format.rows)
+                snapshot.activeOutputDevice?.takeIf { it.isNotBlank() }?.let {
+                    add((if (snapshot.outputInferred) "可能的输出设备" else "输出路由") to it)
+                }
+            }
+            if (pathNodes.isNotEmpty()) {
                 Text(
-                    "音频格式",
+                    "音频信号链路",
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(top = Space.section, bottom = RowSpec.headingGap),
                 )
-                InfoGroup(snapshot.format.rows, largeFont, labelWidth, dark)
+                SignalPathGroup(nodes = pathNodes, dark = dark)
                 Text(
                     AudioFormatNote,
                     style = MaterialTheme.typography.bodySmall,
@@ -468,6 +502,74 @@ internal fun SongInfoSheet(
                 )
             }
             Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(Space.inner))
+        }
+    }
+}
+
+/** Vertical timeline card connecting each observed stage of the audio signal path. */
+@Composable
+private fun SignalPathGroup(
+    nodes: List<Pair<String, String>>,
+    dark: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    val accent = nowPlayingAccent()
+    val railColor = cs.onSurface.copy(alpha = if (dark) 0.16f else 0.12f)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.onSurface.copy(alpha = if (dark) 0.07f else 0.045f))
+            .padding(horizontal = Space.inner, vertical = Space.sibling),
+    ) {
+        nodes.forEachIndexed { index, (stage, detail) ->
+            val first = index == 0
+            val last = index == nodes.lastIndex
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    Modifier.width(14.dp).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .width(1.5.dp)
+                            .height(8.dp)
+                            .background(if (first) Color.Transparent else railColor),
+                    )
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (first || last) accent else cs.onSurfaceVariant.copy(alpha = 0.65f)),
+                    )
+                    Box(
+                        Modifier
+                            .width(1.5.dp)
+                            .weight(1f)
+                            .background(if (last) Color.Transparent else railColor),
+                    )
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(bottom = if (last) 2.dp else 12.dp),
+                ) {
+                    Text(
+                        stage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = cs.onSurface,
+                    )
+                }
+            }
         }
     }
 }

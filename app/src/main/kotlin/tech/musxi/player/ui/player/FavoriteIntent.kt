@@ -62,7 +62,7 @@ fun favoriteUiOf(state: FavoritesState?, song: SongSummary?, intent: FavoriteInt
  * whenever the state changes or a second has passed.
  */
 fun nextFavoriteStep(state: FavoritesState, intent: FavoriteIntent, nowMs: Long): FavoriteStep {
-    if (nowMs - intent.startedAtMs > FAVORITE_TIMEOUT_MS) return FavoriteStep.Fail("收藏同步太久，请稍后再试")
+    if (nowMs - intent.startedAtMs > FAVORITE_TIMEOUT_MS) return FavoriteStep.Fail("收藏同步超时，请稍后重试")
     val confirmed = intent.song.key in state.keys
     if (!intent.submitted) {
         if (state.synced && !state.loading && state.pending == null) {
@@ -90,7 +90,7 @@ fun nextFavoriteStep(state: FavoritesState, intent: FavoriteIntent, nowMs: Long)
         // The user changed their mind while the previous write was being verified.
         intent.attempts < FAVORITE_MAX_ATTEMPTS ->
             FavoriteStep.Submit(intent.copy(attempts = intent.attempts + 1))
-        else -> FavoriteStep.Fail("没能确认收藏状态，请稍后再试")
+        else -> FavoriteStep.Fail("未能确认收藏状态，请稍后重试")
     }
 }
 
@@ -100,7 +100,7 @@ internal fun favoriteFailureText(error: String?): String = when (error) {
     "account_unverified", "expired", "account_unavailable", "account_changed" ->
         "账号需要重新验证，请到「我的」检查"
     "network", "timeout", "http" -> "网络异常，收藏未生效"
-    "rate", "risk", "limit" -> "操作太频繁，请稍后再试"
-    "write_unverified" -> "平台没有确认这次收藏，请稍后再试"
+    "rate", "risk", "limit" -> "操作过于频繁，请稍后重试"
+    "write_unverified" -> "平台未确认本次收藏，请稍后重试"
     else -> "收藏未生效，请稍后重试"
 }

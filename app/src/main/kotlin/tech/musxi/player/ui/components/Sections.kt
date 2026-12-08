@@ -82,8 +82,8 @@ fun SectionFooter(text: String, modifier: Modifier = Modifier) {
  * padding so it reaches the card edge. A [padded] card has no side padding at all: its content
  * supplies the inset itself, so a horizontal strip can scroll to the card edges.
  *
- * The light card is almost the page colour, so it gets a hairline edge; in dark mode the card is a
- * step above the page and needs none.
+ * The light card sits above the `#F5F5F7` canvas, so a subtle hairline keeps its edge crisp (also
+ * over an interface wallpaper); in dark mode the card is a step above the page and needs none.
  */
 @Composable
 fun SectionCard(
@@ -99,7 +99,7 @@ fun SectionCard(
             .background(sectionCardColor())
             .then(
                 if (dark) Modifier
-                else Modifier.border(RowSpec.hairline, cs.outlineVariant.copy(alpha = 0.6f), MusxiShapes.large),
+                else Modifier.border(RowSpec.hairline, cs.outlineVariant.copy(alpha = 0.35f), MusxiShapes.large),
             )
             .then(if (padded) Modifier.padding(horizontal = Space.inner) else Modifier),
         content = content,

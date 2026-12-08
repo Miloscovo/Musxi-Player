@@ -60,16 +60,24 @@ class ShellMeSheetTest {
 
     // --- 深色模式 menu --------------------------------------------------------------------------
 
-    /** Tall window, so the 外观 card sits above the dock and the menu opens beside its row on the page. */
+    /** Appearance sub-page above the dock so the menu opens beside its row. */
     @Test @Config(qualifiers = "w360dp-h1500dp-xhdpi")
     fun darkModeMenu() = shot(
-        "shell_me_dark_mode_menu_light", ThemeMode.LIGHT, ShellMePage.ROOT, openRow = "深色模式",
+        "shell_me_dark_mode_menu_light", ThemeMode.LIGHT, ShellMePage.APPEARANCE, openRow = "深色模式",
     ) { onDarkModeMenu() }
 
     @Test @Config(qualifiers = "w360dp-h1500dp-xhdpi")
     fun darkModeMenuDark() = shot(
-        "shell_me_dark_mode_menu_dark", ThemeMode.DARK, ShellMePage.ROOT, openRow = "深色模式",
+        "shell_me_dark_mode_menu_dark", ThemeMode.DARK, ShellMePage.APPEARANCE, openRow = "深色模式",
     ) { onDarkModeMenu() }
+
+    @Test @Config(qualifiers = "w360dp-h1000dp-xhdpi")
+    fun lyricsSettingsLight() = shot(
+        "shell_me_lyrics_light", ThemeMode.LIGHT, ShellMePage.LYRICS,
+    ) {
+        compose.onNodeWithText("歌词与锁屏").assertExists()
+        compose.onNodeWithText("效果预览").assertExists()
+    }
 
     // --- a platform's page ----------------------------------------------------------------------
 
@@ -105,16 +113,18 @@ class ShellMeSheetTest {
     // --- assertions on what is showing ----------------------------------------------------------
 
     private fun onRootPage() {
-        compose.onNodeWithText("深色模式").assertExists()
+        compose.onNodeWithText("设置").assertExists()
+        compose.onNodeWithText("播放与曲库").assertExists()
+        compose.onNodeWithText("外观与壁纸").assertExists()
         compose.onNodeWithText("曲库").assertExists()
     }
 
     private fun onDarkModeMenu() {
         compose.onAllNodes(isPopup()).assertCountEquals(1)
         compose.onNode(hasText("浅色") and hasAnyAncestor(isPopup())).assertExists()
-        // Nothing was pushed: the page is still the one on screen, with no back button.
-        compose.onNodeWithText("放宽时长匹配").assertExists()
-        compose.onNodeWithContentDescription("返回").assertDoesNotExist()
+        // Nothing changed page under the popup: the Appearance sub-page stays on screen with its back button.
+        compose.onNodeWithText("透明效果").assertExists()
+        compose.onNodeWithContentDescription("返回").assertExists()
     }
 
     /**
@@ -151,7 +161,7 @@ class ShellMeSheetTest {
         if (!out.exists()) return
         val bitmap = BitmapFactory.decodeFile(out.path)
         assertTrue("$name failed to decode", bitmap != null)
-        val background = parse(if (mode == ThemeMode.LIGHT) "#FAFAFA" else "#121212")
+        val background = parse(if (mode == ThemeMode.LIGHT) "#F5F5F7" else "#121212")
         val samples = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(samples, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         val share = samples.count { it == background } / samples.size.toFloat()
