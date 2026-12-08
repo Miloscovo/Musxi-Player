@@ -33,7 +33,7 @@ target_include_directories(cef_bridge PRIVATE "${CEF_ROOT}")
 target_link_libraries(cef_bridge PRIVATE music_application libcef_dll_wrapper libcef_lib ${CEF_STANDARD_LIBS} comctl32)
 
 # CEF is the application host; Core and Application remain C++17 targets.
-add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp)
+add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp extension_registry.cpp)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt" official_webwallgl_key LIMIT_COUNT 1)
 set(MUSXI_WEBWALLGL_PUBLIC_KEY "${official_webwallgl_key}" CACHE STRING "Official WebWallGL P-256 public point as 128 hexadecimal digits")

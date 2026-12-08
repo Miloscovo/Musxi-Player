@@ -17,6 +17,36 @@ test('the unified extension commands and the wallpaper client share one enabled 
   await wallpaper.setEnabled(false);
   assert.equal((await extensions.list()).extensions[0].state, 'disabled');
 });
+
+test('official extensions accept legacy snapshots and validate package status values', async () => {
+  const wallpaper = {
+    id: wallpaperExtensionId, name: 'Wallpaper', version: '1.0.0', point: 'Wallpaper',
+    source: 'official', installed: true, pendingVersion: '', packageMessage: 'Package notice',
+    permissions: [], canDisable: true, enabled: false, state: 'disabled',
+  };
+  let packageStatus: unknown;
+  const client = createExtensionsClient({
+    cefQuery({ onSuccess }) {
+      onSuccess(JSON.stringify({ version: 1, result: {
+        revision: 0, extensions: [{ ...wallpaper, packageStatus }],
+      } }));
+      return 1;
+    },
+    cefQueryCancel() {},
+  });
+
+  for (const status of [undefined, 'ok', 'warning', 'error']) {
+    packageStatus = status;
+    const [entry] = (await client.list()).extensions;
+    assert.equal(entry.packageStatus, status);
+    assert.equal(entry.packageMessage, wallpaper.packageMessage);
+  }
+  for (const status of [null, 1, 'failed']) {
+    packageStatus = status;
+    await assert.rejects(client.setEnabled(wallpaperExtensionId, false), { code: 502 });
+  }
+});
+
 test('dynamic wallpaper is opt-in and enabling does not scan or open a renderer', async () => {
   const client = createDynamicWallpaperClient(createDemoTransport());
   assert.deepEqual(await client.getState(), { enabled: false, selected: '', directories: [], fps:60, quality:'standard' });

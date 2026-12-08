@@ -18,6 +18,8 @@ from extension_packages import MAX_ARCHIVE, PackageError, Store, atomic_json, ma
 PACKAGE_ID = "com.github.miloscovo.webwallgl"
 REPOSITORY = "Miloscovo/Musxi-Player-plugins"
 ASSETS = {"player.html", "renderer.js", "renderer.css"}
+RETRYABLE_HTTP_STATUS = (408, 429, 500, 502, 503, 504)
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)
 
 
 def verify_signature(raw, signature, public):
@@ -71,7 +73,7 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 def release_tag(opener):
     pointer = f"https://raw.githubusercontent.com/{REPOSITORY}/main/plugins/dynamic-wallpaper/latest-stable.txt"
-    with opener.open(pointer, timeout=5) as response:
+    with opener.open(pointer, timeout=10) as response:
         raw = response.read(65)
     require(len(raw) <= 64 and re.fullmatch(
         rb"dynamic-wallpaper-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\r?\n?", raw
@@ -87,7 +89,7 @@ def download_release(archive):
             if tag is None:
                 tag = release_tag(opener)
             url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/webwallgl.zip"
-            with opener.open(url, timeout=5) as incoming, archive.open("wb") as output:
+            with opener.open(url, timeout=15) as incoming, archive.open("wb") as output:
                 size = 0
                 declared = incoming.headers.get("Content-Length")
                 while block := incoming.read(65536):
@@ -98,9 +100,9 @@ def download_release(archive):
                     raise http.client.IncompleteRead(b"")
             return tag.removeprefix("dynamic-wallpaper-v")
         except urllib.error.HTTPError as error:
-            if error.code not in (408, 429, 500, 502, 503, 504):
+            if error.code not in RETRYABLE_HTTP_STATUS:
                 raise PackageError("wallpaper_release_unavailable") from error
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException):
+        except NETWORK_ERRORS:
             pass
         if attempt == 1:
             raise PackageError("wallpaper_network_unavailable")
@@ -114,7 +116,14 @@ def command(root, version, request):
     if action == "check":
         if not record:
             return False
-        latest = release_tag(urllib.request.build_opener(ReleaseRedirect())).removeprefix("dynamic-wallpaper-v")
+        try:
+            tag = release_tag(urllib.request.build_opener(ReleaseRedirect()))
+        except urllib.error.HTTPError as error:
+            reason = "wallpaper_network_unavailable" if error.code in RETRYABLE_HTTP_STATUS else "wallpaper_release_unavailable"
+            raise PackageError(reason) from error
+        except NETWORK_ERRORS as error:
+            raise PackageError("wallpaper_network_unavailable") from error
+        latest = tag.removeprefix("dynamic-wallpaper-v")
         return version_key(latest) > version_key(record["active"]["version"])
 
     def restore(result):

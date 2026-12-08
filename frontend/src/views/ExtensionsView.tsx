@@ -56,9 +56,8 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
   }, [installedVersion]);
   const checking = !!wp.settings.rendererCheck;
   const transitioning = entry?.state === 'starting' || entry?.state === 'stopping';
-  const packageMessage = entry?.packageMessage ?? '';
-  const packageFailure = /失败|无法|已回退/.test(packageMessage) ? packageMessage : '';
-  const notice = readError ? '无法读取扩展状态' : packageFailure ||
+  const packageNotice = official && (entry.packageStatus ?? 'ok') !== 'ok' ? entry.packageMessage : '';
+  const notice = readError ? '无法读取扩展状态' : packageNotice ||
     (entry?.state === 'failed' ? '无法读取扩展偏好，请检查 extensions.json' : '');
   const { setExtensionNotice } = wp;
   useEffect(() => {

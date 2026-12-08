@@ -4,9 +4,9 @@
 #include <fstream>
 #include <stdexcept>
 #include "../../third_party/json.hpp"
+#include "extension_registry.hpp"
 
 namespace musxi::cef_adapter {
-inline constexpr char WallpaperExtensionId[]="musxi.webwallgl";
 
 inline void saveExtensionJson(const std::filesystem::path& path,const nlohmann::json& value) {
     auto temp=path;

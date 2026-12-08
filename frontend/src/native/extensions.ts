@@ -4,6 +4,7 @@ import { NativeError, type RequestOptions } from './types.ts';
 
 export const wallpaperExtensionId = 'musxi.webwallgl';
 const states = ['disabled', 'idle', 'starting', 'running', 'stopping', 'failed'] as const;
+const packageStatuses = ['ok', 'warning', 'error'] as const;
 export interface ExtensionEntry {
   id: string;
   name: string;
@@ -13,6 +14,7 @@ export interface ExtensionEntry {
   installed?: boolean;
   pendingVersion?: string;
   packageMessage?: string;
+  packageStatus?: typeof packageStatuses[number];
   permissions: string[];
   canDisable: boolean;
   enabled: boolean;
@@ -30,7 +32,8 @@ function parseSnapshot(value: unknown): ExtensionSnapshot {
   if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || !Array.isArray(snapshot.extensions)
     || !snapshot.extensions.every(entry => entry && typeof entry.id === 'string' && typeof entry.name === 'string'
       && typeof entry.version === 'string' && typeof entry.point === 'string' && (entry.source === 'builtin' || entry.source === 'official')
-      && (entry.source !== 'official' || typeof entry.installed === 'boolean' && typeof entry.pendingVersion === 'string' && typeof entry.packageMessage === 'string')
+      && (entry.source !== 'official' || typeof entry.installed === 'boolean' && typeof entry.pendingVersion === 'string'
+        && typeof entry.packageMessage === 'string' && (entry.packageStatus === undefined || packageStatuses.includes(entry.packageStatus)))
       && typeof entry.canDisable === 'boolean' && typeof entry.enabled === 'boolean' && states.includes(entry.state)
       && Array.isArray(entry.permissions) && entry.permissions.every(permission => typeof permission === 'string')
       && (entry.reason === undefined || entry.reason && typeof entry.reason.code === 'string' && typeof entry.reason.retryable === 'boolean'))
@@ -46,9 +49,10 @@ export function createExtensionsClient(host: CefTransport) {
     list: async (options?: RequestOptions) => parseSnapshot(await request(host, 'extensions.list', {}, options)),
     setEnabled: async (id: string, enabled: boolean) => parseSnapshot(await request(host, 'extensions.setEnabled', { id, enabled })),
     checkWallpaperUpdate: async (options?: RequestOptions) =>
-      (await request(host, 'extensions.webwallgl.check', {}, options, 25000)) === true,
+      (await request(host, 'extensions.webwallgl.check', {}, options, 35000)) === true,
     webwallgl: async (operation: 'download' | 'remove' | 'loaded' | 'failed') =>
-      parseDynamicState(await request(host, `extensions.webwallgl.${operation}`, {}, undefined, operation === 'download' ? 45000 : 25000)),
+      // First-time installs run another child to verify and select the downloaded package.
+      parseDynamicState(await request(host, `extensions.webwallgl.${operation}`, {}, undefined, operation === 'download' ? 120000 : 25000)),
     packages: Object.freeze({
       list: (options?: RequestOptions) => packages<InstalledPackage[]>('list', {}, options),
       prepare: () => packages<PackagePreview | null>('prepare', {}, undefined, 24*60*60*1000),

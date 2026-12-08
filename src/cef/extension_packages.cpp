@@ -27,8 +27,9 @@ void initExtensionPackages(const std::filesystem::path& profile,const std::files
 }
 std::string officialWallpaperPackage(const std::string& operation) {
     std::lock_guard lock(packageMutex);
+    const ULONGLONG timeoutMs = operation == "download" ? 90000 : operation == "check" ? 30000 : 20000;
     return run({{"officialWallpaper",true},{"operation",operation},{"public",MUSXI_WEBWALLGL_PUBLIC_KEY}},
-               root.parent_path()/L"webwallgl-package",operation=="download"?40000:20000).dump();
+               root.parent_path()/L"webwallgl-package",timeoutMs).dump();
 }
 std::filesystem::path chooseExtensionPackage(void* owner) {
     IFileOpenDialog* dialog=nullptr;

@@ -15,6 +15,7 @@
 #include "include/cef_task.h"
 #include "dynamic_wallpaper.hpp"
 #include "extension_packages.hpp"
+#include "extension_registry.hpp"
 
 namespace musxi::cef_adapter {
 namespace {

@@ -1,11 +1,14 @@
 import hashlib
+import http.client
 import io
 import json
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
@@ -22,6 +25,26 @@ class ExtensionPackagesTest(unittest.TestCase):
                 self.assertIs(command(None, "1.0.0", {"operation": "check", "public": ""}), expected)
                 opener.return_value.open.assert_called_once()
                 self.assertTrue(opener.return_value.open.call_args.args[0].endswith("/latest-stable.txt"))
+                self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 10)
+
+    def test_wallpaper_check_maps_request_errors(self):
+        errors = (
+            (URLError("unreachable"), "wallpaper_network_unavailable"),
+            (TimeoutError(), "wallpaper_network_unavailable"),
+            (ConnectionError(), "wallpaper_network_unavailable"),
+            (ssl.SSLError(), "wallpaper_network_unavailable"),
+            (http.client.IncompleteRead(b"partial"), "wallpaper_network_unavailable"),
+            (HTTPError("https://example.test", 503, "Unavailable", {}, None), "wallpaper_network_unavailable"),
+            (HTTPError("https://example.test", 404, "Missing", {}, None), "wallpaper_release_unavailable"),
+        )
+        for error, expected in errors:
+            with self.subTest(error=error), patch("webwallgl_package.Store") as store, patch("urllib.request.build_opener") as opener:
+                store.return_value.active = {PACKAGE_ID: {"active": {"version": "1.9.0"}}}
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(PackageError) as result:
+                    command(None, "1.0.0", {"operation": "check", "public": ""})
+                self.assertEqual(str(result.exception), expected)
+                opener.return_value.open.assert_called_once()
 
     def test_wallpaper_download_restarts_after_truncated_response(self):
         truncated, complete = io.BytesIO(b"partial"), io.BytesIO(b"fixture ZIP")
@@ -34,6 +57,7 @@ class ExtensionPackagesTest(unittest.TestCase):
             self.assertEqual(download_release(archive), "1.0.0")
             self.assertEqual(archive.read_bytes(), b"fixture ZIP")
         self.assertEqual(opener.open.call_count, 3)
+        self.assertEqual([call.kwargs["timeout"] for call in opener.open.call_args_list], [10, 15, 15])
         self.assertTrue(opener.open.call_args.args[0].endswith("/releases/download/dynamic-wallpaper-v1.0.0/webwallgl.zip"))
 
     def test_reject_other_plugin_tag(self):

@@ -2,6 +2,7 @@
 #include "dynamic_wallpaper_store.hpp"
 #include "extension_preferences.hpp"
 #include "extension_packages.hpp"
+#include "extension_registry.hpp"
 #include "wallpaper_store.hpp"
 #include "include/cef_scheme.h"
 #include "include/cef_parser.h"
@@ -19,6 +20,7 @@ std::mutex packageOperations;
 fs::path configPath,extensionPath,assetPath;
 std::map<std::string,std::vector<unsigned char>> installedAssets;
 std::string installedVersion,pendingVersion,packageMessage;
+const char* packageStatus="ok";
 unsigned healthGeneration=0;
 bool checkingRenderer=false;
 Json config={{"selected",""},{"directories",Json::array()},{"fps",60},{"quality","standard"}};
@@ -32,9 +34,6 @@ unsigned revision=0;
 std::map<std::string,Project> sessions;
 unsigned serial=0;
 bool testing=false;
-constexpr std::pair<const char*,const char*> musicSources[]={
-    {"musxi.netease","网易云音乐"},{"musxi.qq","QQ 音乐"},{"musxi.kugou","酷狗概念版"}
-};
 void save(const Json& next) {
     saveExtensionJson(configPath,next);
     config=next;
@@ -66,26 +65,23 @@ void selectPackage(const Json& package) {
     installedVersion=package.at("version").get<std::string>();
     checkingRenderer=true;
     ++healthGeneration;
-    if(package.value("rolledBack",false))packageMessage="扩展已回退到 "+installedVersion;
-}
-Json extensionSnapshot() {
-    Json entries=Json::array();
-    for(const auto& [id,name]:musicSources) {
-        entries.push_back({{"id",id},{"name",name},{"version",MUSXI_VERSION},{"point","MusicSourceProvider"},
-            {"source","builtin"},{"permissions",{"该平台的网络访问","该平台的账号会话"}},
-            {"canDisable",false},{"enabled",true},{"state","idle"}});
+    if(package.value("rolledBack",false)) {
+        packageMessage="扩展已回退到 "+installedVersion;
+        packageStatus="warning";
     }
-    Json wallpaper={{"id",WallpaperExtensionId},{"name","Wallpaper 动态壁纸"},{"version",testing?MUSXI_VERSION:installedVersion},{"point","Wallpaper"},
-        {"source",testing?"builtin":"official"},{"permissions",{"读取壁纸资源目录"}},{"canDisable",true},{"enabled",enabled && !checkingRenderer},
+}
+Json wallpaperExtensionFields() {
+    Json wallpaper={{"version",testing?MUSXI_VERSION:installedVersion},
+        {"source",testing?"builtin":"official"},{"enabled",enabled && !checkingRenderer},
         {"state",preferencesFailed?"failed":checkingRenderer?"starting":!enabled?"disabled":sessions.empty()?"idle":"running"}};
     if(!testing) {
         wallpaper["installed"]=!installedVersion.empty();
         wallpaper["pendingVersion"]=pendingVersion;
         wallpaper["packageMessage"]=packageMessage;
+        wallpaper["packageStatus"]=packageStatus;
     }
     if(preferencesFailed)wallpaper["reason"]={{"code","extension_preferences_unavailable"},{"retryable",true}};
-    entries.push_back(std::move(wallpaper));
-    return {{"revision",extensionRevision},{"extensions",entries}};
+    return wallpaper;
 }
 void switchWallpaper(bool next,bool persist=false) {
     if(enabled==next && !preferencesFailed && !persist)return;
@@ -252,7 +248,10 @@ void initDynamicWallpaper(const fs::path& profile,const fs::path& assets,bool sm
     try {
         if(!testing) {
             try {selectPackage(Json::parse(officialWallpaperPackage("select")));}
-            catch(const std::exception&){packageMessage="无法验证已安装的动态壁纸扩展";}
+            catch(const std::exception&){
+                packageMessage="无法验证已安装的动态壁纸扩展";
+                packageStatus="error";
+            }
         }
         auto prefs=loadExtensionPreferences(extensionPath,configPath,saved);
         enabled=(testing || !installedVersion.empty()) && prefs["enabled"].value(WallpaperExtensionId,false);
@@ -267,22 +266,15 @@ void initDynamicWallpaper(const fs::path& profile,const fs::path& assets,bool sm
     }
     CefRegisterSchemeHandlerFactory("https","wallpaper.musxi.invalid",new Factory);
 }
-musxi::LibraryReply extensionsCommand(const std::string& command,const std::string& params) {
-    const auto data=Json::parse(params);
+musxi::LibraryReply accessWallpaperExtension(std::optional<bool> next,ExtensionState& state) {
     std::lock_guard lock(guard);
-    if(command=="extensions.list" && data.empty())return {0,{},extensionSnapshot().dump()};
-    if(command!="extensions.setEnabled" || data.size()!=2 || !data.contains("id") || !data["id"].is_string()
-        || !data.contains("enabled") || !data["enabled"].is_boolean())return {400,"无效扩展操作或参数",{}};
-    if(data["id"]!=WallpaperExtensionId) {
-        for(const auto& [id,name]:musicSources) {
-            if(data["id"]==id)return {403,"内置音源始终启用",{}};
-        }
-        return {404,"未知扩展",{}};
+    if(next.has_value()) {
+        if(*next && !testing && (installedVersion.empty() || checkingRenderer))return {409,"请先安装并验证动态壁纸扩展",{}};
+        try {switchWallpaper(*next);}
+        catch(const std::exception&) {return {500,"无法保存扩展偏好，请检查 extensions.json",{}};}
     }
-    if(data["enabled"]==true && !testing && (installedVersion.empty() || checkingRenderer))return {409,"请先安装并验证动态壁纸扩展",{}};
-    try {switchWallpaper(data["enabled"].get<bool>());}
-    catch(const std::exception&) {return {500,"无法保存扩展偏好，请检查 extensions.json",{}};}
-    return {0,{},extensionSnapshot().dump()};
+    state={extensionRevision,wallpaperExtensionFields()};
+    return {0,{},{}};
 }
 musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
     std::lock_guard operationLock(packageOperations);
@@ -295,7 +287,7 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
                 try{switchWallpaper(false,true);officialWallpaperPackage("remove");}
                 catch(const std::exception&){}
                 checkingRenderer=false;enabled=false;installedVersion.clear();installedAssets.clear();sessions.clear();
-                packageMessage="动态壁纸扩展启动失败，请重新安装";++wallpaperGeneration;
+                packageMessage="动态壁纸扩展启动失败，请重新安装";packageStatus="error";++wallpaperGeneration;
             }
         }else checkingRenderer=false;
         ++extensionRevision;
@@ -311,6 +303,7 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
                 selectPackage(Json::parse(officialWallpaperPackage("select")));
             }else if(result.value("updated",false))pendingVersion=result.at("version").get<std::string>();
             packageMessage=!pendingVersion.empty()?"重启播放器后应用更新":result.value("updated",false)?"安装完成":"已是最新版本";
+            packageStatus="ok";
             ++extensionRevision;
             return {0,{},state().dump()};
         }
@@ -319,6 +312,7 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
             switchWallpaper(false);
             officialWallpaperPackage("remove");
             checkingRenderer=false;installedVersion.clear();pendingVersion.clear();installedAssets.clear();packageMessage.clear();
+            packageStatus="ok";
             ++wallpaperGeneration;++extensionRevision;
             return {0,{},state().dump()};
         }
