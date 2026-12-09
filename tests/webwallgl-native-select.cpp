@@ -1,4 +1,5 @@
 #include "../src/cef/extension_crypto.hpp"
+#include "../src/cef/extension_child.hpp"
 #include "../src/cef/extension_packages.hpp"
 #include "../src/cef/webwallgl_package.hpp"
 #include <fstream>
@@ -194,13 +195,36 @@ void verifyManifest(const fs::path& work) {
     check(manifest,true);
     expectError("invalid_wallpaper_package",[&] {selectWebWallglPackage(root,"0.7.1",std::string(128,'g'));});
 }
+
+void verifyProgressPipe(const fs::path& executable,const fs::path& work) {
+    std::vector<std::string> phases;
+    const auto reply=extensionChild(executable,L"--fixture-progress",work,"{}\n",nullptr,{},5000,[&](std::string_view line) {
+        const auto frame=Json::parse(line);
+        if(!frame.contains("progress"))return false;
+        phases.push_back(frame.at("progress").at("phase").get<std::string>());
+        return true;
+    });
+    expect(phases==std::vector<std::string>{"checking","downloading"},"fragmented progress pipe");
+    expect(Json::parse(reply)==Json{{"ok",true},{"result",true}},"only final reply remains");
+}
 }
 
 int wmain(int argc,wchar_t* argv[]) {
     if(argc!=2)return 2;
+    if(std::wstring_view(argv[1])==L"--fixture-progress") {
+        std::string request;
+        if(!std::getline(std::cin,request) || request!="{}")return 1;
+        std::cout<<R"({"progress":)"<<std::flush;
+        Sleep(40);
+        std::cout<<R"({"phase":"checking"}})"<<'\n'
+                 <<R"({"progress":{"phase":"downloading"}})"<<'\n'
+                 <<R"({"ok":true,"result":true})"<<'\n'<<std::flush;
+        return 0;
+    }
     try {
         verifyOfficialDispatch(argv[1]);
         verifyManifest(argv[1]);
+        verifyProgressPipe(fs::absolute(argv[0]),argv[1]);
         return 0;
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

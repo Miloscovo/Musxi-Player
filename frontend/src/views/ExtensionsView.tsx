@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
+import { isDemoMode } from '../demo/context';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import wallpaperIcon from '../assets/wallpaper-engine.png?inline';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { native } from '../native/client';
 import { wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions';
+import LocalExtensionPackages from './LocalExtensionPackages';
+import { wallpaperDownloadFeedback } from './wallpaperDownload';
 
-export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWallpaperController }) {
+export default function ExtensionsView({ wallpaper: wp, headerActions }: {
+  wallpaper: DynamicWallpaperController;
+  headerActions: HTMLDivElement | null;
+}) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState('');
   const [playbackOpen, setPlaybackOpen] = useState(false);
   const latest = useRef(wp.extensionChange);
   const lastChange = useRef(wp.extensionChange);
   const [snapshot, setSnapshot] = useState(wp.extensionChange);
   const [readError, setReadError] = useState(false), [attempt, setAttempt] = useState(0);
+  const { downloading } = wp;
   useEffect(() => {
     const pending = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,8 +28,9 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
         latest.current = value;
         setSnapshot(value);
       }
-      const state = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId)?.state;
-      if (state === 'starting' || state === 'stopping') timer = setTimeout(read, 500);
+      const wallpaper = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId);
+      if (downloading || wallpaper?.downloadProgress || wallpaper?.state === 'starting' || wallpaper?.state === 'stopping')
+        timer = setTimeout(read, 500);
     }
     async function read() {
       setReadError(false);
@@ -39,9 +47,11 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
       apply(wp.extensionChange);
     } else void read();
     return () => { pending.abort(); clearTimeout(timer); };
-  }, [wp.extensionChange, attempt]);
+  }, [wp.extensionChange, attempt, downloading]);
   const entry = snapshot?.extensions.find(item => item.id === wallpaperExtensionId);
   const official = entry?.source === 'official';
+  const demo = isDemoMode();
+  const download = wallpaperDownloadFeedback(entry?.downloadProgress, downloading);
   const missing = official && !entry.installed;
   const installedVersion = official && entry.installed && !entry.pendingVersion ? entry.version : '';
   const [updatableVersion, setUpdatableVersion] = useState('');
@@ -126,10 +136,21 @@ export default function ExtensionsView({ wallpaper: wp }: { wallpaper: DynamicWa
             {installedVersion && updatableVersion === installedVersion &&
               <Button variant="secondary" disabled={wp.busy || checking} onClick={() => void wp.packageAction('update')}>更新</Button>}
           </>}
+          {(official || demo) && <Button variant="secondary" disabled={wp.busy || checking || demo}
+            onClick={() => void wp.packageAction('import')}>导入离线包</Button>}
           {missing ? <Button disabled={wp.busy} onClick={() => void wp.packageAction('download')}>下载并安装</Button>
             : <Button variant="secondary" disabled={!wp.loaded || !wp.settings.enabled || wp.busy} onClick={() => wp.setManager(true)}>管理壁纸</Button>}
         </div>
+        {demo && <p className="wallpaper-offline-hint">请在 Windows 播放器中导入官方离线包。</p>}
+        {download && <div className="wallpaper-download-progress">
+          <div><span role="status">{download.label}</span>{download.detail && <span>{download.detail}</span>}</div>
+          <div className={`update-progress-bar${download.percentage === null ? ' update-progress-pending' : ''}`}
+            role="progressbar" aria-label="动态壁纸扩展下载进度" aria-valuenow={download.percentage ?? undefined}>
+            <div className="update-progress-fill" style={{ width: `${download.percentage ?? 0}%` }} />
+          </div>
+        </div>}
       </div>
+      <LocalExtensionPackages headerActions={headerActions} />
     </div>}
     {readError && <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取扩展状态</Button>}
   </section>;

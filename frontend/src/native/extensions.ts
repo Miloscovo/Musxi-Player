@@ -1,10 +1,16 @@
 import { request, type CefTransport } from './transport.ts';
-import { parseDynamicState } from './dynamicWallpaper.ts';
+import { parseDynamicState, type DynamicWallpaperState } from './dynamicWallpaper.ts';
 import { NativeError, type RequestOptions } from './types.ts';
 
 export const wallpaperExtensionId = 'musxi.webwallgl';
 const states = ['disabled', 'idle', 'starting', 'running', 'stopping', 'failed'] as const;
 const packageStatuses = ['ok', 'warning', 'error'] as const;
+const downloadPhases = ['checking', 'downloading', 'verifying', 'installing'] as const;
+export interface WallpaperDownloadProgress {
+  phase: typeof downloadPhases[number];
+  receivedBytes: number;
+  totalBytes: number | null;
+}
 export interface ExtensionEntry {
   id: string;
   name: string;
@@ -15,6 +21,7 @@ export interface ExtensionEntry {
   pendingVersion?: string;
   packageMessage?: string;
   packageStatus?: typeof packageStatuses[number];
+  downloadProgress?: WallpaperDownloadProgress;
   permissions: string[];
   canDisable: boolean;
   enabled: boolean;
@@ -22,7 +29,9 @@ export interface ExtensionEntry {
   reason?: { code: string; retryable: boolean };
 }
 export interface ExtensionSnapshot { revision: number; extensions: ExtensionEntry[] }
-export interface ExtensionPackage { id: string; name: string; version: string; source: 'unverified'; permissions: string[] }
+export interface ExtensionPackage {
+  id: string; name: string; version: string; source: 'verified' | 'unverified'; publisher?: string; permissions: string[];
+}
 export interface InstalledPackage { package: ExtensionPackage; previous: string | null }
 export interface PackagePreview {
   package: ExtensionPackage; ticket: string; current: string | null; downgrade: boolean; addedPermissions: string[];
@@ -34,6 +43,8 @@ function parseSnapshot(value: unknown): ExtensionSnapshot {
       && typeof entry.version === 'string' && typeof entry.point === 'string' && (entry.source === 'builtin' || entry.source === 'official')
       && (entry.source !== 'official' || typeof entry.installed === 'boolean' && typeof entry.pendingVersion === 'string'
         && typeof entry.packageMessage === 'string' && (entry.packageStatus === undefined || packageStatuses.includes(entry.packageStatus)))
+      && (entry.downloadProgress === undefined || entry.id === wallpaperExtensionId && entry.source === 'official'
+        && isWallpaperDownloadProgress(entry.downloadProgress))
       && typeof entry.canDisable === 'boolean' && typeof entry.enabled === 'boolean' && states.includes(entry.state)
       && Array.isArray(entry.permissions) && entry.permissions.every(permission => typeof permission === 'string')
       && (entry.reason === undefined || entry.reason && typeof entry.reason.code === 'string' && typeof entry.reason.retryable === 'boolean'))
@@ -42,24 +53,78 @@ function parseSnapshot(value: unknown): ExtensionSnapshot {
   return snapshot;
 }
 
+const invalidPackageReply = () => new NativeError(502, '无效扩展包响应');
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function isWallpaperDownloadProgress(value: unknown): value is WallpaperDownloadProgress {
+  if (!isRecord(value) || !downloadPhases.some(phase => phase === value.phase)) return false;
+  const { phase, receivedBytes, totalBytes } = value;
+  const archiveLimit = 32 * 1024 * 1024;
+  return typeof receivedBytes === 'number' && Number.isSafeInteger(receivedBytes) && receivedBytes >= 0 && receivedBytes <= archiveLimit
+    && (totalBytes === null || typeof totalBytes === 'number' && Number.isSafeInteger(totalBytes)
+      && totalBytes > 0 && totalBytes <= archiveLimit && receivedBytes <= totalBytes)
+    && (phase === 'downloading' || receivedBytes === 0 && totalBytes === null);
+}
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+function isPermissions(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 24 && value.every(isText) && new Set(value).size === value.length;
+}
+function isPackage(value: unknown): value is ExtensionPackage {
+  return isRecord(value) && isText(value.id) && isText(value.name) && isText(value.version) && isPermissions(value.permissions)
+    && (value.source === 'verified' && isText(value.publisher) || value.source === 'unverified' && value.publisher === undefined);
+}
+function isInstalledPackage(value: unknown): value is InstalledPackage {
+  return isRecord(value) && isPackage(value.package) && (value.previous === null || isText(value.previous));
+}
+function parseInstalledPackages(value: unknown): InstalledPackage[] {
+  if (!Array.isArray(value) || value.length > 128 || !value.every(isInstalledPackage)
+    || new Set(value.map(item => item.package.id)).size !== value.length)
+    throw invalidPackageReply();
+  return value;
+}
+function isPackagePreview(value: unknown): value is PackagePreview {
+  if (!isRecord(value) || !isPackage(value.package)) return false;
+  const { ticket, current, downgrade, addedPermissions } = value;
+  const { permissions } = value.package;
+  return typeof ticket === 'string' && /^[a-f0-9]{32}$/.test(ticket)
+    && (current === null || isText(current)) && typeof downgrade === 'boolean' && (!downgrade || current !== null)
+    && isPermissions(addedPermissions) && addedPermissions.every(permission => permissions.includes(permission));
+}
+function parsePackagePreview(value: unknown): PackagePreview | null {
+  if (value === null || isPackagePreview(value)) return value;
+  throw invalidPackageReply();
+}
+
 export function createExtensionsClient(host: CefTransport) {
-  const packages = <T>(name: string, params = {}, options?: RequestOptions, timeout = 25000) =>
-    request(host, `extensions.packages.${name}`, params, options, timeout) as Promise<T>;
+  // Local operations queue behind official package work and may run initial store cleanup.
+  const packages = (name: string, params = {}, options?: RequestOptions, timeout = 150000) =>
+    request(host, `extensions.packages.${name}`, params, options, timeout);
+  const packageList = async (name: string, params = {}, options?: RequestOptions) =>
+    parseInstalledPackages(await packages(name, params, options));
+  type WallpaperOperation = 'download' | 'remove' | 'loaded' | 'failed';
+  function webwallgl(operation: 'import'): Promise<DynamicWallpaperState | null>;
+  function webwallgl(operation: WallpaperOperation): Promise<DynamicWallpaperState>;
+  async function webwallgl(operation: WallpaperOperation | 'import') {
+    const timeout = operation === 'import' ? 24*60*60*1000 : operation === 'download' ? 120000 : 25000;
+    const value = await request(host, `extensions.webwallgl.${operation}`, {}, undefined, timeout);
+    return operation === 'import' && value === null ? null : parseDynamicState(value);
+  }
   return Object.freeze({
     list: async (options?: RequestOptions) => parseSnapshot(await request(host, 'extensions.list', {}, options)),
     setEnabled: async (id: string, enabled: boolean) => parseSnapshot(await request(host, 'extensions.setEnabled', { id, enabled })),
     checkWallpaperUpdate: async (options?: RequestOptions) =>
       (await request(host, 'extensions.webwallgl.check', {}, options, 35000)) === true,
-    webwallgl: async (operation: 'download' | 'remove' | 'loaded' | 'failed') =>
-      // First-time installs run another child to verify and select the downloaded package.
-      parseDynamicState(await request(host, `extensions.webwallgl.${operation}`, {}, undefined, operation === 'download' ? 120000 : 25000)),
+    webwallgl,
     packages: Object.freeze({
-      list: (options?: RequestOptions) => packages<InstalledPackage[]>('list', {}, options),
-      prepare: () => packages<PackagePreview | null>('prepare', {}, undefined, 24*60*60*1000),
-      cancel: (ticket: string) => packages<InstalledPackage[]>('cancel', { ticket }),
-      install: (ticket: string) => packages<InstalledPackage[]>('install', { ticket }),
-      rollback: (id: string) => packages<InstalledPackage[]>('rollback', { id }),
-      remove: (id: string, keepData: boolean) => packages<InstalledPackage[]>('remove', { id, keepData }),
+      list: (options?: RequestOptions) => packageList('list', {}, options),
+      prepare: async () => parsePackagePreview(await packages('prepare', {}, undefined, 24*60*60*1000)),
+      cancel: (ticket: string) => packageList('cancel', { ticket }),
+      install: (ticket: string) => packageList('install', { ticket }),
+      rollback: (id: string) => packageList('rollback', { id }),
+      remove: (id: string, keepData: boolean) => packageList('remove', { id, keepData }),
     }),
   });
 }

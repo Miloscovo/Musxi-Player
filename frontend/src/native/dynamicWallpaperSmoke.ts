@@ -167,6 +167,8 @@ export async function verifyDynamicWallpaperUI() {
   }
   await deny(native.extensions.setEnabled('musxi.unknown', false), 404);
   await deny(request(host, 'extensions.setEnabled', { id: wallpaperExtensionId, enabled: 'true' }), 400);
+  await deny(request(host, 'extensions.webwallgl.import', { source: 'wallpaper.zip' }), 400);
+  await deny(native.extensions.webwallgl('import'), 403);
   await new Promise<void>((resolve,reject) => host.cefQuery!({
     request: JSON.stringify({ version: 1, command: 'extensions.list', params: {} }), persistent: true,
     onSuccess: () => reject(new Error('Persistent extensions command accepted')),

@@ -98,8 +98,9 @@ public:
         }
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0);
         HANDLE nullHandle = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-        STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-        si.hStdInput = childIn; si.hStdOutput = childOut; si.hStdError = nullHandle;
+        STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof(si); si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.StartupInfo.wShowWindow = SW_HIDE;
+        si.StartupInfo.hStdInput = childIn; si.StartupInfo.hStdOutput = childOut; si.StartupInfo.hStdError = nullHandle;
         PROCESS_INFORMATION pi{};
         std::wstring cmd = L"\"" + node.wstring() + L"\" \"" + service.wstring() + L"\"";
         job=CreateJobObjectW(nullptr,nullptr);
@@ -108,7 +109,21 @@ public:
             CloseHandle(childIn);CloseHandle(childOut);if(nullHandle!=INVALID_HANDLE_VALUE)CloseHandle(nullHandle);
             stop();error=L"无法建立接口进程回收机制";return false;
         }
-        bool ok = CreateProcessW(node.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, service.parent_path().c_str(), &si, &pi);
+        // Do not inherit the pipe ends of another subprocess being created concurrently.
+        HANDLE handles[]{childIn,childOut,nullHandle};
+        SIZE_T bytes=0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+        std::vector<unsigned char> attributes(bytes);
+        auto list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        bool ok=false;
+        if(nullHandle!=INVALID_HANDLE_VALUE && bytes && InitializeProcThreadAttributeList(list,1,0,&bytes)){
+            si.lpAttributeList=list;
+            if(UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr))
+                ok=CreateProcessW(node.c_str(),cmd.data(),nullptr,nullptr,TRUE,
+                    CREATE_NO_WINDOW|CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT,nullptr,
+                    service.parent_path().c_str(),&si.StartupInfo,&pi)!=FALSE;
+            DeleteProcThreadAttributeList(list);
+        }
         CloseHandle(childIn); CloseHandle(childOut); if (nullHandle != INVALID_HANDLE_VALUE) CloseHandle(nullHandle);
         if (!ok) { stop(); error = L"酷狗接口进程启动失败"; return false; }
         if(!AssignProcessToJobObject(job,pi.hProcess)) {

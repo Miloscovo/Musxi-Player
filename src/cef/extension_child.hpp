@@ -49,14 +49,25 @@ inline void verifyExtensionToken(HANDLE process,PSID expected) {
     if(!checked || !allowed || (granted&3)!=2)throw extensionSandboxError("lpac_access_check",checked?granted:error);
 }
 
-inline std::string extensionChild(const std::filesystem::path& executable,std::wstring arguments,
-    const std::filesystem::path& directory,const std::string& message,SECURITY_CAPABILITIES* sandbox=nullptr,
-    const std::function<std::string(const std::string&)>& broker={},ULONGLONG hostTimeoutMs=20000) {
-    constexpr size_t outputLimit=512*1024;
+struct ExtensionProcess {
+    ExtensionHandle input,output,job,process;
+    ~ExtensionProcess() {
+        if(process.value){
+            if(WaitForSingleObject(process.value,0)==WAIT_TIMEOUT)TerminateProcess(process.value,1);
+            WaitForSingleObject(process.value,INFINITE);
+        }
+    }
+};
+
+inline void launchExtensionProcess(ExtensionProcess& child,const std::filesystem::path& executable,
+    const std::wstring& arguments,const std::filesystem::path& directory,SECURITY_CAPABILITIES* sandbox) {
+    auto& [input,output,job,process]=child;
     SECURITY_ATTRIBUTES inherited{sizeof(inherited),nullptr,TRUE};
-    ExtensionHandle input,childInput,output,childOutput,errors,job,process,thread;
-    if(message.size()>4000 || !CreatePipe(&childInput.value,&input.value,&inherited,0)
-        || !CreatePipe(&output.value,&childOutput.value,&inherited,0))
+    ExtensionHandle childInput,childOutput,errors,thread;
+    if(!CreatePipe(&childInput.value,&input.value,nullptr,0)
+        || !CreatePipe(&output.value,&childOutput.value,nullptr,0)
+        || !SetHandleInformation(childInput.value,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)
+        || !SetHandleInformation(childOutput.value,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT))
         throw std::runtime_error("extension_child_io");
     errors.value=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherited,OPEN_EXISTING,0,nullptr);
     if(errors.value==INVALID_HANDLE_VALUE)throw std::runtime_error("extension_child_io");
@@ -105,6 +116,7 @@ inline std::string extensionChild(const std::filesystem::path& executable,std::w
             if(!length || length>=32768)throw extensionSandboxError("profile_environment",GetLastError());
             environment+=name;environment+=L"=";environment+=value;environment.push_back(L'\0');
         }
+        environment.push_back(L'\0');
     }
     if(!CreateProcessW(executable.c_str(),commandBuffer.data(),nullptr,nullptr,TRUE,
         CREATE_NO_WINDOW|CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT,
@@ -117,6 +129,17 @@ inline std::string extensionChild(const std::filesystem::path& executable,std::w
     }
     if(sandbox)verifyExtensionToken(process.value,sandbox->AppContainerSid);
     if(ResumeThread(thread.value)==DWORD(-1))throw std::runtime_error("extension_child_start");
+}
+
+inline std::string extensionChild(const std::filesystem::path& executable,std::wstring arguments,
+    const std::filesystem::path& directory,const std::string& message,SECURITY_CAPABILITIES* sandbox=nullptr,
+    const std::function<std::string(const std::string&)>& broker={},ULONGLONG hostTimeoutMs=20000,
+    const std::function<bool(std::string_view)>& consumeLine={}) {
+    constexpr size_t outputLimit=512*1024;
+    if(message.size()>4000)throw std::runtime_error("extension_child_io");
+    ExtensionProcess child;
+    launchExtensionProcess(child,executable,arguments,directory,sandbox);
+    auto& [input,output,job,process]=child;
     const auto send=[&](const std::string& frame) {
         DWORD wrote=0;
         if(frame.size()>4000 || !WriteFile(input.value,frame.data(),static_cast<DWORD>(frame.size()),&wrote,nullptr) || wrote!=frame.size())
@@ -126,13 +149,26 @@ inline std::string extensionChild(const std::filesystem::path& executable,std::w
     if(!broker)input.reset();
     auto deadline=GetTickCount64()+(sandbox?3000:hostTimeoutMs);
     std::string response;
+    const bool streaming=!sandbox && !broker && static_cast<bool>(consumeLine);
+    std::string partialLine;
+    size_t streamBytes=0;
     while(GetTickCount64()<deadline) {
         DWORD available=0;
         if(PeekNamedPipe(output.value,nullptr,0,nullptr,&available,nullptr) && available) {
             char block[4096];DWORD read=0;
             if(!ReadFile(output.value,block,(std::min<DWORD>)(sizeof(block),available),&read,nullptr))
                 throw std::runtime_error("extension_child_io");
-            response.append(block,read);
+            if(streaming){
+                streamBytes+=read;
+                if(streamBytes>outputLimit)throw std::runtime_error("extension_child_output_limit");
+                partialLine.append(block,read);
+                size_t start=0;
+                for(size_t end;(end=partialLine.find('\n',start))!=std::string::npos;start=end+1){
+                    const auto line=std::string_view(partialLine).substr(start,end-start);
+                    if(!consumeLine(line))response.append(partialLine,start,end-start+1);
+                }
+                partialLine.erase(0,start);
+            }else response.append(block,read);
             if(response.size()>(sandbox?4096:outputLimit))throw std::runtime_error("extension_child_output_limit");
             if(input.value && response.find('\n')!=std::string::npos){
                 const auto filtered=broker(response);
@@ -144,6 +180,7 @@ inline std::string extensionChild(const std::filesystem::path& executable,std::w
             if(!GetExitCodeProcess(process.value,&exitCode) || exitCode!=0)
                 throw std::runtime_error("extension_child_failed:"+std::to_string(exitCode));
             if(PeekNamedPipe(output.value,nullptr,0,nullptr,&available,nullptr) && available)continue;
+            if(streaming)response+=partialLine;
             return response;
         }
     }

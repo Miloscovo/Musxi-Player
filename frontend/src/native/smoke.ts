@@ -875,6 +875,13 @@ export async function verifyWebPage() {
   document.querySelector<HTMLButtonElement>('button[aria-label="扩展"]')!.click();
   await waitFor(() => !!document.querySelector('.wallpaper-extension-card'), 'Built-in wallpaper extension is missing');
   if (document.querySelector('.extension-card')) throw new Error('Floating widgets still appear as an extension');
+  await waitFor(() => !!document.querySelector('.extensions-header .header-actions .local-extension-import:enabled'),
+    'Local extension import did not appear in the page header');
+  if (document.querySelector('.local-extension-status [role=alert]') || document.querySelector('.local-extension-packages'))
+    throw new Error('The local extension overview did not load as individual cards');
+  const localPackages = await native.extensions.packages.list();
+  if (document.querySelectorAll('.extension-card-grid > .local-extension-card').length !== localPackages.length)
+    throw new Error('Local extension packages do not share the wallpaper card grid');
   document.querySelector<HTMLButtonElement>('.settings-nav')!.click();
   await waitFor(() => !!settingsTab('关于与更新'), 'Settings tabs are missing');
   if (document.querySelectorAll('.settings-sections button').length !== 5 || settingsTab('全屏应用内悬浮组件'))

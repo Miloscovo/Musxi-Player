@@ -1,18 +1,19 @@
 """Official WebWallGL release installation and startup verification."""
-import ctypes
 import hashlib
 import http.client
 from pathlib import Path
 import re
-import struct
 import shutil
 import ssl
 import tempfile
+from time import monotonic
 import urllib.parse
 import urllib.error
 import urllib.request
+import zipfile
 
-from extension_packages import MAX_ARCHIVE, PackageError, Store, atomic_json, manifest_data, no_reparse, require, version_key
+from extension_packages import (MAX_ARCHIVE, PackageError, Store, atomic_json, manifest_data, no_reparse,
+                                require, verify_signature, version_key)
 
 
 PACKAGE_ID = "com.github.miloscovo.webwallgl"
@@ -22,29 +23,11 @@ RETRYABLE_HTTP_STATUS = (408, 429, 500, 502, 503, 504)
 NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)
 
 
-def verify_signature(raw, signature, public):
-    require(len(public) == 128 and len(signature) == 64, "invalid_signature")
-    bcrypt = ctypes.WinDLL("bcrypt")
-    provider, key = ctypes.c_void_p(), ctypes.c_void_p()
-    blob = struct.pack("<II", 0x31534345, 32) + bytes.fromhex(public)
-    digest = hashlib.sha256(raw).digest()
-    require(bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(provider), "ECDSA_P256", None, 0) == 0, "invalid_signature")
-    try:
-        require(bcrypt.BCryptImportKeyPair(provider, None, "ECCPUBLICBLOB", ctypes.byref(key),
-                                          blob, len(blob), 0) == 0, "invalid_signature")
-        try:
-            require(bcrypt.BCryptVerifySignature(key, None, digest, len(digest),
-                                                 signature, len(signature), 0) == 0, "invalid_signature")
-        finally:
-            bcrypt.BCryptDestroyKey(key)
-    finally:
-        bcrypt.BCryptCloseAlgorithmProvider(provider, 0)
-
-
 def checked_package(path, version, public):
     manifest = no_reparse(path / "manifest.json")
     signature = no_reparse(path / "manifest.sig")
-    require(manifest.stat().st_size <= 65536 and signature.stat().st_size == 64, "invalid_signature")
+    require(manifest.stat().st_size <= 65536 and signature.is_file() and signature.stat().st_size == 64,
+            "invalid_signature")
     raw = manifest.read_bytes()
     verify_signature(raw, signature.read_bytes(), public)
     data, files = manifest_data(raw, version)
@@ -81,22 +64,38 @@ def release_tag(opener):
     return raw.decode("ascii").strip()
 
 
-def download_release(archive):
+def download_release(archive, progress=lambda *_: None):
     opener = urllib.request.build_opener(ReleaseRedirect())
     tag = None
     for attempt in range(2):
         try:
             if tag is None:
+                progress("checking")
                 tag = release_tag(opener)
             url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/webwallgl.zip"
+            progress("downloading", 0)
             with opener.open(url, timeout=15) as incoming, archive.open("wb") as output:
                 size = 0
-                declared = incoming.headers.get("Content-Length")
+                length = incoming.headers.get("Content-Length")
+                declared = int(length) if length is not None else None
+                require(declared is None or declared <= MAX_ARCHIVE, "package_too_large")
+                total = declared if declared is not None and declared > 0 else None
+                if total is not None:
+                    progress("downloading", 0, total)
+                reported, last_report = 0, monotonic()
                 while block := incoming.read(65536):
                     size += len(block)
                     require(size <= MAX_ARCHIVE, "package_too_large")
+                    if declared is not None and size > declared:
+                        raise http.client.IncompleteRead(b"")
                     output.write(block)
-                if declared is not None and size != int(declared):
+                    now = monotonic()
+                    if size - reported >= 256 * 1024 or now - last_report >= .25:
+                        progress("downloading", size, total)
+                        reported, last_report = size, now
+                if size != reported:
+                    progress("downloading", size, total)
+                if declared is not None and size != declared:
                     raise http.client.IncompleteRead(b"")
             return tag.removeprefix("dynamic-wallpaper-v")
         except urllib.error.HTTPError as error:
@@ -108,10 +107,14 @@ def download_release(archive):
             raise PackageError("wallpaper_network_unavailable")
 
 
-def command(root, version, request):
+def command(root, version, request, emit_progress=None):
     action, public = request["operation"], request["public"]
     store = Store(root, version)
     record = store.active.get(PACKAGE_ID)
+
+    def progress(phase, received=0, total=None):
+        if emit_progress is not None:
+            emit_progress({"phase": phase, "receivedBytes": received, "totalBytes": total})
 
     if action == "check":
         if not record:
@@ -155,25 +158,35 @@ def command(root, version, request):
         require(record and record.get("previous"), "package_not_found")
         result = checked_package(store.location(store.versions, record["previous"]["key"]), version, public)
         return restore(result)
-    require(action == "download" and len(public) == 128, "wallpaper_signing_unavailable")
-    with tempfile.TemporaryDirectory() as temporary:
-        archive = Path(temporary) / "webwallgl.zip"
-        release_version = download_release(archive)
+    def install(archive, release_version=None):
+        progress("verifying")
         preview = store.prepare(archive)
         staged = store.location(store.stage, preview["ticket"])
         try:
             checked = checked_package(no_reparse(staged / "payload"), version, public)
-            require(checked["version"] == release_version, "invalid_wallpaper_package")
+            require(release_version is None or checked["version"] == release_version, "invalid_wallpaper_package")
             if record and version_key(checked["version"]) <= version_key(record["active"]["version"]):
                 require(version_key(checked["version"]) == version_key(record["active"]["version"]), "older_wallpaper_package")
                 try:
                     checked_package(store.location(store.versions, record["active"]["key"]), version, public)
                 except (OSError, PackageError, ValueError):
+                    progress("installing")
                     store.install(preview["ticket"], repair=True)
                     return {"version": checked["version"], "updated": True}
                 return {"version": record["active"]["version"], "updated": False}
+            progress("installing")
             store.install(preview["ticket"])
             return {"version": checked["version"], "updated": True}
         finally:
             if staged.exists():
                 shutil.rmtree(staged)
+
+    require(action in ("download", "import") and len(public) == 128, "wallpaper_signing_unavailable")
+    if action == "import":
+        try:
+            return install(Path(request["source"]))
+        except zipfile.BadZipFile as error:
+            raise PackageError("invalid_wallpaper_package") from error
+    with tempfile.TemporaryDirectory() as temporary:
+        archive = Path(temporary) / "webwallgl.zip"
+        return install(archive, download_release(archive, progress))

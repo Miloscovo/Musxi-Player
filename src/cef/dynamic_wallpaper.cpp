@@ -21,6 +21,7 @@ fs::path configPath,extensionPath,assetPath;
 std::map<std::string,std::vector<unsigned char>> installedAssets;
 std::string installedVersion,pendingVersion,packageMessage;
 const char* packageStatus="ok";
+std::optional<WallpaperDownloadProgress> downloadProgress;
 unsigned healthGeneration=0;
 bool checkingRenderer=false;
 Json config={{"selected",""},{"directories",Json::array()},{"fps",60},{"quality","standard"}};
@@ -34,6 +35,19 @@ unsigned revision=0;
 std::map<std::string,Project> sessions;
 unsigned serial=0;
 bool testing=false;
+void setDownloadProgress(std::optional<WallpaperDownloadProgress> next) {
+    std::lock_guard lock(guard);
+    if(downloadProgress==next)return;
+    downloadProgress=std::move(next);
+    ++extensionRevision;
+}
+struct DownloadProgressScope {
+    const bool active;
+    explicit DownloadProgressScope(bool active):active(active) {
+        if(active)setDownloadProgress(WallpaperDownloadProgress{"checking"});
+    }
+    ~DownloadProgressScope(){if(active)setDownloadProgress(std::nullopt);}
+};
 void save(const Json& next) {
     saveExtensionJson(configPath,next);
     config=next;
@@ -71,6 +85,12 @@ Json wallpaperExtensionFields() {
         wallpaper["pendingVersion"]=pendingVersion;
         wallpaper["packageMessage"]=packageMessage;
         wallpaper["packageStatus"]=packageStatus;
+        if(downloadProgress) {
+            Json total=nullptr;
+            if(downloadProgress->totalBytes)total=*downloadProgress->totalBytes;
+            wallpaper["downloadProgress"]={{"phase",downloadProgress->phase},
+                {"receivedBytes",downloadProgress->receivedBytes},{"totalBytes",std::move(total)}};
+        }
     }
     if(preferencesFailed)wallpaper["reason"]={{"code","extension_preferences_unavailable"},{"retryable",true}};
     return wallpaper;
@@ -268,9 +288,11 @@ musxi::LibraryReply accessWallpaperExtension(std::optional<bool> next,ExtensionS
     state={extensionRevision,wallpaperExtensionFields()};
     return {0,{},{}};
 }
-musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
+musxi::LibraryReply wallpaperPackageCommand(const std::string& command,const fs::path& source) {
     std::lock_guard operationLock(packageOperations);
     if(testing)return {403,"测试档案禁止联网安装扩展",{}};
+    const bool importing=command=="extensions.webwallgl.import";
+    const bool downloading=command=="extensions.webwallgl.download";
     if(command=="extensions.webwallgl.loaded" || command=="extensions.webwallgl.failed") {
         std::lock_guard lock(guard);
         if(checkingRenderer && command=="extensions.webwallgl.failed") {
@@ -287,8 +309,13 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
     }
     try {
         if(command=="extensions.webwallgl.check")return {0,{},officialWallpaperPackage("check")};
-        if(command=="extensions.webwallgl.download"){
-            const auto result=Json::parse(officialWallpaperPackage("download"));
+        if(downloading || importing){
+            if(importing && source.empty())return {0,{},"null"};
+            const DownloadProgressScope progressScope(downloading);
+            const WallpaperProgressCallback publish=downloading ? WallpaperProgressCallback([](auto value) {
+                setDownloadProgress(std::move(value));
+            }) : WallpaperProgressCallback{};
+            const auto result=Json::parse(officialWallpaperPackage(importing?"import":"download",source,publish));
             std::lock_guard lock(guard);
             if(installedVersion.empty()){
                 switchWallpaper(false,true);
@@ -311,10 +338,23 @@ musxi::LibraryReply wallpaperPackageCommand(const std::string& command) {
     }catch(const std::exception& error){
         const std::string_view reason=error.what();
         if(reason=="wallpaper_signing_unavailable")return {503,"此构建尚未配置官方扩展签名公钥",{}};
-        if(reason=="wallpaper_network_unavailable" || reason=="extension_child_timeout")
-            return {503,"连接 GitHub Releases 超时或中断，请重试",{}};
-        if(reason=="wallpaper_release_unavailable")return {503,"GitHub Releases 上暂时找不到可下载的扩展包",{}};
         if(reason=="requires_newer_host")return {409,"该版本的动态壁纸扩展需要更新播放器",{}};
+        if(importing){
+            if(reason=="older_wallpaper_package")return {409,"所选扩展包版本不高于当前已安装版本",{}};
+            if(reason=="version_conflict")return {409,"已安装同版本扩展包，但内容不同",{}};
+            if(reason=="invalid_signature" || reason=="invalid_wallpaper_package" || reason=="invalid_package"
+                || reason=="digest_mismatch" || reason=="invalid_extension_id")
+                return {400,"所选文件不是有效的官方动态壁纸扩展包",{}};
+            if(reason=="package_too_large")return {413,"所选扩展包超过大小限制",{}};
+            if(reason=="extension_child_timeout")return {503,"校验离线扩展包超时，请重试",{}};
+            return {500,"无法导入动态壁纸扩展包，请检查文件及档案目录权限",{}};
+        }
+        if(reason=="wallpaper_network_unavailable" || reason=="extension_child_timeout")
+            return {503,downloading?"连接 GitHub Releases 超时或中断，请重试，或使用“导入离线包”。"
+                :"连接 GitHub Releases 超时或中断，请重试",{}};
+        if(reason=="wallpaper_release_unavailable")
+            return {503,downloading?"GitHub Releases 上暂时找不到扩展包，请重试，或使用“导入离线包”。"
+                :"GitHub Releases 上暂时找不到可下载的扩展包",{}};
         return {500,"无法处理动态壁纸扩展，请检查网络或重试",{}};
     }
     return {404,"未知动态壁纸扩展操作",{}};

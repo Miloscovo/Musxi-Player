@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseDynamicState, parseWallpaperListing, parseWallpaperSession, createDynamicWallpaperClient, wallpaperOrigin } from '../src/native/dynamicWallpaper.ts';
 import { createDemoTransport } from '../src/demo/context.ts';
 import { createExtensionsClient, wallpaperExtensionId } from '../src/native/extensions.ts';
+import { wallpaperDownloadFeedback } from '../src/views/wallpaperDownload.ts';
 
 test('the unified extension commands and the wallpaper client share one enabled preference', async () => {
   const host = createDemoTransport();
@@ -55,6 +56,77 @@ test('dynamic wallpaper is opt-in and enabling does not scan or open a renderer'
   assert.equal((await client.getState()).fps,30);
   assert.deepEqual(await client.scan(), { items: [], directories: [] });
   assert.equal((await client.setEnabled(false)).enabled, false);
+});
+
+test('offline wallpaper import is one-shot, admits picker cancellation and validates success', async () => {
+  let result: unknown = null;
+  const queries: unknown[] = [];
+  const client = createExtensionsClient({
+    cefQuery({ request, persistent, onSuccess }) {
+      queries.push({ ...JSON.parse(request), persistent });
+      onSuccess(JSON.stringify({ version: 1, result }));
+      return 1;
+    },
+    cefQueryCancel() {},
+  });
+  assert.equal(await client.webwallgl('import'), null);
+  assert.deepEqual(queries, [{ command: 'extensions.webwallgl.import', version: 1, params: {}, persistent: false }]);
+  await assert.rejects(client.webwallgl('download'), { code: 502 });
+  result = { enabled: false, selected: '', directories: [], fps: 60, quality: 'standard',
+    rendererCheck: `${wallpaperOrigin}/health/player.html?v=1` };
+  assert.deepEqual(await client.webwallgl('import'), result);
+  assert.equal(await createExtensionsClient(createDemoTransport()).webwallgl('import'), null);
+});
+
+test('official snapshots validate bounded download progress and retain pending versions', async () => {
+  let downloadProgress: unknown;
+  const client = createExtensionsClient({
+    cefQuery({ onSuccess }) {
+      onSuccess(JSON.stringify({ version: 1, result: { revision: 3, extensions: [{
+        id: wallpaperExtensionId, name: 'Wallpaper', version: '1.0.0', point: 'Wallpaper',
+        source: 'official', installed: true, pendingVersion: '2.0.0', packageMessage: '重启播放器后应用更新',
+        permissions: [], canDisable: true, enabled: true, state: 'idle', downloadProgress,
+      }] } }));
+      return 1;
+    },
+    cefQueryCancel() {},
+  });
+  for (const progress of [
+    undefined,
+    ...['checking', 'verifying', 'installing'].map(phase => ({ phase, receivedBytes: 0, totalBytes: null })),
+    { phase: 'downloading', receivedBytes: 25, totalBytes: 100 },
+    { phase: 'downloading', receivedBytes: 25, totalBytes: null },
+  ]) {
+    downloadProgress = progress;
+    const [entry] = (await client.list()).extensions;
+    assert.deepEqual(entry.downloadProgress, progress);
+    assert.equal(entry.pendingVersion, '2.0.0');
+  }
+  for (const progress of [
+    null, { phase: 'repairing', receivedBytes: 0, totalBytes: null },
+    { phase: 'verifying', receivedBytes: 1, totalBytes: null },
+    { phase: 'downloading', receivedBytes: 1, totalBytes: 0 },
+    { phase: 'downloading', receivedBytes: 10, totalBytes: 9 },
+    { phase: 'downloading', receivedBytes: -1, totalBytes: null },
+    { phase: 'downloading', receivedBytes: 0.1, totalBytes: null },
+    { phase: 'downloading', receivedBytes: 0, totalBytes: 33 * 1024 * 1024 },
+    { phase: 'downloading', receivedBytes: 0 },
+  ]) {
+    downloadProgress = progress;
+    await assert.rejects(client.list(), { code: 502 });
+  }
+});
+
+test('the download card distinguishes queued, byte progress, verification and idle', () => {
+  assert.deepEqual(wallpaperDownloadFeedback(undefined, true),
+    { label: '正在准备下载…', percentage: null, detail: '' });
+  assert.deepEqual(wallpaperDownloadFeedback({ phase: 'downloading', receivedBytes: 20, totalBytes: 50 }, true),
+    { label: '正在下载扩展包…', percentage: 40, detail: '40%' });
+  assert.deepEqual(wallpaperDownloadFeedback({ phase: 'downloading', receivedBytes: 2048, totalBytes: null }, true),
+    { label: '正在下载扩展包…', percentage: null, detail: '已下载 2 KB' });
+  assert.deepEqual(wallpaperDownloadFeedback({ phase: 'verifying', receivedBytes: 0, totalBytes: null }, false),
+    { label: '正在解包并验证签名…', percentage: null, detail: '' });
+  assert.equal(wallpaperDownloadFeedback(undefined, false), null);
 });
 
 test('wallpaper settings migrate defaults and reject invalid settings and scan diagnostics', () => {

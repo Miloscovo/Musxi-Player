@@ -1,7 +1,7 @@
 import { AccountDialog, PlatformIcon } from '../components/AccountDialog';
 import { platformNames, type MusicPlatform } from '../native/library';
 import { isDemoMode } from '../demo/context.ts';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { useLibrary } from '../composables/useLibrary';
@@ -10,6 +10,7 @@ import type { PlayerState } from '../native/types';
 import type { Theme } from '../native/window';
 import { safeImage, type Track } from '../native/library';
 import CoverImage from '../components/CoverImage';
+import { ExtensionIcon } from '../components/ExtensionIcon';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { SidebarProvider, Sidebar, SidebarRail } from '../components/ui/sidebar';
@@ -62,6 +63,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   const playlistRows = state?.tracks || [];
   const [searchRows, setSearchRows] = useState<Track[]>([]);
   const [view, setView] = useState<'library' | 'search' | 'settings' | 'recent' | 'extensions'>('library');
+  const [extensionHeaderActions, setExtensionHeaderActions] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState(''); const [showTracks, setShowTracks] = useState(false);
   const [requestedPlaylist, setRequestedPlaylist] = useState('');
   const [playlistOpenRejected, setPlaylistOpenRejected] = useState(false);
@@ -152,7 +154,9 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   useEffect(() => { if (state) rememberPlaylistLoadingCounts(localStorage, state, pending, error); }, [state, pending, error]);
   const tracksVisible = view === 'recent' || (view === 'search' && showTracks) || (view === 'library' && showTracks);
   const fixedPageHeader = discoveryHome || view === 'settings' || view === 'extensions' || (view === 'library' && !showTracks);
-  const PageBody = fixedPageHeader ? 'div' : Fragment;
+  const renderPageBody = (children: ReactNode) => fixedPageHeader
+    ? <div ref={pageScroll} className={`page-scroll${scrollbarVisible ? ' scrollbar-visible' : ''}`}>{children}</div>
+    : children;
   const navigationKey = JSON.stringify([view, view === 'settings' ? settingsSection :
     view === 'library' ? [librarySection, showTracks, showTracks ? state?.playlistId : ''] : view === 'search' ? showTracks : '']);
   const [navigationRevision, setNavigationRevision] = useState(0);
@@ -322,7 +326,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
       <Button variant="unstyled" className={view === 'recent' ? 'selected' : ''} aria-pressed={view === 'recent'} onClick={() => navigate(() => { resetScroll(); setPlaylistQuery(''); setView('recent'); setShowTracks(false); })}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg> 最近播放</Button>
       <Button variant="unstyled" className={`extensions-nav${view === 'extensions' ? ' selected' : ''}`} aria-label="扩展" aria-pressed={view === 'extensions'} onClick={() => navigate(() => { resetScroll(); setView('extensions'); setShowTracks(false); })}>
-        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 7H4a1 1 0 0 0-1 1v3.5h1.5a2 2 0 0 1 0 4H3V20a1 1 0 0 0 1 1h3.5v-1.5a2 2 0 0 1 4 0V21H16a1 1 0 0 0 1-1v-4.5h1.5a2.5 2.5 0 0 0 0-5H17V8a1 1 0 0 0-1-1h-4.5V5.5a2.5 2.5 0 0 0-5 0V7Z"/></svg> 扩展</Button>
+        <ExtensionIcon className="icon"/> 扩展</Button>
       <Button variant="unstyled" className={`settings-nav${view === 'settings' ? ' selected' : ''}`} aria-label="设置" onClick={() => navigate(() => { resetScroll(); setView('settings'); setShowTracks(false); })}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.73v.5a2 2 0 0 1-1 1.73l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.73v-.5a2 2 0 0 1 1-1.73l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> 设置</Button>
     </aside>;
@@ -330,13 +334,14 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     <Sidebar asChild>{sidebar}</Sidebar>
     <SidebarRail/>
     <div ref={content} className={`library-content${fixedPageHeader ? ' fixed-page-header' : ''}${scrollbarVisible ? ' scrollbar-visible' : ''}`} onScroll={checkLoadMore}>
-      {!(view === 'extensions' && dynamicWallpaper.manager && dynamicWallpaper.settings.enabled) && <header className={view === 'library' ? (showTracks ? 'playlist-header' : 'library-home-header') : ''}><div className="page-heading">
+      {!(view === 'extensions' && dynamicWallpaper.manager && dynamicWallpaper.settings.enabled) && <header className={view === 'library' ? (showTracks ? 'playlist-header' : 'library-home-header') : view === 'extensions' ? 'extensions-header' : ''}><div className="page-heading">
         {view === 'library' && showTracks && <Button variant="unstyled" className="back-button" aria-label={discoveryDetail ? "返回发现" : "返回歌单"} onClick={() => navigate(() => {
           if (discoveryDetail) { clearDiscoverySearch(); setView("search"); }
           else { resetScroll(); setRequestedPlaylist(''); setShowTracks(false); }
         })}><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg></Button>}
-        <h1 className={view === 'recent' ? 'recent-title' : view === 'search' ? 'discovery-title' : view === 'settings' ? 'settings-title' : view === 'extensions' ? 'extensions-title' : ''}>{view === 'recent' ? '最近播放' : view === 'extensions' ? '扩展' : view === 'settings' ? '设置' : view === 'search' ? '发现' : discoveryDetail ? discoveryDetail.name : showTracks ? (isLocal && state?.playlistId === 'musxi:local' ? '本地歌曲整合' : playlistTitle) : '音乐库'}</h1>
-      </div><div className="header-actions">
+        <h1 tabIndex={view === 'extensions' ? -1 : undefined}
+          className={view === 'recent' ? 'recent-title' : view === 'search' ? 'discovery-title' : view === 'settings' ? 'settings-title' : view === 'extensions' ? 'extensions-title' : ''}>{view === 'recent' ? '最近播放' : view === 'extensions' ? '扩展' : view === 'settings' ? '设置' : view === 'search' ? '发现' : discoveryDetail ? discoveryDetail.name : showTracks ? (isLocal && state?.playlistId === 'musxi:local' ? '本地歌曲整合' : playlistTitle) : '音乐库'}</h1>
+      </div><div className="header-actions" ref={view === 'extensions' ? setExtensionHeaderActions : undefined}>
         {view === 'recent' && <Button variant="ghost" className="playlist-play-button" disabled={pending || !state?.recent?.length} onClick={()=>void lib.recentClear()}>清空记录</Button>}
         {view === 'library' && showTracks && <Button variant="ghost" className="playlist-play-button" aria-label="播放歌单" title="播放歌单"
           disabled={busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete || !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform) || (!!discoveryDetail && state?.playlistId !== discoveryDetail.id)} onClick={() => {
@@ -387,7 +392,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
             setDiscoveryChoice(platform); localStorage.setItem('discovery-platform', platform); resetScroll();
           }}>{platformNames[platform]}</Button>)}
       </nav>}
-      <PageBody {...(fixedPageHeader ? { ref: pageScroll, className: `page-scroll${scrollbarVisible ? ' scrollbar-visible' : ''}` } : {})}>
+      {renderPageBody(<>
       {isLocal && !showTracks && <div className="playlist-grid local-import-grid">
         <Button variant="ghost" className="playlist local-all" disabled={busy} onClick={() => void open('musxi:local')}>
           <CoverImage url=""/><div className="playlist-info"><strong>本地歌曲整合</strong>{state?.playlistId === 'musxi:local' && <span>{state.trackCount} 首</span>}</div>
@@ -424,7 +429,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
           </DialogContent>
         </Dialog>
       </div>}
-      {view === 'extensions' ? <ExtensionsView wallpaper={dynamicWallpaper}/> : view === 'settings' ? settingsSection === 'updates' && updates ? <UpdateSettings updates={updates}/> : settingsSection === 'shortcuts' ? <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled}/> : settingsSection === 'lyrics' ? <><LyricsSettings coverUrl={state?.now?.cover}/><FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={() => navigate(() => { resetScroll(); jumpToFullscreenAppShortcuts.current = true; setSettingsSection('shortcuts'); })}/></> : settingsSection === 'playback' ? <PlaybackSettings/> : <AppearanceSettings appearance={appearance ?? { mode: theme === 'dark' || theme === 'glass' ? 'dark' : 'light', transparent: theme === 'glass' || theme === 'glass-light', tone: 'green' }} onAppearance={onAppearance ?? (() => {})} transparency={transparency} onTransparency={onTransparency ?? (() => {})}
+      {view === 'extensions' ? <ExtensionsView wallpaper={dynamicWallpaper} headerActions={extensionHeaderActions}/> : view === 'settings' ? settingsSection === 'updates' && updates ? <UpdateSettings updates={updates}/> : settingsSection === 'shortcuts' ? <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled}/> : settingsSection === 'lyrics' ? <><LyricsSettings coverUrl={state?.now?.cover}/><FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={() => navigate(() => { resetScroll(); jumpToFullscreenAppShortcuts.current = true; setSettingsSection('shortcuts'); })}/></> : settingsSection === 'playback' ? <PlaybackSettings/> : <AppearanceSettings appearance={appearance ?? { mode: theme === 'dark' || theme === 'glass' ? 'dark' : 'light', transparent: theme === 'glass' || theme === 'glass-light', tone: 'green' }} onAppearance={onAppearance ?? (() => {})} transparency={transparency} onTransparency={onTransparency ?? (() => {})}
         wallpaper={wallpaper} wallpaperEnabled={wallpaperEnabled} onWallpaperEnabled={onWallpaperEnabled} playerTransparent={playerTransparent} onPlayerTransparent={onPlayerTransparent} liquidGlass={liquidGlass} onLiquidGlass={onLiquidGlass}
         dynamicWallpaperEnabled={dynamicWallpaper.settings.enabled} onDynamicWallpaper={() => navigate(() => {resetScroll();setView('extensions');setShowTracks(false);dynamicWallpaper.setManager(dynamicWallpaper.settings.enabled);})}/> : view === 'library' && !showTracks ? <>
         {!isLocal && <>
@@ -456,7 +461,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
           </div>
         </div>
       </>}
-      </PageBody>
+      </>)}
     </div>
     {account && <AccountDialog key={accountPlatform || 'chooser'} open={account} onOpenChange={setAccount} initialPlatform={accountPlatform} library={lib}/>}
   </section></SidebarProvider>;

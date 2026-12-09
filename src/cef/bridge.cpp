@@ -228,8 +228,18 @@ public:
                 }
                 if(persistent){callback->Failure(400,"Persistent command not allowed");return true;}
                 if(command.rfind("extensions.webwallgl.",0)==0 && params.empty()){
-                    CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,callback]{
-                        const auto reply=wallpaperPackageCommand(command);
+                    std::filesystem::path source;
+                    if(command=="extensions.webwallgl.import"){
+                        if(smoke_){callback->Failure(403,"测试档案禁止安装官方扩展");return true;}
+                        try {source=chooseExtensionPackage(testWindow_?testWindow_:window_,L"导入并安装");}
+                        catch(const std::exception&) {callback->Failure(500,"无法打开扩展包文件选择器");return true;}
+                        if(source.empty()){
+                            callback->Success(Json{{"version",1},{"result",nullptr}}.dump());
+                            return true;
+                        }
+                    }
+                    CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,source,callback]{
+                        const auto reply=wallpaperPackageCommand(command,source);
                         CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
                             if(reply.code)callback->Failure(reply.code,reply.message);
                             else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
@@ -238,8 +248,11 @@ public:
                     return true;
                 }
                 if(command.rfind("extensions.packages.",0)==0){
-                    const auto selected=command=="extensions.packages.prepare" && params.empty()
-                        ?chooseExtensionPackage(testWindow_?testWindow_:window_):std::filesystem::path{};
+                    std::filesystem::path selected;
+                    if(command=="extensions.packages.prepare" && params.empty()){
+                        try {selected=chooseExtensionPackage(testWindow_?testWindow_:window_);}
+                        catch(const std::exception&) {callback->Failure(500,"无法打开扩展包文件选择器");return true;}
+                    }
                     CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,params,selected,callback]{
                         const auto reply=extensionPackageCommand(command,params.dump(),selected);
                         CefPostTask(TID_UI,new WallpaperTask([reply,callback]{

@@ -34,6 +34,10 @@ target_link_libraries(cef_bridge PRIVATE music_application libcef_dll_wrapper li
 
 # CEF is the application host; Core and Application remain C++17 targets.
 add_library(cef_host SHARED host.cpp dynamic_wallpaper.cpp wallpaper_dialog.cpp system_media.cpp extension_packages.cpp extension_registry.cpp webwallgl_package.cpp)
+set(extension_worker_sources extension_worker.cpp extension_credentials.cpp extension_broker.cpp)
+set(extension_worker_libraries userenv advapi32 ole32 crypt32 bcrypt winhttp shlwapi)
+target_sources(cef_host PRIVATE ${extension_worker_sources})
+target_link_libraries(cef_host PRIVATE ${extension_worker_libraries})
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/webwallgl-release-public-key.txt" official_webwallgl_key LIMIT_COUNT 1)
 set(MUSXI_WEBWALLGL_PUBLIC_KEY "${official_webwallgl_key}" CACHE STRING "Official WebWallGL P-256 public point as 128 hexadecimal digits")
@@ -123,6 +127,17 @@ if(BUILD_TESTING)
     -File "${PROJECT_SOURCE_DIR}/tests/extension-sandbox.ps1"
     -Worker "$<TARGET_FILE:extension-sandbox-worker>" -Probe "$<TARGET_FILE:extension-sandbox-test>")
   set_tests_properties(extension-sandbox PROPERTIES TIMEOUT 60)
+  add_executable(extension-worker-fixture WIN32 "${PROJECT_SOURCE_DIR}/tests/extension-worker-fixture.cpp")
+  musxi_standard(extension-worker-fixture 20)
+  set_target_properties(extension-worker-fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(extension-worker-fixture PRIVATE ws2_32)
+  add_executable(extension-worker-test "${PROJECT_SOURCE_DIR}/tests/extension-worker.cpp" ${extension_worker_sources})
+  musxi_standard(extension-worker-test 20)
+  target_compile_definitions(extension-worker-test PRIVATE NOMINMAX)
+  target_link_libraries(extension-worker-test PRIVATE ${extension_worker_libraries} ws2_32)
+  add_dependencies(extension-worker-test extension-worker-fixture)
+  add_test(NAME extension-worker COMMAND extension-worker-test "$<TARGET_FILE:extension-worker-fixture>")
+  set_tests_properties(extension-worker PROPERTIES TIMEOUT 45)
   add_executable(webwallgl-native-select-test "${PROJECT_SOURCE_DIR}/tests/webwallgl-native-select.cpp"
     extension_packages.cpp webwallgl_package.cpp)
   musxi_standard(webwallgl-native-select-test 20)
@@ -158,7 +173,10 @@ foreach(asset services runtime)
               "${CMAKE_SOURCE_DIR}/build/${asset}" "${CEF_TARGET_OUT_DIR}/${asset}")
   endif()
 endforeach()
-add_custom_command(TARGET cef_ui_assets POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/services"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/services/extension_packages.py"
-    "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py" "${CEF_TARGET_OUT_DIR}/services")
+# Refresh Python-only edits and restore the current sources after bulk service staging.
+foreach(target cef_ui_assets cef_host)
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/services"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/services/extension_packages.py"
+      "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py" "${CEF_TARGET_OUT_DIR}/services")
+endforeach()

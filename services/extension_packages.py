@@ -1,4 +1,5 @@
 """Trusted local package manager. Package payloads are data until a runtime verifies them."""
+import ctypes
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import sys
 import uuid
 import zipfile
@@ -20,6 +22,7 @@ PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 RESERVED = re.compile(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", re.I)
 VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?", re.ASCII)
 LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
+PACKAGE_FIELDS = ("id", "name", "version", "permissions")
 
 
 class PackageError(Exception):
@@ -29,6 +32,25 @@ class PackageError(Exception):
 def require(condition, code="invalid_package"):
     if not condition:
         raise PackageError(code)
+
+
+def verify_signature(raw, signature, public):
+    require(len(signature) == 64 and re.fullmatch(r"[0-9a-fA-F]{128}", public), "invalid_signature")
+    bcrypt = ctypes.WinDLL("bcrypt")
+    provider, key = ctypes.c_void_p(), ctypes.c_void_p()
+    blob = struct.pack("<II", 0x31534345, 32) + bytes.fromhex(public)
+    digest = hashlib.sha256(raw).digest()
+    require(bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(provider), "ECDSA_P256", None, 0) == 0, "invalid_signature")
+    try:
+        require(bcrypt.BCryptImportKeyPair(provider, None, "ECCPUBLICBLOB", ctypes.byref(key),
+                                          blob, len(blob), 0) == 0, "invalid_signature")
+        try:
+            require(bcrypt.BCryptVerifySignature(key, None, digest, len(digest),
+                                                 signature, len(signature), 0) == 0, "invalid_signature")
+        finally:
+            bcrypt.BCryptDestroyKey(key)
+    finally:
+        bcrypt.BCryptCloseAlgorithmProvider(provider, 0)
 
 
 def version_key(value):
@@ -127,7 +149,7 @@ def unpack(source, destination, host_version):
             data, declared = manifest_data(raw, host_version)
             signature = paths.get("manifest.sig")
             if signature:
-                require(signature.filename == "manifest.sig" and 0 < signature.file_size <= 4096)
+                require(signature.filename == "manifest.sig")
             require(set(paths) - {"manifest.json", "manifest.sig"} == set(declared))
             for folded, item in declared.items():
                 info = paths[folded]
@@ -144,7 +166,7 @@ def unpack(source, destination, host_version):
                         output.write(block)
                 require(size == item["size"] and digest.hexdigest() == item["sha256"], "digest_mismatch")
             (destination / "manifest.json").write_bytes(raw)
-            if signature:
+            if signature and signature.file_size == 64:
                 (destination / "manifest.sig").write_bytes(package.read(signature))
             return data, hashlib.sha256(raw).hexdigest()
 
@@ -170,10 +192,20 @@ def atomic_json(path, value):
         temp.unlink(missing_ok=True)
 
 
+def read_signature_input(path, limit):
+    with no_reparse(path).open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= limit)
+        data = stream.read(limit + 1)
+    require(len(data) <= limit)
+    return data
+
+
 class Store:
-    def __init__(self, root, version):
+    def __init__(self, root, version, trusted_publishers=()):
         self.root = no_reparse(root)
         self.version = version
+        self.trusted_publishers = trusted_publishers
         self.stage = no_reparse(root / "staging")
         self.versions = no_reparse(root / "versions")
         self.registry = no_reparse(root / "registry.json")
@@ -202,10 +234,32 @@ class Store:
                 if KEY.fullmatch(path.name) and path.name not in keep:
                     shutil.rmtree(no_reparse(path))
 
+    def summary(self, item, directory):
+        summary = {key: item[key] for key in PACKAGE_FIELDS}
+        unverified = summary | {"source": "unverified"}
+        if not self.trusted_publishers:
+            return unverified
+        try:
+            directory = no_reparse(directory)
+            signature = read_signature_input(directory / "manifest.sig", 64)
+            require(len(signature) == 64)
+            raw = read_signature_input(directory / "manifest.json", 64 * 1024)
+            require(hashlib.sha256(raw).hexdigest() == item.get("digest"))
+            manifest = strict_json(raw)
+            require(isinstance(manifest, dict) and all(manifest.get(key) == value for key, value in summary.items()))
+        except (OSError, ValueError, PackageError):
+            return unverified
+        for publisher in self.trusted_publishers:
+            try:
+                verify_signature(raw, signature, publisher["publicKey"])
+            except (OSError, ValueError, PackageError):
+                continue
+            return summary | {"source": "verified", "publisher": publisher["name"]}
+        return unverified
+
     def snapshot(self):
-        def summary(item):
-            return {key: item[key] for key in ("id", "name", "version", "permissions")} | {"source": "unverified"}
-        return [{"package": summary(record["active"]), "previous": record.get("previous", {}).get("version")}
+        return [{"package": self.summary(record["active"], self.versions / record["active"]["key"]),
+                 "previous": (record.get("previous") or {}).get("version")}
                 for _, record in sorted(self.active.items())]
 
     def prepare(self, source):
@@ -216,14 +270,14 @@ class Store:
         path.mkdir()
         try:
             data, digest = unpack(no_reparse(source), path / "payload", self.version)
-            item = {key: data[key] for key in ("id", "name", "version", "permissions")}
+            item = {key: data[key] for key in PACKAGE_FIELDS}
             item.update(key=ticket, digest=digest)
             old = self.active.get(item["id"], {}).get("active")
             if old and old["version"] == item["version"]:
                 require(old["digest"] == digest, "version_conflict")
             atomic_json(path / "record.json", item)
-            return {"ticket": ticket, "package": {k: v for k, v in item.items() if k not in ("key", "digest")}
-                    | {"source": "unverified"}, "current": old["version"] if old else None,
+            return {"ticket": ticket, "package": self.summary(item, path / "payload"),
+                    "current": old["version"] if old else None,
                     "downgrade": bool(old and version_key(item["version"]) < version_key(old["version"])),
                     "addedPermissions": sorted(set(item["permissions"]) - set(old["permissions"] if old else []))}
         except Exception:
@@ -242,6 +296,8 @@ class Store:
         old = self.active.get(id_, {}).get("active")
         if old and old["version"] == item["version"]:
             require(old["digest"] == item["digest"], "version_conflict")
+            if not repair and self.summary(item, stage / "payload")["source"] == "verified":
+                repair = self.summary(old, self.versions / old["key"])["source"] != "verified"
             if not repair:
                 shutil.rmtree(stage)
                 return
@@ -273,14 +329,23 @@ class Store:
         self.collect_versions()
 
 
+def write_reply(reply):
+    sys.stdout.buffer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+
+
 def main():
     request = strict_json(sys.stdin.buffer.readline(32768))
     if "officialWallpaper" in request:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         sys.modules["extension_packages"] = sys.modules[__name__]
         from webwallgl_package import command
-        return command(Path(sys.argv[1]), sys.argv[2], request)
-    store = Store(Path(sys.argv[1]), sys.argv[2])
+        emit_progress = None
+        if request["operation"] == "download" and request.get("reportProgress") is True:
+            def emit_progress(progress):
+                write_reply({"progress": progress})
+        return command(Path(sys.argv[1]), sys.argv[2], request, emit_progress)
+    store = Store(Path(sys.argv[1]), sys.argv[2], request.get("trustedPublishers", []))
     operation = request["operation"]
     if operation == "prepare":
         return store.prepare(Path(request["source"]))
@@ -305,4 +370,4 @@ if __name__ == "__main__":
         reply = {"ok": False, "error": str(error)}
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, zipfile.BadZipFile):
         reply = {"ok": False, "error": "package_or_storage_error"}
-    sys.stdout.buffer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+    write_reply(reply)
