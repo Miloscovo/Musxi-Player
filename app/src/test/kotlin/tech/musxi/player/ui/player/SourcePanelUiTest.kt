@@ -56,15 +56,15 @@ class SourcePanelUiTest {
 
     @Test fun searchingTitleNamesTheOriginalPlatformsFailure() {
         val ui = sourcePanelUiOf(searching(reasons = mapOf(Platform.QQ to FailureReason.MEMBERSHIP_REQUIRED)), 0)
-        assertEquals("《Song》在QQ音乐放不了（需要会员）", ui.title)
+        assertEquals("《Song》在QQ音乐暂无法播放（需要会员）", ui.title)
         assertEquals("正在其他平台找能播的版本", ui.subtitle)
     }
 
     @Test fun searchingTitleStaysBareWithoutARecordedReason() {
-        assertEquals("《Song》在QQ音乐放不了", sourcePanelUiOf(searching(), 0).title)
+        assertEquals("《Song》在QQ音乐暂无法播放", sourcePanelUiOf(searching(), 0).title)
         // Another platform's reason is not the original's.
         val other = searching(reasons = mapOf(Platform.KUGOU to FailureReason.COPYRIGHT_RESTRICTED))
-        assertEquals("《Song》在QQ音乐放不了", sourcePanelUiOf(other, 0).title)
+        assertEquals("《Song》在QQ音乐暂无法播放", sourcePanelUiOf(other, 0).title)
     }
 
     @Test fun userStartedSearchIsJustChangingTheSource() {
@@ -75,19 +75,19 @@ class SourcePanelUiTest {
         )
         val ui = sourcePanelUiOf(manual, 0)
         assertTrue(ui.manual)
-        assertEquals("换个音源", ui.title)
+        assertEquals("切换音源", ui.title)
         assertEquals("正在其他平台找《Song》的其他版本", ui.subtitle)
     }
 
     @Test fun choosingIsAlwaysTheVersionPicker() {
         val ui = sourcePanelUiOf(choosing(), 0)
-        assertEquals("换个音源", ui.title)
+        assertEquals("切换音源", ui.title)
         assertEquals("《Song》· Artist · 3:00", ui.subtitle)
         assertEquals("", ui.note)
     }
 
     @Test fun choosingSaysWhenPlatformsDidNotAnswer() {
-        assertEquals("有平台没回应，候选可能不全", sourcePanelUiOf(choosing(partial = true), 0).note)
+        assertEquals("部分平台暂无响应，候选可能不完整", sourcePanelUiOf(choosing(partial = true), 0).note)
         // The note belongs to the version list; a failed search says it through its lines.
         assertEquals("", sourcePanelUiOf(failed(partial = true), 0).note)
     }
@@ -194,9 +194,9 @@ class SourcePanelUiTest {
 
     @Test fun detailFallsBackToTheSummaryWithoutPerPlatformFacts() {
         val plain = sourcePanelUiOf(failed(), 0)
-        assertEquals("网易云、QQ音乐、酷狗都没有可播版本", plain.failureDetail)
+        assertEquals("网易云、QQ音乐、酷狗均暂无可播版本", plain.failureDetail)
         assertTrue("the sheet shows the sentence instead of invented lines", plain.platformLines.isEmpty())
-        assertEquals("还有平台没回应，稍后可以再试一次", sourcePanelUiOf(failed(partial = true), 0).failureDetail)
+        assertEquals("部分平台暂无响应，请稍后重试", sourcePanelUiOf(failed(partial = true), 0).failureDetail)
     }
 
     @Test fun reasonRecordedDuringSelectionReachesThePanel() {

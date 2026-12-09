@@ -34,7 +34,7 @@ class RecommendationUiTest {
         assertEquals(RecommendationPhase.LOADING, recommendationCardOf(daily.copy(loading = true))?.phase)
         val failed = recommendationCardOf(daily.copy(error = "network"))
         assertEquals(RecommendationPhase.FAILED, failed?.phase)
-        assertEquals("网络不太稳，稍后再试", failed?.failure)
+        assertEquals("网络连接不稳定，请稍后重试", failed?.failure)
         // A cancel is not a failure: the skeleton stays until the next open.
         assertEquals(RecommendationPhase.LOADING, recommendationCardOf(daily.copy(error = "cancelled"))?.phase)
         assertEquals(RecommendationPhase.EMPTY, recommendationCardOf(daily.copy(snapshot = snapshot()))?.phase)
@@ -81,15 +81,15 @@ class RecommendationUiTest {
     @Test fun refreshNotices() {
         assertNull(recommendationRefreshNotice(daily))
         assertNull(recommendationRefreshNotice(daily.copy(error = "cancelled")))
-        assertEquals("刚刷新过，12 秒后再试", recommendationRefreshNotice(daily.copy(error = "rate", retryAfterMs = 11_200)))
-        assertEquals("刚刷新过，请稍后再试", recommendationRefreshNotice(daily.copy(error = "rate")))
-        assertEquals("平台暂时拦截了请求，稍后再试", recommendationRefreshNotice(daily.copy(error = "risk")))
+        assertEquals("刷新过于频繁，请 12 秒后重试", recommendationRefreshNotice(daily.copy(error = "rate", retryAfterMs = 11_200)))
+        assertEquals("刷新过于频繁，请稍后重试", recommendationRefreshNotice(daily.copy(error = "rate")))
+        assertEquals("平台暂时限制了请求，请稍后重试", recommendationRefreshNotice(daily.copy(error = "risk")))
     }
 
     @Test fun playFailures() {
         assertEquals("推荐已更新，请重新选择", recommendationPlayFailureText(LibraryPageFailure("stale_revision")))
         assertEquals("每日推荐已关闭", recommendationPlayFailureText(LibraryPageFailure("recommendations_disabled")))
-        assertEquals("没能开始播放，请稍后重试", recommendationPlayFailureText(IllegalStateException()))
+        assertEquals("未能开始播放，请稍后重试", recommendationPlayFailureText(IllegalStateException()))
     }
 
     @Test fun artistsLine() {

@@ -96,6 +96,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.OpticallyCentredText
 import tech.musxi.player.ui.components.ProgressArc
@@ -283,6 +285,12 @@ fun FullPlayer(
     onManagePlaylists: (() -> Unit)? = null,
     /** Opens the manual lyrics match sheet; null hides "匹配歌词". */
     onMatchLyrics: (() -> Unit)? = null,
+    /** Opens the lyric share card studio from "更多 → 分享歌词"; null hides the menu item. */
+    onShareLyrics: (() -> Unit)? = null,
+    /** Long-pressing a lyric line opens the share card studio pre-selecting that line. */
+    onShareLyricLine: ((Int) -> Unit)? = null,
+    /** Tapping the third-line quality/platform label opens SongInfoSheet (audio signal path). */
+    onOpenSongInfo: (() -> Unit)? = null,
     /** Manual search of the other platforms: "更多" item, and a button beside a failure. Null hides both. */
     onFindSources: (() -> Unit)? = null,
     /** A sleep timer is running: marks "更多" with a dot even while its menu is closed. */
@@ -372,7 +380,7 @@ fun FullPlayer(
             }
             PlayerTopBar(
                 ui, onCollapse, moreMenu, sleepTimerActive, onShowMore, onDismissMore, onMoreAction,
-                onManagePlaylists, onMatchLyrics, onFindSources, onSleepFinishTrackChange,
+                onManagePlaylists, onMatchLyrics, onShareLyrics, onFindSources, onSleepFinishTrackChange,
                 onSkip = if (ui.local) localActions?.onSkip else null,
                 height = metrics.topBarHeight,
             )
@@ -429,6 +437,7 @@ fun FullPlayer(
                                             TitleBlock(
                                                 ui = ui,
                                                 onFindSources = onFindSources,
+                                                onOpenSongInfo = onOpenSongInfo,
                                                 startPadding = 0.dp,
                                                 endPadding = 0.dp,
                                                 compact = metrics.ultraCompact,
@@ -507,6 +516,7 @@ fun FullPlayer(
                             inactiveBlur = lyricsInactiveBlur,
                             anchorFraction = 0.42f,
                             horizontalPadding = 16.dp,
+                            onShareLyricLine = onShareLyricLine,
                         )
                         Box(
                             Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp),
@@ -608,6 +618,7 @@ fun FullPlayer(
                                             TitleBlock(
                                                 ui = ui,
                                                 onFindSources = onFindSources?.takeIf { coverRowComposed },
+                                                onOpenSongInfo = onOpenSongInfo?.takeIf { coverRowComposed },
                                                 startPadding = if (showLargeCover) PlayerContentInset else 0.dp,
                                                 compact = metrics.ultraCompact,
                                             )
@@ -668,6 +679,7 @@ fun FullPlayer(
                                                     inactiveBlur = lyricsInactiveBlur,
                                                     anchorFraction = 0.38f,
                                                     horizontalPadding = 24.dp,
+                                                    onShareLyricLine = onShareLyricLine,
                                                 )
                                                 if (!showLyricsTitleBar) {
                                                     Box(
@@ -779,24 +791,39 @@ private fun PlayerCoverSlot(
             },
         )
     } else {
-        Cover(
-            seed = ui.coverSeed,
-            modifier = Modifier.fillMaxSize(),
-            shape = shape,
-            url = ui.coverUrl,
+        val reduced = rememberReducedMotion()
+        val pauseScale by animateFloatAsState(
+            targetValue = if (ui.playing || reduced) 1f else Motion.Scale.PausedCover,
+            animationSpec = Motion.standard(),
+            label = "standaloneCoverPauseScale",
         )
-    }
-    // The small image above is the one the lists already cached, so it shows at
-    // once. The large rendition fades in over it when it arrives; if it never
-    // does, nothing changes. Keyed by address so a new song starts hidden.
-    val sharpUrl = hdCoverUrl(ui.coverUrl)
-    if (surface == null && !sharpUrl.isNullOrBlank() && sharpUrl != ui.coverUrl) {
-        key(sharpUrl) {
-            SharpCover(
-                url = sharpUrl,
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = pauseScale
+                    scaleY = pauseScale
+                },
+        ) {
+            Cover(
+                seed = ui.coverSeed,
                 modifier = Modifier.fillMaxSize(),
                 shape = shape,
+                url = ui.coverUrl,
             )
+            // The small image above is the one the lists already cached, so it shows at
+            // once. The large rendition fades in over it when it arrives; if it never
+            // does, nothing changes. Keyed by address so a new song starts hidden.
+            val sharpUrl = hdCoverUrl(ui.coverUrl)
+            if (!sharpUrl.isNullOrBlank() && sharpUrl != ui.coverUrl) {
+                key(sharpUrl) {
+                    SharpCover(
+                        url = sharpUrl,
+                        modifier = Modifier.fillMaxSize(),
+                        shape = shape,
+                    )
+                }
+            }
         }
     }
 }
@@ -818,6 +845,7 @@ private fun PlayerTopBar(
     onMoreAction: (MoreAction) -> Unit,
     onManagePlaylists: (() -> Unit)?,
     onMatchLyrics: (() -> Unit)?,
+    onShareLyrics: (() -> Unit)?,
     onFindSources: (() -> Unit)?,
     onSleepFinishTrackChange: ((Boolean) -> Unit)?,
     /** Local recordings: back 15 s / forward 30 s, in the place the heart has for songs. */
@@ -872,6 +900,7 @@ private fun PlayerTopBar(
                     onAction = onMoreAction,
                     onManagePlaylists = onManagePlaylists,
                     onMatchLyrics = onMatchLyrics,
+                    onShareLyrics = onShareLyrics,
                     onFindSources = onFindSources,
                     onSleepFinishTrackChange = onSleepFinishTrackChange,
                 )
@@ -900,6 +929,7 @@ private fun PlayerTopBar(
 private fun TitleBlock(
     ui: PlayerUi,
     onFindSources: (() -> Unit)? = null,
+    onOpenSongInfo: (() -> Unit)? = null,
     startPadding: Dp = PlayerContentInset,
     endPadding: Dp = PlayerContentInset,
     compact: Boolean = false,
@@ -936,9 +966,31 @@ private fun TitleBlock(
         val canSwitch = onFindSources != null &&
             ui.status == tech.musxi.player.ui.player.PlayerStatus.FAILED && !ui.swapSearching
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f, fill = false)) {
+            val thirdLine = thirdLineOf(ui)
+            val canOpenInfo = !problem && onOpenSongInfo != null && thirdLine.isNotBlank()
+            val infoInteraction = remember { MutableInteractionSource() }
+            val infoPressed by infoInteraction.collectIsPressedAsState()
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .then(
+                        if (canOpenInfo) {
+                            Modifier
+                                .graphicsLayer { alpha = if (infoPressed) 0.55f else 1f }
+                                .clickable(
+                                    interactionSource = infoInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "查看歌曲与音频链路信息",
+                                    onClick = onOpenSongInfo,
+                                )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
                 OpticallyCentredText(
-                    thirdLineOf(ui),
+                    thirdLine,
                     MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (problem) FontWeight.Medium else FontWeight.Normal,
                     ),
@@ -951,7 +1003,7 @@ private fun TitleBlock(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.heightIn(min = 32.dp),
                 ) {
-                    Text("换个音源", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                    Text("切换音源", style = MaterialTheme.typography.labelMedium, color = cs.primary)
                 }
             }
         }
@@ -1508,13 +1560,17 @@ fun playerPlatformCaption(ui: PlayerUi): String = ui.queuePlatform?.displayName.
 @Composable
 internal fun SharpCover(url: String, modifier: Modifier, shape: Shape) {
     var loaded by remember { mutableStateOf(false) }
+    val platformContext = LocalPlatformContext.current
+    val request = remember(platformContext, url) {
+        ImageRequest.Builder(platformContext).data(url).build()
+    }
     val shown by animateFloatAsState(
         targetValue = if (loaded) 1f else 0f,
         animationSpec = Motion.enter(),
         label = "sharpCover",
     )
     AsyncImage(
-        model = url,
+        model = request,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         onSuccess = { loaded = true },

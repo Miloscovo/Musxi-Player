@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalConfiguration
@@ -43,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +56,8 @@ import tech.musxi.core.account.Platform
 import tech.musxi.core.library.MediaKey
 import tech.musxi.core.library.SongSummary
 import tech.musxi.core.localaudio.LocalAudioItem
+import tech.musxi.core.pairing.PcPairingOutcome
+import tech.musxi.core.pairing.PcPairingRequest
 import tech.musxi.core.playback.SourceSelectionPhase
 import tech.musxi.core.settings.LyricsColorMode
 import tech.musxi.playback.OutputFailure
@@ -71,6 +75,7 @@ import tech.musxi.player.ui.components.LocalPageBackdrop
 import tech.musxi.player.ui.components.LocalPageBarsHidden
 import tech.musxi.player.ui.components.LocalPlaybackActive
 import tech.musxi.player.ui.components.MenuOverlayState
+import tech.musxi.player.ui.components.ShimmerHost
 import tech.musxi.player.ui.components.SongActionsUi
 import tech.musxi.player.ui.components.WideWidthBreakpoint
 import tech.musxi.player.ui.library.LibraryFilter
@@ -96,6 +101,7 @@ import tech.musxi.player.ui.me.lyricsColorModeOf
 import tech.musxi.player.ui.me.meUiOf
 import tech.musxi.player.ui.me.translationPreferenceOf
 import tech.musxi.player.ui.nav.rememberNavStackState
+import tech.musxi.player.ui.pairing.PcPairingConfirmSheet
 import tech.musxi.player.ui.player.BindFavoriteResync
 import tech.musxi.player.ui.player.CoverRef
 import tech.musxi.player.ui.player.FavoriteIntentController
@@ -132,6 +138,7 @@ import tech.musxi.player.ui.search.RecentSearches
 import tech.musxi.player.ui.search.SearchPhase
 import tech.musxi.player.ui.search.SearchScreen
 import tech.musxi.player.ui.search.SearchViewModel
+import tech.musxi.player.ui.shell.MePcPairingKey
 import tech.musxi.player.ui.shell.MeRootKey
 import tech.musxi.player.ui.shell.MeTab
 import tech.musxi.player.ui.shell.MeTabActions
@@ -159,20 +166,38 @@ import tech.musxi.player.ui.wallpaper.WallpaperKind
 import tech.musxi.player.ui.wallpaper.rememberInterfaceBackdrop
 import tech.musxi.player.ui.wallpaper.rememberWallpaperHost
 import tech.musxi.player.ui.wallpaper.rememberWallpaperLook
+import tech.musxi.player.widget.ShellLaunchAction
+import tech.musxi.player.widget.WidgetResumeSource
+import tech.musxi.player.widget.DesktopPlaybackResult
+import tech.musxi.player.widget.localWidgetResumeOf
+import tech.musxi.player.widget.pickLatestWidgetResume
+import tech.musxi.player.widget.widgetSnapshotOf
 
 /**
  * Shell for the real Compose front end: coordinates app state, navigation stacks, and the four
  * layered hosts ([ShellOverlayLayout], [LibraryTabHost], [PlayerLayerHost], [PlayerOverlaysHost]).
  */
 @Composable
-fun MainShell(app: MusxiApplication, dark: Boolean) =
-    MainShell(app = app, dark = dark, onCompose = null)
+fun MainShell(
+    app: MusxiApplication,
+    dark: Boolean,
+    launchRequest: Pair<Long, ShellLaunchAction>? = null,
+    onConsumeLaunchRequest: (Long) -> Unit = {},
+) = MainShell(
+    app = app,
+    dark = dark,
+    onCompose = null,
+    launchRequest = launchRequest,
+    onConsumeLaunchRequest = onConsumeLaunchRequest,
+)
 
 @Composable
 internal fun MainShell(
     app: MusxiApplication,
     dark: Boolean,
     onCompose: (() -> Unit)?,
+    launchRequest: Pair<Long, ShellLaunchAction>? = null,
+    onConsumeLaunchRequest: (Long) -> Unit = {},
 ) {
     if (onCompose != null) SideEffect(onCompose)
 
@@ -205,7 +230,7 @@ internal fun MainShell(
     val libraryNav = rememberNavStackState(root = "library", maxDepth = 2)
     val libraryList = rememberLazyListState()
     val localHomeList = rememberLazyListState()
-    val meNav = rememberNavStackState(root = MeRootKey, maxDepth = 2)
+    val meNav = rememberNavStackState(root = MeRootKey, maxDepth = 4)
     val meScroll = rememberScrollState()
     val shellScope = rememberCoroutineScope()
 
@@ -488,6 +513,54 @@ internal fun MainShell(
             }
         }
     }
+    LaunchedEffect(launchRequest, appliedLock) {
+        val (token, action) = launchRequest ?: return@LaunchedEffect
+        when (action) {
+            ShellLaunchAction.OPEN_SEARCH -> {
+                collapsePlayer()
+                tab = ShellTab.SEARCH
+            }
+            ShellLaunchAction.OPEN_LOCAL_AUDIO -> {
+                if (appliedLock != libraryLock.name) return@LaunchedEffect
+                collapsePlayer()
+                tab = ShellTab.LIBRARY
+                librarySegmentLocal = true
+                localFolderId = null
+                if (libraryNav.depth > 1 && !libraryNav.popToRoot()) {
+                    kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                        snapshotFlow { libraryNav.settled }.first { it }
+                        libraryNav.popToRoot()
+                    }
+                }
+            }
+            ShellLaunchAction.OPEN_PLAYER, ShellLaunchAction.RESUME_PLAYER -> {
+                when (app.desktopQueueRestore.open(action == ShellLaunchAction.RESUME_PLAYER)) {
+                    DesktopPlaybackResult.READY -> showPlayer = true
+                    DesktopPlaybackResult.UNAVAILABLE -> notice.show("暂无可继续播放的曲目，请在曲库中选择或恢复队列")
+                    DesktopPlaybackResult.SUPERSEDED -> Unit
+                }
+            }
+            ShellLaunchAction.SCAN_PC_LOGIN -> {
+                collapsePlayer()
+                tab = ShellTab.ME
+                if (meNav.stack.top != MePcPairingKey) {
+                    if (meNav.depth > 1 && !meNav.popToRoot()) {
+                        kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                            snapshotFlow { meNav.settled }.first { it }
+                            meNav.popToRoot()
+                        }
+                    }
+                    if (!meNav.settled) {
+                        kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                            snapshotFlow { meNav.settled }.first { it }
+                        }
+                    }
+                    meNav.push(MePcPairingKey)
+                }
+            }
+        }
+        onConsumeLaunchRequest(token)
+    }
 
     val updateState by app.updates.state.collectAsStateWithLifecycle()
     val aboutUpdate = remember(updateState) { aboutUpdateUiOf(updateState) }
@@ -572,7 +645,7 @@ internal fun MainShell(
     }
     fun findSources() {
         app.playback.findAlternativeSources { result ->
-            if (result.isFailure) notice.show("现在不能换源，请稍后再试")
+            if (result.isFailure) notice.show("当前暂无法切换音源，请稍后重试")
         }
     }
     fun handleMoreAction(action: MoreAction) {
@@ -651,7 +724,7 @@ internal fun MainShell(
             val saved = settingsWrites.withLock {
                 withContext(Dispatchers.IO) { runCatching { change() }.isSuccess }
             }
-            if (!saved) notice.show("设置没能保存，请稍后重试")
+            if (!saved) notice.show("未能保存设置，请稍后重试")
         }
     }
     val lockScreenState by app.lockScreenLyrics.state.collectAsStateWithLifecycle()
@@ -687,6 +760,9 @@ internal fun MainShell(
             onSelectLockScreenLyricsMode = { mode -> saveSetting { app.settingsRepository.setLockScreenLyricsMode(mode) } },
             onSelectLockScreenLyricsLayout = { layout ->
                 saveSetting { app.settingsRepository.setLockScreenLyricsLayout(layout) }
+            },
+            onSetStatusBarLyricsEnabled = { enabled ->
+                saveSetting { app.settingsRepository.setStatusBarLyricsEnabled(enabled) }
             },
             onOpenOverlayPermission = {
                 openSystemSettings(
@@ -748,13 +824,15 @@ internal fun MainShell(
     val accent = LocalMusxi.current.accent
     val artworkFill by localController.artworkFill.collectAsStateWithLifecycle()
     val artworkFillText = localArtworkFillText(artworkFill, localTasks.active)
-    val meUi = remember(accounts, settings, accent, cacheState, artworkFillText, libraryLock) {
+    val statusBarLyricsStatus by app.statusBarLyricsStatus.collectAsStateWithLifecycle()
+    val meUi = remember(accounts, settings, accent, cacheState, artworkFillText, libraryLock, statusBarLyricsStatus) {
         meUiOf(
             accounts = listOf(Platform.NETEASE, Platform.QQ, Platform.KUGOU).mapNotNull { accounts[it] },
             settings = settings,
             accent = accent,
             cache = cacheState,
             localArtworkFill = artworkFillText,
+            statusBarLyricsStatus = statusBarLyricsStatus,
         ).copy(libraryLock = libraryLock)
     }
     LaunchedEffect(tab == ShellTab.ME) {
@@ -791,7 +869,7 @@ internal fun MainShell(
         }
         app.playback.enqueue(song, queue.revision, playNext) { result ->
             if (result.isSuccess) notice.show(if (playNext) "将在下一首播放" else "已加入播放队列", Haptic.CONFIRM)
-            else notice.show("没能加入队列，请稍后重试")
+            else notice.show("未能加入播放队列，请稍后重试")
         }
     }
     fun songActionsFor(song: SongSummary): SongActionsUi {
@@ -837,18 +915,35 @@ internal fun MainShell(
         LocalWallpaperHosts provides wallpaperHosts,
         LocalPageBackdrop provides rememberInterfaceBackdrop(interfaceWallpaperHost, interfaceWallpaperState),
     ) {
+        ShimmerHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val dockHeightNow = remember { mutableIntStateOf(0) }
             val scrollChrome = remember { ScrollChrome() }
             LaunchedEffect(tab, libraryNav.depth, meNav.depth, librarySegmentLocal) { scrollChrome.expand() }
             val dockFolded = scrollChrome.collapsed && miniPlayer.visible && !showPlayer
             val contentInset = rememberSettledDockInset(dockHeightNow, dockFolded)
-            val dockHidden = (localSelecting && tab == ShellTab.LIBRARY) || interfaceWallpaperHost.bar
+            val onPcPairingRoute = tab == ShellTab.ME && meNav.stack.top == MePcPairingKey
+            val dockHidden = (localSelecting && tab == ShellTab.LIBRARY) || interfaceWallpaperHost.bar || onPcPairingRoute
+
+            var pcPairingRequest by remember { mutableStateOf<PcPairingRequest?>(null) }
+            var pcPairingSubmitting by remember { mutableStateOf(false) }
+            var pcPairingOutcome by remember { mutableStateOf<PcPairingOutcome?>(null) }
+            var pcPairingError by remember { mutableStateOf<String?>(null) }
+            var pcPairingExiting by remember { mutableStateOf(false) }
+            LaunchedEffect(onPcPairingRoute, pcPairingSubmitting) {
+                if (!onPcPairingRoute && !pcPairingSubmitting) {
+                    pcPairingRequest = null
+                    pcPairingOutcome = null
+                    pcPairingError = null
+                    pcPairingExiting = false
+                }
+            }
 
             val menuOverlay = remember { MenuOverlayState() }
             val dialogOverlay = remember { DialogOverlayState() }
             val localSelectionOverlay = remember { LocalSelectionBarHost() }
             val dialogOpen = dialogOverlay.open ||
+                pcPairingRequest != null ||
                 playlistManagement.naming != null ||
                 playlistManagement.deleting != null
 
@@ -1076,6 +1171,54 @@ internal fun MainShell(
                         notice = notice,
                         dockHeightNow = dockHeightNow,
                         onFindSources = ::findSources,
+                        outputs = outputs,
+                    )
+                    val pairingHaptics = rememberHaptics()
+                    PcPairingConfirmSheet(
+                        request = pcPairingRequest,
+                        accountRows = meUi.accounts,
+                        submitting = pcPairingSubmitting,
+                        outcome = pcPairingOutcome,
+                        errorMessage = pcPairingError,
+                        onDismiss = {
+                            pcPairingRequest = null
+                            pcPairingOutcome = null
+                            pcPairingError = null
+                        },
+                        onConfirm = { selectedPlatforms ->
+                            val current = pcPairingRequest ?: return@PcPairingConfirmSheet
+                            pcPairingSubmitting = true
+                            pcPairingError = null
+                            pcPairingOutcome = null
+                            app.accounts.submitPcPairing(current, selectedPlatforms) { result ->
+                                pcPairingSubmitting = false
+                                result.onSuccess { res ->
+                                    pcPairingOutcome = res
+                                    if (!res.ok) {
+                                        pcPairingError = res.error.ifBlank { "电脑端未验证通过所选账号，请重试" }
+                                    } else {
+                                        pairingHaptics(Haptic.CONFIRM)
+                                    }
+                                }.onFailure { err ->
+                                    pcPairingError = err.message ?: "连接电脑端失败，请重试"
+                                }
+                            }
+                        },
+                        onDone = {
+                            pcPairingExiting = true
+                            pcPairingRequest = null
+                            pcPairingOutcome = null
+                            pcPairingError = null
+                            notice.show("已将登录状态同步到电脑端")
+                            if (meNav.stack.top == MePcPairingKey) {
+                                shellScope.launch {
+                                    withFrameNanos { }
+                                    if (meNav.stack.top == MePcPairingKey) {
+                                        meNav.pop()
+                                    }
+                                }
+                            }
+                        },
                     )
                 },
                 playlistDialogs = {
@@ -1153,23 +1296,53 @@ internal fun MainShell(
                         onToggleFavorite = ::toggleFavoriteFromMenu,
                         onManagePlaylists = { song -> managePlaylists(song) },
                     )
-                    ShellTab.ME -> MeTab(
-                        nav = meNav,
-                        scrollState = meScroll,
-                        ui = meUi,
-                        accountRows = accountState.rows,
-                        dark = dark,
-                        actions = meTabActions,
-                        accountActions = accountPageActions,
-                        appVersion = appVersion,
-                        update = aboutUpdate,
-                        updateActions = updateActions,
-                        bottomInset = contentInset,
-                        backEnabled = !playerActive,
-                        lockScreenState = lockScreenState,
-                    )
+                    ShellTab.ME -> {
+                        LaunchedEffect(Unit) {
+                            app.playbackJournal.accountChanged()
+                            app.localAudioPlayback.ensureJournalLoaded()
+                        }
+                        val onlineJournals by app.playbackJournal.state.collectAsStateWithLifecycle()
+                        val localSavedQueue by app.localAudioPlayback.savedQueue.collectAsStateWithLifecycle()
+                        val localLibrarySnapshot by app.localAudio.state.collectAsStateWithLifecycle()
+                        val localArtPath = remember(playback.localAudio, settings.localArtworkMode) {
+                            playback.localAudio?.let(app.localAudio::displayArtworkFile)?.absolutePath
+                        }
+                        val widgetPreview = remember(playback, lyricsState, localArtPath, onlineJournals, localSavedQueue,
+                            localLibrarySnapshot.items, localLibrarySnapshot.progress, settings.localArtworkMode) {
+                            val localResume = localWidgetResumeOf(localSavedQueue, localLibrarySnapshot) { item ->
+                                app.localAudio.displayArtworkFile(item)?.absolutePath
+                            }
+                            val resume = pickLatestWidgetResume(onlineJournals, localResume)
+                            widgetSnapshotOf(playback, lyricsState, localArtworkPath = localArtPath, resume = resume)
+                        }
+                        MeTab(
+                            nav = meNav,
+                            scrollState = meScroll,
+                            ui = meUi,
+                            accountRows = accountState.rows,
+                            dark = dark,
+                            actions = meTabActions,
+                            accountActions = accountPageActions,
+                            appVersion = appVersion,
+                            update = aboutUpdate,
+                            updateActions = updateActions,
+                            bottomInset = contentInset,
+                            backEnabled = !playerActive,
+                            lockScreenState = lockScreenState,
+                            widgetPreview = widgetPreview,
+                            onNotice = notice::show,
+                            pcPairingSheetOpen = pcPairingRequest != null,
+                            pcPairingExiting = pcPairingExiting,
+                            onPcPairingScanned = { parsed ->
+                                pcPairingOutcome = null
+                                pcPairingError = null
+                                pcPairingRequest = parsed
+                            },
+                        )
+                    }
                 }
             }
+        }
         }
     }
 }
@@ -1178,10 +1351,10 @@ internal fun MainShell(
 internal fun queueLoadMessage(error: String?): String? = when (error) {
     null -> null
     "account_unavailable", "account_changed", "expired" -> "账号未连接或已过期，请到「我的」重新连接"
-    "network", "http", "timeout" -> "网络异常，没能开始播放"
-    "rate", "risk", "limit" -> "请求太频繁，稍后再试"
+    "network", "http", "timeout" -> "网络异常，未能开始播放"
+    "rate", "risk", "limit" -> "请求过于频繁，请稍后重试"
     "player" -> "播放服务暂不可用，请稍后重试"
-    else -> "没能开始播放，请重试"
+    else -> "未能开始播放，请重试"
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

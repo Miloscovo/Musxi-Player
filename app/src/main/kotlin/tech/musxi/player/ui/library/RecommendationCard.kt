@@ -40,6 +40,7 @@ import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.ProgressArc
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.RowText
+import tech.musxi.player.ui.components.ShimmerBox
 import tech.musxi.player.ui.components.sectionCardColor
 import tech.musxi.player.ui.theme.tabular
 
@@ -128,7 +129,7 @@ internal fun recommendationRefreshNotice(state: RecommendationState): String? {
     val error = state.error ?: return null
     if (error == "cancelled") return null
     if (error == "rate" && state.retryAfterMs > 0) {
-        return "刚刷新过，${(state.retryAfterMs + 999) / 1000} 秒后再试"
+        return "刷新过于频繁，请 ${(state.retryAfterMs + 999) / 1000} 秒后重试"
     }
     return recommendationFailureText(error)
 }
@@ -139,15 +140,15 @@ internal fun recommendationPlayFailureText(error: Throwable): String =
         "stale_revision" -> "推荐已更新，请重新选择"
         "recommendations_disabled" -> "每日推荐已关闭"
         "account_unavailable", "expired", "identity", "account_changed" -> "账号需要重新验证"
-        else -> "没能开始播放，请稍后重试"
+        else -> "未能开始播放，请稍后重试"
     }
 
 /** One sentence per backend category; never the raw code. */
 internal fun recommendationFailureText(error: String): String = when (error) {
-    "network", "timeout" -> "网络不太稳，稍后再试"
+    "network", "timeout" -> "网络连接不稳定，请稍后重试"
     "expired", "account_unavailable", "identity", "account_changed" -> "账号需要重新验证"
-    "risk" -> "平台暂时拦截了请求，稍后再试"
-    "rate", "limit" -> "刚刷新过，请稍后再试"
+    "risk" -> "平台暂时限制了请求，请稍后重试"
+    "rate", "limit" -> "刷新过于频繁，请稍后重试"
     "permission" -> "这个账号暂时看不到推荐"
     else -> "平台暂时没有响应"
 }
@@ -200,7 +201,7 @@ fun RecommendationRow(
             SkeletonStack(quiet = true)
             Spacer(Modifier.width(RowSpec.leadGap))
             RowText(
-                "推荐没能加载",
+                "未能加载每日推荐",
                 subtitle = ui.failure ?: "平台暂时没有响应",
                 titleStyle = MaterialTheme.typography.titleMedium,
                 subtitleLines = ALL_LINES,
@@ -252,27 +253,40 @@ private fun CoverStack(songs: List<SongSummary>) {
     }
 }
 
-/** The cover stack's place, empty: grey tiles while loading, an outline when there is nothing. */
+/** The cover stack's place, empty: shimmering tiles while loading, flat quiet tiles on empty/error. */
 @Composable
 private fun SkeletonStack(quiet: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     val fill = cs.onSurface.copy(alpha = if (quiet) 0.04f else 0.07f)
     Box(Modifier.size(RowSpec.coverFeature)) {
-        Box(Modifier.size(STACK_COVER).align(Alignment.TopEnd).clip(shape).background(fill.copy(alpha = fill.alpha * 0.6f)))
+        ShimmerBox(
+            modifier = Modifier.size(STACK_COVER).align(Alignment.TopEnd),
+            baseColor = fill.copy(alpha = fill.alpha * 0.6f),
+            shape = shape,
+            animated = !quiet,
+        )
         Box(
             Modifier.size(STACK_COVER).align(Alignment.BottomStart).clip(shape)
-                .background(sectionCardColor()).background(fill)
+                .background(sectionCardColor())
                 .border(1.5.dp, sectionCardColor(), shape),
-        )
+        ) {
+            ShimmerBox(
+                modifier = Modifier.matchParentSize(),
+                baseColor = fill,
+                shape = shape,
+                animated = !quiet,
+            )
+        }
     }
 }
 
 @Composable
 private fun SkeletonBar(fraction: Float, heightDp: Int) {
-    Box(
-        Modifier.fillMaxWidth(fraction).height(heightDp.dp).clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)),
+    ShimmerBox(
+        modifier = Modifier.fillMaxWidth(fraction).height(heightDp.dp),
+        baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+        shape = CircleShape,
     )
 }
 

@@ -14,5 +14,7 @@ dependencies {
     implementation(project(":platform-kugou"))
     implementation(project(":platform-qq"))
     implementation(project(":platform-netease"))
+    // Pure Java X25519 for Android 8+, GPLv3 compatible with this GPL-3.0-or-later app.
+    implementation("org.whispersystems:curve25519-java:0.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

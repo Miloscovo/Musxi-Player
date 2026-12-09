@@ -118,7 +118,7 @@ class LocalAudioTransferUiTest {
         assertFalse(okExport.contains("未完成文件"))
 
         assertEquals(
-            "已有任务在进行，请稍后再试",
+            "已有任务在进行，请稍后重试",
             exportResultNotice(Result.failure(LocalAudioFailure(LocalAudioError.LIMIT_REACHED)), cancelled = false, cleanupFailed = false),
         )
         assertEquals(

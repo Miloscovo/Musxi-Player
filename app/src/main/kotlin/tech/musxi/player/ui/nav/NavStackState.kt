@@ -95,7 +95,7 @@ class NavStackState internal constructor(
     private var heading = 0f
     private var gestureId = 0
 
-    private val settled: Boolean get() = !dragging && exit == 0f && job?.isActive != true
+    internal val settled: Boolean get() = !dragging && exit == 0f && job?.isActive != true
 
     /** Starts [target] with a spring from wherever the page is now; [onDone] runs only if it finishes. */
     private fun animateExit(target: Float, spec: AnimationSpec<Float>, initialVelocity: Float, onDone: () -> Unit = {}) {

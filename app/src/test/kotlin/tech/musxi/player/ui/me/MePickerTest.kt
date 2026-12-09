@@ -28,17 +28,14 @@ import org.robolectric.annotation.GraphicsMode
 import tech.musxi.core.playback.PreferredAudioQuality
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.player.design.DesignTestApplication
-import tech.musxi.player.ui.design.MeSheet
 import tech.musxi.player.ui.design.meSampleUi
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.MusxiTheme
 import tech.musxi.player.ui.theme.ThemeMode
 
 /**
- * The four settings picked from a menu beside their row (默认音质, 字号, 深色模式, 主题色): what the
- * menu lists, that a pick is reported once and closes the menu, and that only one menu is open at a
- * time. The menu is a popup window of its own, so its rows are found under the popup root; the row
- * on the page shows the same word as the chosen entry and would otherwise match too.
+ * The settings picked from a menu beside their row inside the "我的" sub-pages (默认音质 on
+ * [MePlaybackLibraryPage], 字号 on [MeLyricsSettingsPage], 深色模式 & 主题色 on [MeAppearancePage]).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -49,8 +46,18 @@ class MePickerTest {
     /** Sample page: quality 标准, font size 中, dark mode 跟随系统, accent 雾蓝. */
     private var ui by mutableStateOf(meSampleUi())
 
-    private fun setPage(actions: MeActions = MeActions()) {
-        compose.setContent { MusxiTheme { MeScreen(ui = ui, actions = actions) } }
+    private fun setPlaybackLibrary(actions: MeActions = MeActions()) {
+        compose.setContent { MusxiTheme { MePlaybackLibraryPage(ui = ui, actions = actions, onBack = {}) } }
+        compose.waitForIdle()
+    }
+
+    private fun setLyricsSettings(actions: MeActions = MeActions()) {
+        compose.setContent { MusxiTheme { MeLyricsSettingsPage(lyrics = ui.lyrics, actions = actions, onBack = {}) } }
+        compose.waitForIdle()
+    }
+
+    private fun setAppearance(actions: MeActions = MeActions()) {
+        compose.setContent { MusxiTheme { MeAppearancePage(appearance = ui.appearance, actions = actions, onBack = {}) } }
         compose.waitForIdle()
     }
 
@@ -72,7 +79,7 @@ class MePickerTest {
 
     @Test fun theFontSizeMenuListsTheThreeSizesAndClosesOnAPick() {
         val picked = mutableListOf<LyricsFontSize>()
-        setPage(MeActions(onSelectFontSize = { picked += it }))
+        setLyricsSettings(MeActions(onSelectFontSize = { picked += it }))
         menus().assertCountEquals(0)
 
         open("字号")
@@ -87,10 +94,8 @@ class MePickerTest {
     }
 
     @Test fun eachSizeShowsASampleInThatSize() {
-        setPage()
+        setLyricsSettings()
         open("字号")
-        // The samples are hidden from accessibility (the label already names the size), so they are
-        // found by tag in the unmerged tree, in the order the menu lists them: 小, 中, 大.
         val widths = compose.onAllNodesWithTag(MeFontSampleTag, useUnmergedTree = true)
             .fetchSemanticsNodes().map { it.size.width }
         assertEquals(3, widths.size)
@@ -99,7 +104,7 @@ class MePickerTest {
 
     @Test fun pickingTheChosenSizeOnlyCloses() {
         val picked = mutableListOf<LyricsFontSize>()
-        setPage(MeActions(onSelectFontSize = { picked += it }))
+        setLyricsSettings(MeActions(onSelectFontSize = { picked += it }))
         open("字号")
         pick("中")
         assertTrue("the chosen size is not a change", picked.isEmpty())
@@ -107,10 +112,9 @@ class MePickerTest {
     }
 
     @Test fun theRowShowsWhatTheCallerSaved() {
-        setPage(MeActions(onSelectFontSize = { size -> ui = ui.copy(lyrics = ui.lyrics.copy(fontSize = size)) }))
+        setLyricsSettings(MeActions(onSelectFontSize = { size -> ui = ui.copy(lyrics = ui.lyrics.copy(fontSize = size)) }))
         open("字号")
         pick("小")
-        // The menu is gone, so the only "小" left is the row's value.
         compose.onNodeWithText("小").assertExists()
         compose.onNodeWithText("中").assertDoesNotExist()
     }
@@ -119,7 +123,7 @@ class MePickerTest {
 
     @Test fun theQualityMenuListsEveryQuality() {
         val picked = mutableListOf<PreferredAudioQuality>()
-        setPage(MeActions(onSelectQuality = { picked += it }))
+        setPlaybackLibrary(MeActions(onSelectQuality = { picked += it }))
         open("默认音质")
         for (quality in PreferredAudioQuality.entries) choice(qualityLabel(quality)).assertExists()
         choice("标准").assertIsSelected()
@@ -131,7 +135,7 @@ class MePickerTest {
 
     @Test fun theAccentMenuListsEveryAccent() {
         val picked = mutableListOf<Accent>()
-        setPage(MeActions(onSelectAccent = { picked += it }))
+        setAppearance(MeActions(onSelectAccent = { picked += it }))
         open("主题色")
         for (accent in Accent.entries) choice(accent.label).assertExists()
         choice(Accent.MIST.label).assertIsSelected()
@@ -144,33 +148,46 @@ class MePickerTest {
     // --- one at a time --------------------------------------------------------------------------
 
     @Test fun openingAnotherPickerClosesTheFirst() {
-        setPage()
-        open("默认音质")
-        choice("标准").assertExists()
+        setAppearance()
+        open("深色模式")
+        choice("跟随系统").assertExists()
 
-        // On a device the first tap outside only closes the menu; the test reaches the row directly,
-        // which is the harder case: the page must still end up with a single menu.
-        open("字号")
+        open("主题色")
         menus().assertCountEquals(1)
-        choice("大").assertExists()
-        choice("无损").assertDoesNotExist()
+        choice(Accent.TEAL.label).assertExists()
+        choice("跟随系统").assertDoesNotExist()
     }
 
     // --- pictures -------------------------------------------------------------------------------
 
-    // The whole page in one window, so each menu opens beside its row with the rest of the page around it.
-
-    @Test fun fontSizeMenuLight() = shot("me_picker_font_size_light", ThemeMode.LIGHT, row = "字号", expect = "大")
+    @Test fun fontSizeMenuLight() = shotLyrics("me_picker_font_size_light", ThemeMode.LIGHT, row = "字号", expect = "大")
 
     @Test fun accentMenuLight() =
-        shot("me_picker_accent_light", ThemeMode.LIGHT, row = "主题色", expect = Accent.TEAL.label)
+        shotAppearance("me_picker_accent_light", ThemeMode.LIGHT, row = "主题色", expect = Accent.TEAL.label)
 
-    @Test fun darkModeMenuDark() = shot("me_picker_dark_mode_dark", ThemeMode.DARK, row = "深色模式", expect = "浅色")
+    @Test fun darkModeMenuDark() = shotAppearance("me_picker_dark_mode_dark", ThemeMode.DARK, row = "深色模式", expect = "浅色")
 
-    /** The menu is a popup window of its own, so only a capture of the whole screen includes it. */
     @OptIn(ExperimentalRoborazziApi::class)
-    private fun shot(name: String, mode: ThemeMode, row: String, expect: String) {
-        compose.setContent { MeSheet(Accent.MIST, mode) }
+    private fun shotLyrics(name: String, mode: ThemeMode, row: String, expect: String) {
+        compose.setContent {
+            MusxiTheme(accent = Accent.MIST, mode = mode) {
+                MeLyricsSettingsPage(lyrics = ui.lyrics, actions = MeActions(), onBack = {})
+            }
+        }
+        compose.waitForIdle()
+        open(row)
+        menus().assertCountEquals(1)
+        choice(expect).assertExists()
+        captureScreenRoboImage("build/design/$name.png", RoborazziOptions(taskType = RoborazziTaskType.Record))
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun shotAppearance(name: String, mode: ThemeMode, row: String, expect: String) {
+        compose.setContent {
+            MusxiTheme(accent = Accent.MIST, mode = mode) {
+                MeAppearancePage(appearance = ui.appearance, actions = MeActions(), onBack = {})
+            }
+        }
         compose.waitForIdle()
         open(row)
         menus().assertCountEquals(1)

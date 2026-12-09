@@ -88,7 +88,7 @@ class DockNoticeTest {
 
     @Test fun failedPlaybackWithoutSearchOffersOtherPlatforms() {
         assertEquals(
-            DockNoticeUi("其他平台可能有能播的版本", "换个音源", busy = false, findsSources = true),
+            DockNoticeUi("可尝试切换至其他平台播放", "切换音源", busy = false, findsSources = true),
             dockNoticeOf(SourceSelectionPhase.NONE, SourceSelectionMode.AUTO, playerOpen = false, playbackFailed = true),
         )
     }

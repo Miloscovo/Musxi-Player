@@ -8,7 +8,6 @@ import android.util.AtomicFile;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -22,6 +21,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import tech.musxi.core.io.BoundedInput;
 
 /** Private, non-backed-up storage. Never persists a plaintext login session. */
 public final class SessionStore {
@@ -210,17 +210,8 @@ public final class SessionStore {
     }
 
     private static byte[] readBounded(AtomicFile file, int limit) throws IOException {
-        try (FileInputStream input = file.openRead();
-                ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (count > limit - output.size()) {
-                    throw new IOException("Private storage file exceeds its size limit.");
-                }
-                output.write(buffer, 0, count);
-            }
-            return output.toByteArray();
+        try (FileInputStream input = file.openRead()) {
+            return BoundedInput.read(input, limit);
         } catch (IOException | RuntimeException error) {
             throw new IOException("Private storage could not be read.");
         }

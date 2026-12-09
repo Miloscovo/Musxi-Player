@@ -119,6 +119,7 @@ object Motion {
         const val PrimaryButtonPress = 0.92f
         const val MiniPlayPress = 0.90f
         const val InactiveLyric = 0.92f
+        const val PausedCover = 0.94f
     }
 }
 

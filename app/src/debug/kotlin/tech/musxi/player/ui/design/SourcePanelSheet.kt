@@ -162,7 +162,7 @@ fun panelChoosingPartial() = sourcePanelUiOf(
     NOW,
 )
 
-/** The user asked for another source: the headline is "换个音源", nothing has failed. */
+/** The user asked for another source: the headline is "切换音源", nothing has failed. */
 fun panelSearchingManual() = sourcePanelUiOf(
     state(
         SourceSelectionPhase.SEARCHING,

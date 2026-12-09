@@ -70,6 +70,7 @@ class PlayerSurfaceGestureTest {
                         PlayerSurface(
                             progress = progress, mini = sampleMiniPlaying(), ui = ui, dark = false, miniRect = null,
                             nowPlaying = null, previous = null, next = null, coverShown = true,
+                            lyricsShown = false,
                             onPlayPause = {}, onPrevious = { h.previouses++ }, onNext = { h.nexts++ },
                         ) { surface ->
                             h.link = surface

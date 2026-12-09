@@ -3,6 +3,7 @@ package tech.musxi.player.localaudio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -50,12 +51,15 @@ class AppLocalAudioPlaybackAdapter internal constructor(
     private val checkpoints = Channel<Write>(Channel.UNLIMITED)
     private val journalLock = Mutex()
     private var journal: LocalAudioPlaybackJournal? = null
+    private val savedQueueState = MutableStateFlow<SavedLocalAudioQueue?>(null)
+    val savedQueue: StateFlow<SavedLocalAudioQueue?> = savedQueueState.asStateFlow()
     private val restoring = MutableStateFlow(LocalAudioRestoreState())
     val restoreState = restoring.asStateFlow()
     private var request = 0L
     private var pendingPlays = 0
     private var submittedQueue: LocalAudioPlaybackQueue? = null
     private var submittedRequest = -1L
+    private var submittedGuard: () -> Boolean = { true }
     private val writer = scope.launch {
         for (value in checkpoints) {
             try {
@@ -97,10 +101,24 @@ class AppLocalAudioPlaybackAdapter internal constructor(
         restoring.value = restoring.value.copy(restoring = false)
     }
 
+    /** Warms the persisted local playback queue snapshot once without mutating state. */
+    fun ensureJournalLoaded() {
+        if (restoring.value.ready) return
+        scope.launch { runCatching { accessJournal() } }
+    }
+
     /** Explicit restoration may recover the last local queue after switching to online music. */
-    fun restoreLastQueue(callback: (Result<Unit>) -> Unit = {}): Job {
-        val token = ++request
+    fun restoreLastQueue(callback: (Result<Unit>) -> Unit = {}): Job =
+        restoreLastQueue(playWhenReady = false, callback = callback)
+
+    internal fun restoreLastQueue(playWhenReady: Boolean, callback: (Result<Unit>) -> Unit = {}): Job {
         onNewIntent()
+        return restoreLastQueue(playWhenReady, null, { true }, callback)
+    }
+
+    internal fun restoreLastQueue(playWhenReady: Boolean, expected: SavedLocalAudioQueue?, isCurrent: () -> Boolean,
+        callback: (Result<Unit>) -> Unit): Job {
+        val token = ++request
         pendingPlays++
         return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -108,10 +126,12 @@ class AppLocalAudioPlaybackAdapter internal constructor(
                 val result = playResult {
                     flush()
                     val saved = accessJournal().queue ?: throw LocalAudioFailure(LocalAudioError.NOT_FOUND)
+                    if (expected != null && saved != expected) throw LocalAudioFailure(LocalAudioError.SOURCE_CHANGED)
                     val queue = repository.prepareSavedPlayback(saved)
                     ensureCurrent(token)
-                    stage(queue, token)
-                    install(queue, false)
+                    if (!isCurrent()) throw LocalAudioFailure(LocalAudioError.SOURCE_CHANGED)
+                    stage(queue, token, isCurrent)
+                    install(queue, playWhenReady)
                 }
                 if (token == request) restoring.value = restoring.value.copy(restoring = false,
                     error = (result.exceptionOrNull() as? LocalAudioFailure)?.error)
@@ -149,8 +169,13 @@ class AppLocalAudioPlaybackAdapter internal constructor(
         repository.resolveForPlayback(entry.audio.id, entry.sourceVersion).readUri().toString()
     }
 
-    override fun isQueueCurrent(queue: LocalAudioPlaybackQueue) = queue === submittedQueue && submittedRequest == request
-    private fun stage(queue: LocalAudioPlaybackQueue, token: Long) { submittedQueue = queue; submittedRequest = token }
+    override fun isQueueCurrent(queue: LocalAudioPlaybackQueue) =
+        queue === submittedQueue && submittedRequest == request && submittedGuard()
+    private fun stage(queue: LocalAudioPlaybackQueue, token: Long, isCurrent: () -> Boolean = { true }) {
+        submittedQueue = queue
+        submittedRequest = token
+        submittedGuard = isCurrent
+    }
 
     override fun checkpoint(folderId: String?, audioId: String, positionMs: Long, completed: Boolean, result: (Result<Unit>) -> Unit) {
         enqueue(result) {
@@ -194,6 +219,7 @@ class AppLocalAudioPlaybackAdapter internal constructor(
                 next
             }
         }
+        savedQueueState.value = value.queue
         restoring.value = restoring.value.copy(ready = true, available = value.queue != null, error = null)
         return value
     }

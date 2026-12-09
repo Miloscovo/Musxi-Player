@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
@@ -90,7 +90,8 @@ internal const val NeteaseWebNoticeTag = "netease-web-notice"
 internal const val NeteaseWebCardTag = "netease-web-card"
 internal const val NeteaseWebFooterTag = "netease-web-footer"
 
-private val NoticeCardShape = RoundedCornerShape(13.dp)
+private val NoticeCardShape = ContinuousRoundedShape(13.dp)
+private val LargeFontSubmitShape = ContinuousRoundedShape(22.dp)
 
 internal data class NeteaseWebNoticeUi(
     val message: String,
@@ -414,7 +415,7 @@ fun ColumnScope.NeteaseWebLoginSheetBody(
                     onSubmit()
                 },
                 enabled = state.canSubmit,
-                shape = if (largeFont) RoundedCornerShape(22.dp) else CircleShape,
+                shape = if (largeFont) LargeFontSubmitShape else CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = cs.primary,
                     contentColor = cs.onPrimary,

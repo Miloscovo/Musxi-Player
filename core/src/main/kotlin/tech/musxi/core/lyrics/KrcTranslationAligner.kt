@@ -38,7 +38,7 @@ object KrcTranslationAligner {
             return LyricsTranslationAligner.failed(parsed, TranslationReason.INVALID_DATA)
         }
 
-        val originalIndices = parsed.lines.indices.sortedWith(
+        val originalIndices = parsed.lines.indices.filter { parsed.lines[it].text.isNotBlank() }.sortedWith(
             compareBy<Int> { originalTimeline.signedTimes[it] }.thenBy { it }
         )
         if (alignedRows.size != originalIndices.size) {

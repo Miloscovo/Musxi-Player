@@ -14,6 +14,8 @@ import tech.musxi.core.settings.LyricsColorMode
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.LyricsTranslationPreference
 import tech.musxi.core.settings.ThemeMode
+import tech.musxi.playback.StatusBarLyricsConnection
+import tech.musxi.playback.StatusBarLyricsStatus
 import tech.musxi.player.ui.account.toRowUi
 import tech.musxi.player.ui.theme.Accent
 
@@ -163,6 +165,7 @@ fun meUiOf(
     accent: Accent,
     cache: CacheMaintenanceState,
     localArtworkFill: String? = null,
+    statusBarLyricsStatus: StatusBarLyricsStatus = StatusBarLyricsStatus(),
 ): MeUi = MeUi(
     accounts = accounts.map(::meAccountRowOf),
     playback = MePlaybackUi(
@@ -181,6 +184,8 @@ fun meUiOf(
         translationFontWeight = settings.lyricsTranslationFontWeight,
         inactiveBlur = settings.lyricsInactiveBlur,
         lockScreenLyricsLayout = settings.lockScreenLyricsLayout,
+        statusBarLyricsEnabled = settings.statusBarLyricsEnabled,
+        statusBarLyricsStatus = statusBarLyricsStatus,
     ),
     appearance = MeAppearanceUi(
         themeMode = settings.themeMode,
@@ -191,3 +196,44 @@ fun meUiOf(
     ),
     storage = meStorageUiOf(cache),
 )
+
+/** Concise trailing summary for "我的 → 播放与曲库". */
+fun playbackLibrarySummary(ui: MeUi): String {
+    val quality = qualityLabel(ui.playback.quality)
+    return if (ui.libraryLock != tech.musxi.player.ui.library.LibraryLock.NONE) {
+        "$quality · 锁定${ui.libraryLock.label}"
+    } else {
+        quality
+    }
+}
+
+/** Concise trailing summary for "我的 → 歌词与锁屏". */
+fun lyricsSummary(lyrics: MeLyricsUi): String {
+    val size = "字号${fontSizeLabel(lyrics.fontSize)}"
+    return if (lyrics.lockScreenLyricsMode != LockScreenLyricsMode.OFF) {
+        "$size · ${lockScreenLyricsModeLabel(lyrics.lockScreenLyricsMode)}"
+    } else {
+        "$size · ${lyricsAlignmentLabel(lyrics.alignment)}"
+    }
+}
+
+/** Concise trailing summary for "我的 → 外观与壁纸". */
+fun appearanceSummary(appearance: MeAppearanceUi): String =
+    "${themeModeLabel(appearance.themeMode)} · ${appearance.accent.label}"
+
+/** Concise trailing summary for "我的 → 本地音频与存储". */
+fun localStorageSummary(appearance: MeAppearanceUi, storage: MeStorageUi): String =
+    appearance.localArtworkFill ?: storage.cacheText
+
+/** Honest status subtitle for the status-bar / Dynamic-Island lyrics switch (Lyricon bridge). */
+fun statusBarLyricsSubtitle(enabled: Boolean, status: StatusBarLyricsStatus): String {
+    if (!enabled) return "通过 Lyricon 协议向系统状态栏或灵动岛推送当前歌词"
+    return when (status.connection) {
+        StatusBarLyricsConnection.UNSUPPORTED -> "当前系统低于 Android 9，暂不支持 Lyricon 桥接"
+        StatusBarLyricsConnection.CONNECTING -> "正在连接 Lyricon 桥接…"
+        StatusBarLyricsConnection.CONNECTED -> "已与 Lyricon 桥接握手（实际显示取决于系统接收端）"
+        StatusBarLyricsConnection.NOT_CONNECTED -> "未检测到可用 Lyricon 连接，不影响正常播放"
+        StatusBarLyricsConnection.UNAVAILABLE -> "本次播放会话的 Lyricon 桥接暂不可用"
+        StatusBarLyricsConnection.IDLE -> "已开启，连接 Lyricon 后可推送歌词"
+    }
+}

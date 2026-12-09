@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="180dp"
+    android:viewportWidth="180"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#FF253447"
+        android:pathData="M24,0 L156,0 A24,24 0 0 1 180,24 L180,156 A24,24 0 0 1 156,180 L24,180 A24,24 0 0 1 0,156 L0,24 A24,24 0 0 1 24,0 Z" />
+    <!-- Vinyl ring accent -->
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M90,28 A46,46 0 1 1 89.9,28 Z" />
+    <path
+        android:fillColor="#FF1B2432"
+        android:pathData="M90,62 A12,12 0 1 1 89.9,62 Z" />
+    <!-- Title & subtitle bars -->
+    <path
+        android:fillColor="#FFF7F8FA"
+        android:pathData="M16,134 L106,134 A4,4 0 0 1 106,142 L16,142 A4,4 0 0 1 16,134 Z" />
+    <path
+        android:fillColor="#CCDDE6F2"
+        android:pathData="M16,152 L82,152 A3,3 0 0 1 82,158 L16,158 A3,3 0 0 1 16,152 Z" />
+    <!-- Play pill -->
+    <path
+        android:fillColor="#E8F8FAFC"
+        android:pathData="M142,126 A20,20 0 1 1 141.9,126 Z" />
+    <path
+        android:fillColor="#FF14161C"
+        android:pathData="M137,138 L137,154 L150,146 Z" />
+</vector>

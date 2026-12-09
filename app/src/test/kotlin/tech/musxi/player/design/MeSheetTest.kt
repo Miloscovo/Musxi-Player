@@ -13,8 +13,11 @@ import tech.musxi.core.playback.PreferredAudioQuality
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.ThemeMode as StoredThemeMode
 import tech.musxi.player.ui.design.LargeFontBatch
+import tech.musxi.player.ui.design.MeAboutSheet
 import tech.musxi.player.ui.design.MeAccountsSheet
+import tech.musxi.player.ui.design.MeLyricsSettingsSheet
 import tech.musxi.player.ui.design.MeSheet
+import tech.musxi.player.ui.design.OpenSourceLicensesSheet
 import tech.musxi.player.ui.design.meSampleUi
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.ThemeMode
@@ -80,6 +83,29 @@ class MeSheetTest {
         LargeFontBatch { MeSheet(Accent.MIST, ThemeMode.LIGHT) }
     }
 
+    @Test fun lyricsSettingsLight() = capture("me_lyrics_settings_light", dark = false) {
+        MeLyricsSettingsSheet(Accent.MIST, ThemeMode.LIGHT)
+    }
+
+    @Test fun lyricsSettingsDark() = capture("me_lyrics_settings_dark", dark = true) {
+        MeLyricsSettingsSheet(Accent.MIST, ThemeMode.DARK)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h2200dp-xhdpi")
+    fun lyricsSettingsLargeFont() = capture("me_lyrics_settings_largefont_light", dark = false) {
+        LargeFontBatch { MeLyricsSettingsSheet(Accent.MIST, ThemeMode.LIGHT) }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun aboutLight() = capture("me_about_light", dark = false) {
+        MeAboutSheet(Accent.MIST, ThemeMode.LIGHT)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h1500dp-xhdpi")
+    fun openSourceLight() = capture("me_open_source_light", dark = false) {
+        OpenSourceLicensesSheet(Accent.MIST, ThemeMode.LIGHT)
+    }
+
     /**
      * The page background and the card colour are the two surfaces every sheet must show. Whether the
      * rows, switches and marks look right is for the eye: the PNGs are the evidence.
@@ -91,7 +117,7 @@ class MeSheetTest {
         if (!out.exists()) return
         val bitmap = BitmapFactory.decodeFile(out.path)
         assertTrue("$name failed to decode", bitmap != null)
-        val page = parse(if (dark) "#121212" else "#FAFAFA")
+        val page = parse(if (dark) "#121212" else "#F5F5F7")
         val card = parse(if (dark) "#262626" else "#FFFFFF")
         val samples = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(samples, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)

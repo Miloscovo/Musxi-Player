@@ -9,9 +9,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -39,9 +40,9 @@ import tech.musxi.player.ui.design.meSampleUi
 import tech.musxi.player.ui.theme.MusxiTheme
 
 /**
- * What the "我的" page does when touched: which callback fires with which value, that the page
- * keeps no copy of any setting, and that rows grow with the font scale. The window is tall enough
- * to hold the whole page, so no test needs to scroll. The picker menus themselves are MePickerTest's.
+ * Behavioral coverage for the streamlined "我的" root page and its category sub-pages:
+ * root navigation & summary rows keep no internal copy of any setting, sub-page switches and
+ * menus report requested changes cleanly, and rows grow at 200% font scale.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,7 +54,7 @@ class MePageTest {
     private var ui by mutableStateOf(meSampleUi())
     private var fontScale by mutableStateOf(1f)
 
-    private fun setPage(actions: MeActions = MeActions(), appVersion: String = "") {
+    private fun setRootPage(actions: MeActions = MeActions(), appVersion: String = "") {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
@@ -62,31 +63,128 @@ class MePageTest {
         }
     }
 
+    private fun setPlaybackLibraryPage(actions: MeActions = MeActions()) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                MusxiTheme { MePlaybackLibraryPage(ui = ui, actions = actions, onBack = {}) }
+            }
+        }
+    }
+
+    private fun setLyricsPage(actions: MeActions = MeActions()) {
+        compose.setContent {
+            MusxiTheme { MeLyricsSettingsPage(lyrics = ui.lyrics, actions = actions, onBack = {}) }
+        }
+    }
+
+    private fun setAppearancePage(actions: MeActions = MeActions()) {
+        compose.setContent {
+            MusxiTheme { MeAppearancePage(appearance = ui.appearance, actions = actions, onBack = {}) }
+        }
+    }
+
+    private fun setLocalStoragePage(actions: MeActions = MeActions()) {
+        compose.setContent {
+            MusxiTheme { MeLocalStoragePage(appearance = ui.appearance, storage = ui.storage, actions = actions, onBack = {}) }
+        }
+    }
+
     private fun hasState(text: String) =
         SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text)
 
-    // --- switches ------------------------------------------------------------------------------
+    // --- root category navigation & accounts ---------------------------------------------------
+
+    @Test fun rootEntryRowsReportNavigationAndShowLiveSummaries() {
+        val opened = mutableListOf<String>()
+        setRootPage(
+            MeActions(
+                onOpenPlaybackLibrary = { opened += "playback" },
+                onOpenLyricsSettings = { opened += "lyrics" },
+                onOpenAppearance = { opened += "appearance" },
+                onOpenLocalStorage = { opened += "storage" },
+                onOpenAbout = { opened += "about" },
+            ),
+            appVersion = "0.2.0-alpha01",
+        )
+        compose.onNodeWithText("标准").assertExists()
+        compose.onNodeWithText("字号中 · 居中").assertExists()
+        compose.onNodeWithText("跟随系统 · 雾蓝").assertExists()
+        compose.onNodeWithText("128 MB").assertExists()
+        compose.onNodeWithText("0.2.0-alpha01").assertExists()
+
+        for (title in listOf("播放与曲库", "歌词与锁屏", "外观与壁纸", "本地音频与存储", "关于")) {
+            compose.onNodeWithText(title).performClick()
+        }
+        assertEquals(listOf("playback", "lyrics", "appearance", "storage", "about"), opened)
+    }
+
+    @Test fun accountRowsReportTheirPlatform() {
+        val opened = mutableListOf<String>()
+        setRootPage(MeActions(onOpenAccount = { opened += it.name }))
+        for (title in listOf("云村用户 8842", "酷狗")) {
+            compose.onNodeWithText(title).performClick()
+        }
+        assertEquals(listOf("NETEASE", "KUGOU"), opened)
+    }
+
+    @Test fun onlyRowsThatNeedTheUserSpeakAtTheRightEdge() {
+        setRootPage()
+        compose.onNodeWithText("连接").assertExists()
+        compose.onNodeWithText("需要重新登录").assertDoesNotExist()
+        compose.onNodeWithText("网易云 · 会员").assertExists()
+        compose.runOnIdle { ui = ui.copy(accounts = meMixedAccountStates().map(::meAccountRowOf)) }
+        compose.onNodeWithText("需要重新登录").assertExists()
+        compose.onNodeWithText("登录已过期").assertExists()
+        compose.onNodeWithText("网络异常").assertExists()
+        compose.onNodeWithText("连接").assertDoesNotExist()
+    }
+
+    @Test fun anAccountRowStillSaysEverythingAtDoubleFontSize() {
+        setRootPage()
+        val row = compose.onNodeWithText("云村用户 8842")
+        val normal = row.fetchSemanticsNode().size.height
+        compose.runOnIdle { ui = ui.copy(accounts = meMixedAccountStates().map(::meAccountRowOf)) }
+        compose.runOnIdle { fontScale = 2f }
+        compose.waitForIdle()
+        compose.onNodeWithText("需要重新登录").assertExists()
+        compose.onNodeWithText("云村用户 8842").assertExists()
+        val large = compose.onNodeWithText("云村用户 8842").fetchSemanticsNode().size.height
+        assertTrue("account row stayed ${normal}px at font scale 2.0 (now ${large}px)", large > normal)
+    }
+
+    @Test fun aboutEntryNeedsAVersion() {
+        setRootPage(appVersion = "")
+        compose.onNodeWithText("关于").assertDoesNotExist()
+    }
+
+    @Test fun aboutEntryShowsTheVersionItIsGiven() {
+        setRootPage(appVersion = "0.2.0-alpha01")
+        compose.onNodeWithText("关于").assertExists()
+        compose.onNodeWithText("0.2.0-alpha01").assertExists()
+    }
+
+    // --- sub-page switches & rows ---------------------------------------------------------------
 
     @Test fun anOnSwitchReportsOffAndTheRowKeepsTheCallersValue() {
         val seen = mutableListOf<Boolean>()
-        setPage(MeActions(onSetAutoSwitchSource = { seen += it }))
-        val row = compose.onNodeWithText("放不了时自动换到其他平台")
+        setPlaybackLibraryPage(MeActions(onSetAutoSwitchSource = { seen += it }))
+        val row = compose.onNodeWithText("自动切换音源")
         row.assert(hasState("已开启")).performClick()
         assertEquals(listOf(false), seen)
-        // Nothing was saved, so the page must still show the old value: it holds no state of its own.
         row.assert(hasState("已开启"))
     }
 
     @Test fun anOffSwitchReportsOn() {
         val seen = mutableListOf<Boolean>()
-        setPage(MeActions(onSetShowTranslation = { seen += it }))
+        setLyricsPage(MeActions(onSetShowTranslation = { seen += it }))
         compose.onNodeWithText("显示翻译").assert(hasState("已关闭")).performClick()
         assertEquals(listOf(true), seen)
     }
 
     @Test fun lockScreenLyricsRowShowsCurrentModeAndOpensSubpage() {
         var opened = 0
-        setPage(MeActions(onOpenLockScreenLyrics = { opened++ }))
+        setLyricsPage(MeActions(onOpenLockScreenLyrics = { opened++ }))
         compose.onNodeWithText("锁屏歌词").performScrollTo().performClick()
         assertEquals(1, opened)
         ui = ui.copy(
@@ -99,7 +197,7 @@ class MePageTest {
     }
 
     @Test fun theSwitchFollowsTheCallersNewValue() {
-        setPage(MeActions(onSetRelaxDuration = { on ->
+        setPlaybackLibraryPage(MeActions(onSetRelaxDuration = { on ->
             ui = ui.copy(playback = ui.playback.copy(relaxDuration = on))
         }))
         val row = compose.onNodeWithText("放宽时长匹配")
@@ -107,85 +205,41 @@ class MePageTest {
         row.assert(hasState("已开启"))
     }
 
-    @Test fun everySwitchRowIsASwitch() {
-        setPage()
-        for (title in listOf("放不了时自动换到其他平台", "放宽时长匹配", "颜色跟随封面", "显示翻译", "透明效果")) {
+    @Test fun everySwitchRowHasSwitchRoleInItsSubpage() {
+        setPlaybackLibraryPage()
+        for (title in listOf("自动切换音源", "放宽时长匹配")) {
             compose.onNodeWithText(title)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         }
     }
 
-    // --- rows that open something ---------------------------------------------------------------
-
-    @Test fun accountRowsReportTheirPlatform() {
-        val opened = mutableListOf<String>()
-        setPage(MeActions(onOpenAccount = { opened += it.name }))
-        // An account row is found by its first line: the nickname, or the platform when nobody is known.
-        for (title in listOf("云村用户 8842", "酷狗")) {
-            compose.onNodeWithText(title).performClick()
-        }
-        assertEquals(listOf("NETEASE", "KUGOU"), opened)
-    }
-
     @Test fun pickerRowsOpenAMenuInsteadOfReportingAnything() {
         val seen = mutableListOf<Any>()
-        setPage(
+        setAppearancePage(
             MeActions(
-                onOpenAccount = { seen += it },
-                onSelectQuality = { seen += it },
-                onSelectFontSize = { seen += it },
                 onSelectThemeMode = { seen += it },
                 onSelectAccent = { seen += it },
             ),
         )
-        for (title in listOf("默认音质", "字号", "深色模式", "主题色")) {
+        for (title in listOf("深色模式", "主题色")) {
             compose.onNodeWithText(title).performClick()
             compose.waitForIdle()
-            // Each row replaces the menu before it: never more than one on screen.
             compose.onAllNodes(isPopup()).assertCountEquals(1)
         }
         assertTrue("opening a menu is not a choice: $seen", seen.isEmpty())
     }
 
     @Test fun pickerRowsShowTheCurrentValueAndAreButtons() {
-        setPage()
-        // Sample values; with no menu open, the rows are the only place they appear.
-        for (value in listOf("标准", "中", "跟随系统", "雾蓝")) compose.onNodeWithText(value).assertExists()
-        for (title in listOf("默认音质", "字号", "深色模式", "主题色")) {
+        setAppearancePage()
+        for (value in listOf("跟随系统", "雾蓝")) compose.onNodeWithText(value).assertExists()
+        for (title in listOf("深色模式", "主题色")) {
             compose.onNodeWithText(title).assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         }
     }
 
-    @Test fun onlyRowsThatNeedTheUserSpeakAtTheRightEdge() {
-        setPage()
-        // Sample: a member, a non-member and a platform not connected yet.
-        compose.onNodeWithText("连接").assertExists()
-        compose.onNodeWithText("需要重新登录").assertDoesNotExist()
-        compose.onNodeWithText("网易云 · 会员").assertExists()
-        compose.runOnIdle { ui = ui.copy(accounts = meMixedAccountStates().map(::meAccountRowOf)) }
-        compose.onNodeWithText("需要重新登录").assertExists()
-        compose.onNodeWithText("登录已过期").assertExists()
-        compose.onNodeWithText("网络异常").assertExists()
-        compose.onNodeWithText("连接").assertDoesNotExist()
-    }
-
-    @Test fun anAccountRowStillSaysEverythingAtDoubleFontSize() {
-        setPage()
-        val row = compose.onNodeWithText("云村用户 8842")
-        val normal = row.fetchSemanticsNode().size.height
-        compose.runOnIdle { ui = ui.copy(accounts = meMixedAccountStates().map(::meAccountRowOf)) }
-        compose.runOnIdle { fontScale = 2f }
-        compose.waitForIdle()
-        // Status moves under the second line; nothing is dropped and the row grows.
-        compose.onNodeWithText("需要重新登录").assertExists()
-        compose.onNodeWithText("云村用户 8842").assertExists()
-        val large = compose.onNodeWithText("云村用户 8842").fetchSemanticsNode().size.height
-        assertTrue("account row stayed ${normal}px at font scale 2.0 (now ${large}px)", large > normal)
-    }
-
     @Test fun theCacheRowClearsOnlyWhenThereIsSomethingToClear() {
         var cleared = 0
-        setPage(MeActions(onClearCache = { cleared++ }))
+        setLocalStoragePage(MeActions(onClearCache = { cleared++ }))
         compose.onNodeWithText("缓存").performScrollTo().performClick()
         assertEquals(1, cleared)
 
@@ -197,15 +251,15 @@ class MePageTest {
     // --- layout --------------------------------------------------------------------------------
 
     @Test fun aRowIsNeverShorterThanTheSharedRowMinimum() {
-        setPage()
-        for (title in listOf("字号", "默认音质", "云村用户 8842", "酷狗")) {
+        setRootPage(appVersion = "0.2.0-alpha01")
+        for (title in listOf("播放与曲库", "歌词与锁屏", "外观与壁纸", "本地音频与存储", "关于", "云村用户 8842", "酷狗")) {
             compose.onNodeWithText(title).assertHeightIsAtLeast(RowSpec.minHeight)
         }
     }
 
     @Test fun rowsGrowWithTheFontScaleInsteadOfClipping() {
-        setPage()
-        val row = compose.onNodeWithText("放不了时自动换到其他平台")
+        setPlaybackLibraryPage()
+        val row = compose.onNodeWithText("自动切换音源")
         val normal = row.fetchSemanticsNode().size.height
         compose.runOnIdle { fontScale = 2f }
         compose.waitForIdle()
@@ -213,22 +267,11 @@ class MePageTest {
         assertTrue("row stayed ${normal}px at font scale 2.0 (now ${large}px)", large > normal)
     }
 
-    @Test fun aboutGroupNeedsAVersion() {
-        setPage(appVersion = "")
-        compose.onNodeWithText("当前版本").assertDoesNotExist()
-    }
-
-    @Test fun aboutGroupShowsTheVersionItIsGiven() {
-        setPage(appVersion = "0.2.0-alpha01")
-        compose.onNodeWithText("0.2.0-alpha01").assertExists()
-    }
-
     // --- dark mode menu ------------------------------------------------------------------------
 
-    /** What the old dark-mode page did, now in its menu: one report per real change, and each pick closes it. */
     @Test fun darkModeMenuReportsOnlyARealChange() {
         val picked = mutableListOf<ThemeMode>()
-        setPage(MeActions(onSelectThemeMode = { picked += it }))
+        setAppearancePage(MeActions(onSelectThemeMode = { picked += it }))
         fun choice(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(isPopup()))
         fun open() {
             compose.onNodeWithText("深色模式").performClick()
@@ -246,5 +289,42 @@ class MePageTest {
         compose.waitForIdle()
         compose.onAllNodes(isPopup()).assertCountEquals(0)
         assertEquals(listOf(ThemeMode.DARK, ThemeMode.LIGHT), picked)
+    }
+
+    @Test fun appearancePageExposesWidgetStudioRow() {
+        var openedStudio = false
+        setAppearancePage(MeActions(onOpenWidgetStudio = { openedStudio = true }))
+        compose.onNodeWithText("桌面微件").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(openedStudio)
+    }
+
+    @Test fun widgetStudioSwitchesSizesAndStyles() {
+        compose.setContent {
+            MusxiTheme {
+                WidgetStudioPage(dark = false, onBack = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("添加「4×2 氛围歌词」到桌面").performScrollTo()
+        compose.onNodeWithText("2×2 唱片封面").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("添加「2×2 唱片封面」到桌面").performScrollTo()
+        compose.onNodeWithText("通透玻璃").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("晴天").performScrollTo()
+    }
+
+    @Test fun widgetStudioShowsManualGuideDialogWhenPinUnsupported() {
+        compose.setContent {
+            MusxiTheme {
+                WidgetStudioPage(dark = false, onBack = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("添加「4×2 氛围歌词」到桌面").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("尚未添加到桌面").assertIsDisplayed()
+        compose.onNodeWithText("打开应用信息").assertIsDisplayed()
     }
 }

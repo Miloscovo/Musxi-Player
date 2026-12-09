@@ -36,6 +36,7 @@ import tech.musxi.playback.LocalAudioQueueState
 import tech.musxi.playback.PlaybackOutputs
 import tech.musxi.playback.PlaybackQueueState
 import tech.musxi.playback.PlaybackState
+import tech.musxi.playback.displayName
 import tech.musxi.player.MusxiApplication
 import tech.musxi.player.ui.account.AboutUpdateUi
 import tech.musxi.player.ui.account.AccountViewModel
@@ -191,6 +192,31 @@ internal fun PlayerLayerHost(
     onFindSources: () -> Unit,
 ) {
     if (!dockHidden || playerActive) {
+        val currentPlayback = androidx.compose.runtime.rememberUpdatedState(playback)
+        val shareColor = rememberCoverColor(playerUi.coverUrl)
+        fun openLyricsShare(index: Int?) {
+            val live = app.playback.state.value
+            val visible = currentPlayback.value
+            val document = app.lyrics.state.value
+            if (live.mediaId == null || live.mediaId != visible.mediaId || live.sourceKey != visible.sourceKey ||
+                document.queueKey?.stableId != live.mediaId || document.sourceKey != live.sourceKey ||
+                document.lines != lyricsUi.lines || document.plainText != lyricsUi.plainText) return
+            val lines = shareableLyricLines(lyricsUi)
+            if (lines.isEmpty()) return
+            val palette = playerPalette(playerUi.coverSeed, dark, shareColor)
+            menus.openLyricsShare(LyricsShareSheetInput(
+                title = currentSong?.title ?: visible.title,
+                artist = currentSong?.artists?.joinToString(" / ") ?: visible.artist,
+                coverSeed = playerUi.coverSeed,
+                coverUrl = playerUi.coverUrl,
+                lines = lines,
+                initialSelectedIndex = index,
+                initialShowTranslation = showTranslation,
+                coverTopColor = palette.backdropTop,
+                coverBottomColor = palette.backdropBottom,
+                accentColor = palette.accent,
+            ))
+        }
         PlayerSurface(
             progress = playerProgress,
             mini = miniPlayer,
@@ -202,6 +228,7 @@ internal fun PlayerLayerHost(
             previous = previousCover,
             next = nextCover,
             coverShown = !lyricsShown || wideTwoPane,
+            lyricsShown = lyricsShown,
             currentSlot = app.playback::currentGestureSlot,
             onPlayPause = { app.playback.toggle() },
             onPrevious = { app.playback.previous() },
@@ -240,7 +267,7 @@ internal fun PlayerLayerHost(
                     onSelectSpeed = { value ->
                         app.playback.setPlaybackSpeed(value) { r ->
                             if (r.isSuccess) notice.show("这一条以后都用 ${speedLabel(value)} 播放", Haptic.CONFIRM)
-                            else notice.show("播放速度没能设置，请重试")
+                            else notice.show("未能设置播放速度，请重试")
                         }
                     },
                     speed = playback.playbackSpeed,
@@ -248,7 +275,7 @@ internal fun PlayerLayerHost(
                         val at = positionNow()
                         app.localAudio.addBookmark(localItemId, at, nextBookmarkName(localBookmarks.size)) { r ->
                             notice.show(
-                                if (r.isSuccess) "已在 ${formatDuration(at)} 加书签" else "书签没能保存，请重试",
+                                if (r.isSuccess) "已在 ${formatDuration(at)} 添加书签" else "未能保存书签，请重试",
                                 if (r.isSuccess) Haptic.CONFIRM else null,
                             )
                         }
@@ -342,6 +369,11 @@ internal fun PlayerLayerHost(
                 onMatchLyrics = if (currentSong != null) {
                     { menus.showLyricsMatch = true }
                 } else null,
+                onShareLyrics = if (shareableLyricLines(lyricsUi).isNotEmpty()) {
+                    { openLyricsShare(lyricsActiveLine.value.takeIf { it >= 0 }) }
+                } else null,
+                onShareLyricLine = ::openLyricsShare,
+                onOpenSongInfo = { menus.showSongInfo = true },
                 onFindSources = if (currentSong != null) {
                     onFindSources
                 } else null,
@@ -393,6 +425,7 @@ internal fun BoxScope.PlayerOverlaysHost(
     notice: NoticeState,
     dockHeightNow: androidx.compose.runtime.IntState,
     onFindSources: () -> Unit,
+    outputs: PlaybackOutputs,
 ) {
     if (playerActive && !localPlaying) {
         SourcePanel(
@@ -424,6 +457,13 @@ internal fun BoxScope.PlayerOverlaysHost(
         onBind = { original, candidate -> app.lyricsMatch.bind(original, candidate, 0L) },
         onUnbind = app.lyricsMatch::reset,
         onDismiss = { menus.showLyricsMatch = false },
+    )
+
+    LyricsShareSheet(
+        visible = menus.showLyricsShare && playerActive,
+        input = menus.lyricsShareInput,
+        onDismiss = menus::dismissLyricsShare,
+        onNotice = notice::show,
     )
 
     val songInfoVisible = menus.showSongInfo && playerActive
@@ -480,6 +520,8 @@ internal fun BoxScope.PlayerOverlaysHost(
         onDismiss = { menus.showSongInfo = false },
         heading = if (localPlaying) "音频信息" else "歌曲信息",
         format = formatRows,
+        activeOutputDevice = outputs.devices.firstOrNull { it.selected }?.displayName(),
+        outputInferred = outputs.inferred,
     )
 
     val bookmarkItemId = playback.localAudio?.id
@@ -494,13 +536,13 @@ internal fun BoxScope.PlayerOverlaysHost(
         },
         onDelete = { bookmark ->
             app.localAudio.removeBookmark(bookmark.id) { r ->
-                if (r.isFailure) notice.show("书签没能删除，请重试")
+                if (r.isFailure) notice.show("未能删除书签，请重试")
             }
         },
         onRename = { bookmark, name, done ->
             app.localAudio.renameBookmark(bookmark.id, name) { r ->
                 done(r.isSuccess)
-                if (r.isFailure) notice.show("书签名称没能保存，请重试")
+                if (r.isFailure) notice.show("未能保存书签名称，请重试")
             }
         },
     )

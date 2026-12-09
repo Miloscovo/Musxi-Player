@@ -53,7 +53,7 @@ class RecommendationSheetTest {
     @Test fun loadingDark() = capture("rec_loading_dark", ThemeMode.DARK, RecommendationCardUi("每日推荐", RecommendationPhase.LOADING))
     @Test fun failed() = capture(
         "rec_failed_light", ThemeMode.LIGHT,
-        RecommendationCardUi("每日推荐", RecommendationPhase.FAILED, failure = "网络不太稳，稍后再试"),
+        RecommendationCardUi("每日推荐", RecommendationPhase.FAILED, failure = "网络连接不稳定，请稍后重试"),
     )
     @Test fun failedDark() = capture(
         "rec_failed_dark", ThemeMode.DARK,
@@ -67,7 +67,7 @@ class RecommendationSheetTest {
     @Test @Config(qualifiers = "w360dp-h1600dp-xhdpi")
     fun failedLargeFont() = capture(
         "rec_failed_largefont_light", ThemeMode.LIGHT,
-        RecommendationCardUi("每日推荐", RecommendationPhase.FAILED, failure = "平台暂时拦截了请求，稍后再试"),
+        RecommendationCardUi("每日推荐", RecommendationPhase.FAILED, failure = "平台暂时限制了请求，请稍后重试"),
         largeFont = true,
     )
 

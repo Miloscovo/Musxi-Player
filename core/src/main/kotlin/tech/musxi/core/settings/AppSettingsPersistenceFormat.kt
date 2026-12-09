@@ -20,6 +20,7 @@ object AppSettingsPersistenceFormat {
     const val MEDIA_CARD_LYRICS = "settings.media-card-lyrics"
     const val LOCK_SCREEN_LYRICS_MODE = "settings.lockscreen-lyrics-mode"
     const val LOCK_SCREEN_LYRICS_LAYOUT = "settings.lockscreen-lyrics-layout"
+    const val STATUS_BAR_LYRICS_ENABLED = "settings.status-bar-lyrics-enabled"
     const val PLAYBACK_MODE = "settings.playback-mode"
 
     /**
@@ -54,6 +55,7 @@ object AppSettingsPersistenceFormat {
         MEDIA_CARD_LYRICS,
         LOCK_SCREEN_LYRICS_MODE,
         LOCK_SCREEN_LYRICS_LAYOUT,
+        STATUS_BAR_LYRICS_ENABLED,
         LOCAL_ARTWORK_MODE,
         RECOMMENDATIONS_ENABLED,
         PLAYBACK_MODE,
@@ -76,6 +78,7 @@ object AppSettingsPersistenceFormat {
         MEDIA_CARD_LYRICS to (settings.effectiveLockScreenLyricsMode == LockScreenLyricsMode.CARD).toString(),
         LOCK_SCREEN_LYRICS_MODE to settings.effectiveLockScreenLyricsMode.name,
         LOCK_SCREEN_LYRICS_LAYOUT to settings.lockScreenLyricsLayout.name,
+        STATUS_BAR_LYRICS_ENABLED to settings.statusBarLyricsEnabled.toString(),
         LOCAL_ARTWORK_MODE to settings.localArtworkMode,
         RECOMMENDATIONS_ENABLED to settings.recommendationsEnabled.toString(),
         PLAYBACK_MODE to (settings.playbackMode?.let { "${it.repeatMode}:${it.shuffleEnabled}" } ?: ""),
@@ -127,6 +130,7 @@ object AppSettingsPersistenceFormat {
             accent = values[ACCENT] ?: defaults.accent,
             mediaCardLyrics = mode == LockScreenLyricsMode.CARD,
             lockScreenLyricsMode = mode.takeIf { it == LockScreenLyricsMode.PAGE },
+            statusBarLyricsEnabled = booleanValue(values[STATUS_BAR_LYRICS_ENABLED], defaults.statusBarLyricsEnabled),
             lockScreenLyricsLayout = enumValue(
                 values[LOCK_SCREEN_LYRICS_LAYOUT],
                 LockScreenLyricsLayout.entries,

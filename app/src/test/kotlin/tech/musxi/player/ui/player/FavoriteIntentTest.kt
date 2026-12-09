@@ -106,7 +106,7 @@ class FavoriteIntentTest {
         val submitted = intent(submitted = true, attempts = 1)
         val unverified = state(synced = false, error = "write_unverified")
         assertEquals(
-            FavoriteStep.Fail("平台没有确认这次收藏，请稍后再试"),
+            FavoriteStep.Fail("平台未确认本次收藏，请稍后重试"),
             nextFavoriteStep(unverified, submitted, 5_000),
         )
     }
@@ -142,7 +142,7 @@ class FavoriteIntentTest {
         assertEquals(3, third.intent.attempts)
 
         assertEquals(
-            FavoriteStep.Fail("没能确认收藏状态，请稍后再试"),
+            FavoriteStep.Fail("未能确认收藏状态，请稍后重试"),
             nextFavoriteStep(verified, third.intent, 7_000),
         )
     }
@@ -151,13 +151,13 @@ class FavoriteIntentTest {
         val old = intent(startedAtMs = 1_000)
         assertEquals(FavoriteStep.Wait, nextFavoriteStep(state(loading = true), old, 21_000))
         assertEquals(
-            FavoriteStep.Fail("收藏同步太久，请稍后再试"),
+            FavoriteStep.Fail("收藏同步超时，请稍后重试"),
             nextFavoriteStep(state(loading = true), old, 21_001),
         )
         // The limit applies to a submitted intent too.
         val submitted = intent(submitted = true, attempts = 1, startedAtMs = 1_000)
         assertEquals(
-            FavoriteStep.Fail("收藏同步太久，请稍后再试"),
+            FavoriteStep.Fail("收藏同步超时，请稍后重试"),
             nextFavoriteStep(state(loading = true, pending = song.key), submitted, 30_000),
         )
     }
@@ -171,9 +171,9 @@ class FavoriteIntentTest {
             assertEquals("网络异常，收藏未生效", favoriteFailureText(it))
         }
         listOf("rate", "risk", "limit").forEach {
-            assertEquals("操作太频繁，请稍后再试", favoriteFailureText(it))
+            assertEquals("操作过于频繁，请稍后重试", favoriteFailureText(it))
         }
-        assertEquals("平台没有确认这次收藏，请稍后再试", favoriteFailureText("write_unverified"))
+        assertEquals("平台未确认本次收藏，请稍后重试", favoriteFailureText("write_unverified"))
         assertEquals("收藏未生效，请稍后重试", favoriteFailureText("protocol"))
         assertEquals("收藏未生效，请稍后重试", favoriteFailureText(null))
     }

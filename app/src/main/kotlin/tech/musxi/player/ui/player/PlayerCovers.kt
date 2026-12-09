@@ -5,7 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CornerBasedShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -36,6 +36,7 @@ import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.theme.Gestures
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
+import tech.musxi.player.ui.theme.rememberReducedMotion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -299,6 +300,8 @@ internal fun PlayerCoverStack(
     next: CoverRef?,
     /** Task 2: 0 on the cover page, 1 on the lyrics page, where the cover is the title bar's tile. */
     lyricsT: State<Float>,
+    /** Gently breathes the resting full cover down when paused (0.94x). */
+    playing: Boolean = true,
 ) {
     val fade = { lyricsT.value }
     val showNeighbours = progress.covering
@@ -311,7 +314,7 @@ internal fun PlayerCoverStack(
             else -> null
         } ?: continue
         if (i != index && !showNeighbours) continue
-        key(i) { CoverLayer(i, i == index, ref, progress, swipe, frame, probe, fade) }
+        key(i) { CoverLayer(i, i == index, ref, progress, swipe, frame, probe, fade, playing) }
     }
 }
 
@@ -325,10 +328,17 @@ private fun CoverLayer(
     frame: PlayerFrame,
     probe: PlayerProbe,
     lyricsT: () -> Float,
+    playing: Boolean,
 ) {
     val density = LocalDensity.current
     val miniRadius = MaterialTheme.shapes.medium.radiusPx(density)
     val fullRadius = MaterialTheme.shapes.extraLarge.radiusPx(density)
+    val reduced = rememberReducedMotion()
+    val pauseScale by animateFloatAsState(
+        targetValue = if (!isCurrent || playing || reduced) 1f else Motion.Scale.PausedCover,
+        animationSpec = Motion.standard(),
+        label = "coverPauseScale",
+    )
     Box(
         Modifier
             .layout { measurable, _ ->
@@ -345,20 +355,24 @@ private fun CoverLayer(
                 val tile = probe.tile ?: LyricsTransition.fallbackTile(square, LyricsTransition.TileSize.toPx())
                 val target = if (t > 0f) PlayerMotion.lerpRect(square, tile, t) else square
                 val rect = PlayerMotion.lerpRect(frame.miniCover, target, pp)
-                val scale = rect.width / big.width
+                val restWeight = ((pp - 0.85f) / 0.15f).coerceIn(0f, 1f) * (1f - t)
+                val effectivePause = lerp(1f, pauseScale, restWeight)
+                val baseScale = rect.width / big.width
+                val scale = baseScale * effectivePause
+                val centerInset = (1f - effectivePause) * rect.width * 0.5f
                 transformOrigin = TransformOrigin(0f, 0f)
                 scaleX = scale
                 scaleY = scale
                 val rel = if (isCurrent && !swipe.following()) 0 else i - swipe.anchor
                 val miniShift = if (isCurrent && pp < 0.05f) swipe.miniOffset else 0f
-                translationX = rect.left + (rel * frame.slot + swipe.offset) * scale + miniShift
-                translationY = rect.top
+                translationX = rect.left + centerInset + (rel * frame.slot + swipe.offset) * baseScale + miniShift
+                translationY = rect.top + centerInset
                 // Neighbours only show once the big cover is at rest size, and never beside the tile.
                 val visibleAlpha = if (isCurrent) 1f
                 else ((pp - 0.9f) / 0.1f).coerceIn(0f, 1f) * LyricsTransition.neighbourAlpha(t)
                 alpha = visibleAlpha * if (probe.hideCover) 1f - PlayerMotion.fullAlpha(pp) else 1f
                 val restRadius = lerp(fullRadius, miniRadius, t)
-                shape = RoundedCornerShape(lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f))
+                shape = ContinuousRoundedShape(lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f))
                 clip = true
             },
     ) {

@@ -251,7 +251,7 @@ private fun AccountError?.sentence(): String = when (this) {
     AccountError.NETWORK -> "暂时无法验证"
     AccountError.TIMEOUT -> "确认超时，可重试"
     AccountError.REJECTED -> "平台拒绝了这次登录"
-    AccountError.OPEN_FAILED -> "没能打开发起登录的应用"
+    AccountError.OPEN_FAILED -> "未能打开用于登录的应用"
     AccountError.PLATFORM -> "平台暂无响应"
     AccountError.EXPIRED -> "需要重新登录"
     AccountError.STORAGE -> "本机保存失败"

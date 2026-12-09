@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -444,6 +444,8 @@ private fun Clock(time: String, date: String, compact: Boolean = false) {
     }
 }
 
+private val LockScreenMiniCoverShape = ContinuousRoundedShape(7.dp)
+
 @Composable
 private fun CompactSongHeader(ui: LockScreenUi, dark: Boolean) {
     val cs = MaterialTheme.colorScheme
@@ -470,7 +472,7 @@ private fun CompactSongHeader(ui: LockScreenUi, dark: Boolean) {
             Cover(
                 seed = ui.coverSeed,
                 url = ui.coverUrl,
-                shape = RoundedCornerShape(7.dp),
+                shape = LockScreenMiniCoverShape,
                 modifier = Modifier.size(24.dp),
             )
             Spacer(Modifier.width(8.dp))

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="160dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <!-- Calm dark slate backdrop -->
+    <path
+        android:fillColor="#FF1F2B3B"
+        android:pathData="M24,0 L296,0 A24,24 0 0 1 320,24 L320,136 A24,24 0 0 1 296,160 L24,160 A24,24 0 0 1 0,136 L0,24 A24,24 0 0 1 24,0 Z" />
+    <!-- Subtle luminous highlight layer -->
+    <path
+        android:fillColor="#18FFFFFF"
+        android:pathData="M24,1 L296,1 A23,23 0 0 1 319,24 L319,88 L1,88 L1,24 A23,23 0 0 1 24,1 Z" />
+    <!-- Album artwork thumbnail -->
+    <path
+        android:fillColor="#FF3D5A7E"
+        android:pathData="M28,18 L76,18 A12,12 0 0 1 88,30 L88,78 A12,12 0 0 1 76,90 L28,90 A12,12 0 0 1 16,78 L16,30 A12,12 0 0 1 28,18 Z" />
+    <path
+        android:fillColor="#FFE2ECFA"
+        android:pathData="M48,40 L52,40 L52,61 A6,6 0 1 1 48,55.5 Z M52,40 L63,43 L63,48 L52,45 Z" />
+    <!-- Track title, artist & lyric placeholders -->
+    <path
+        android:fillColor="#FFF5F7FA"
+        android:pathData="M106,30 L238,30 A4,4 0 0 1 238,38 L106,38 A4,4 0 0 1 106,30 Z" />
+    <path
+        android:fillColor="#B8D4DFEE"
+        android:pathData="M106,49 L188,49 A3,3 0 0 1 188,55 L106,55 A3,3 0 0 1 106,49 Z" />
+    <path
+        android:fillColor="#CC9FC2EC"
+        android:pathData="M106,67 L224,67 A3,3 0 0 1 224,73 L106,73 A3,3 0 0 1 106,67 Z" />
+    <!-- Previous button -->
+    <path
+        android:fillColor="#FFEAF0F7"
+        android:pathData="M96,115 L99,115 L99,135 L96,135 Z M112,115 L100,125 L112,135 Z" />
+    <!-- Play pill -->
+    <path
+        android:fillColor="#FFF5F7FA"
+        android:pathData="M160,104 A21,21 0 1 1 159.9,104 Z" />
+    <path
+        android:fillColor="#FF1B2432"
+        android:pathData="M155,116 L155,134 L170,125 Z" />
+    <!-- Next button -->
+    <path
+        android:fillColor="#FFEAF0F7"
+        android:pathData="M221,115 L224,115 L224,135 L221,135 Z M208,115 L220,125 L208,135 Z" />
+</vector>

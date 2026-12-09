@@ -10,7 +10,6 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.HttpCookie;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.SecureRandom;
@@ -27,6 +26,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.HttpsURLConnection;
+import tech.musxi.core.net.FormEncoding;
 
 /**
  * Phone-local login experiment, call on a worker thread.
@@ -86,7 +86,7 @@ public final class NeteaseApi {
         private final String key;
         private Attempt(String key) {
             this.key = key;
-            authorizationUrl = ORIGIN + "/login?codekey=" + encode(key);
+            authorizationUrl = ORIGIN + "/login?codekey=" + FormEncoding.encodeComponent(key);
         }
     }
     public static final class Session {
@@ -347,7 +347,7 @@ public final class NeteaseApi {
             while (names.hasNext()) {
                 String name = names.next();
                 if (cookie.length() > 0) cookie.append("; ");
-                cookie.append(encode(name)).append('=').append(encode(header.optString(name)).replace("+", "%20"));
+                cookie.append(FormEncoding.encodeComponent(name)).append('=').append(FormEncoding.encodeComponent(header.optString(name)).replace("+", "%20"));
             }
             headers.put("User-Agent", "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)");
         } else {
@@ -561,14 +561,7 @@ public final class NeteaseApi {
         finally { if (connection != null) connection.disconnect(); }
     }
     static String form(Map<String,String> params) {
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String,String> row : params.entrySet()) {
-            if (out.length() > 0) out.append('&'); out.append(encode(row.getKey())).append('=').append(encode(row.getValue()));
-        }
-        return out.toString();
-    }
-    private static String encode(String value) {
-        try { return URLEncoder.encode(value, "UTF-8"); } catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
+        return FormEncoding.encode(params);
     }
     private static JSONObject object(Object... pairs) throws IOException {
         JSONObject object = new JSONObject(); for (int i = 0; i < pairs.length; i += 2) put(object, (String)pairs[i], pairs[i+1]); return object;

@@ -151,7 +151,7 @@ class FullPlayerShortWindowTest {
         val cover = compose.onNodeWithTag(PlayerCompactCoverTag).assertIsDisplayed().getUnclippedBoundsInRoot()
         val title = compose.onNodeWithTag(PlayerTitleBlockTag).assertIsDisplayed().getUnclippedBoundsInRoot()
         val progress = compose.onNodeWithTag(PlayerProgressBlockTag).assertIsDisplayed().getUnclippedBoundsInRoot()
-        val findSources = compose.onNodeWithText("换个音源").assertIsDisplayed()
+        val findSources = compose.onNodeWithText("切换音源").assertIsDisplayed()
 
         assertTrue("cover overlapped topBar at 200% font scale", cover.top >= topBar.bottom - 0.5.dp)
         assertTrue("title overlapped topBar at 200% font scale", title.top >= topBar.bottom - 0.5.dp)
@@ -211,6 +211,7 @@ class FullPlayerShortWindowTest {
                         previous = null,
                         next = null,
                         coverShown = false,
+                        lyricsShown = true,
                         onPlayPause = {},
                         onPrevious = {},
                         onNext = {},
@@ -353,6 +354,7 @@ class FullPlayerShortWindowTest {
                         previous = null,
                         next = null,
                         coverShown = false,
+                        lyricsShown = true,
                         onPlayPause = {},
                         onPrevious = {},
                         onNext = {},

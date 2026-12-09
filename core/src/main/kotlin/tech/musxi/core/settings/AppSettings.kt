@@ -67,6 +67,8 @@ data class AppSettings(
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
     val lyricsInactiveBlur: Boolean = false,
     val lockScreenLyricsLayout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
+    /** Opt-in external lyrics bridge, independent of the lock screen presentation mode. */
+    val statusBarLyricsEnabled: Boolean = false,
 ) {
     init {
         require(isValidLyricsFontWeight(lyricsMainFontWeight)) {

@@ -167,7 +167,7 @@ class MembershipEditorTest {
         val rows = ui().rows.associateBy { it.target.playlist.key.id }
         assertNull("confirmed rows stay quiet", rows.getValue("a").outcome)
         assertFalse(rows.getValue("a").checked)
-        assertEquals("没能加入：没有修改这个歌单的权限", rows.getValue("b").outcome!!.text)
+        assertEquals("未能加入：没有修改这个歌单的权限", rows.getValue("b").outcome!!.text)
         assertTrue(rows.getValue("c").checked)
         assertEquals(0, ui().changeCount)
     }

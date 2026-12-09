@@ -55,16 +55,16 @@ internal fun Accent.tones(dark: Boolean): AccentTones = when (this) {
  * mixing the theme accent into it.
  */
 internal object Neutrals {
-    val lightBackground = Color(0xFFFAFAFA)
+    val lightBackground = Color(0xFFF5F5F7)
     val lightLowest = Color(0xFFFFFFFF)
-    val lightLow = Color(0xFFF4F4F5)
-    val light = Color(0xFFEFEFF0)
-    val lightHigh = Color(0xFFE9E9EB)
-    val lightHighest = Color(0xFFE3E3E5)
+    val lightLow = Color(0xFFF0F0F2)
+    val light = Color(0xFFEBEBED)
+    val lightHigh = Color(0xFFE6E6E9)
+    val lightHighest = Color(0xFFDFDFE3)
     val lightOn = Color(0xFF1B1C1A)
     val lightOnVariant = Color(0xFF5E5F5A)
     val lightOutline = Color(0xFF8E8F89)
-    val lightOutlineVariant = Color(0xFFE0E0E3)
+    val lightOutlineVariant = Color(0xFFE2E2E6)
 
     val darkBackground = Color(0xFF121212)
     val darkLowest = Color(0xFF0C0C0C)

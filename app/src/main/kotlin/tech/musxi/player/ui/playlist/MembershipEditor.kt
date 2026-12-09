@@ -214,7 +214,7 @@ class MembershipEditor(
                     val shown = state ?: return@fold
                     if (category == "invalid_request") {
                         // Nothing was sent: the name is the problem, so the dialog stays for a new one.
-                        state = shown.copy(creating = false, nameError = "平台不接受这个名称，请换一个")
+                        state = shown.copy(creating = false, nameError = "平台不支持该名称，请修改后重试")
                     } else {
                         afterCreate(mine, createFailureText(category), warning = true)
                     }
@@ -422,7 +422,7 @@ internal fun playlistNameProblem(name: String, platform: Platform): String? {
 internal fun createFailureText(category: String): String = when (category) {
     "unsupported" -> "这个平台暂不支持在 Musxi 里新建歌单"
     "account_changed", "account_unverified", "expired", "account_unavailable" -> "账号已变化，没有新建歌单"
-    "rate", "risk", "limit" -> "请求太频繁，稍后再试"
+    "rate", "risk", "limit" -> "请求过于频繁，请稍后重试"
     "verification_required" -> "平台要求验证，请稍后在官方客户端新建"
     "network", "http", "timeout", "unavailable", "incomplete", "not_confirmed" ->
         "新建结果未确认，已重新读取；如列表里没有新歌单再重试"
@@ -460,7 +460,7 @@ internal fun outcomeOf(result: PlaylistChangeResult): RowOutcome? = when (result
     PlaylistChangeStatus.CONFLICT -> RowOutcome("已在其他地方修改，请按当前状态重新选择", warning = false)
     PlaylistChangeStatus.UNKNOWN -> RowOutcome("结果未确认，已按最新读取显示", warning = false)
     PlaylistChangeStatus.FAILED -> RowOutcome(
-        (if (result.requestedPresent) "没能加入：" else "没能移出：") + writeFailureText(result.error),
+        (if (result.requestedPresent) "未能加入：" else "未能移出：") + writeFailureText(result.error),
         warning = true,
     )
 }
@@ -469,7 +469,7 @@ internal fun writeFailureText(category: String?): String = when (category) {
     "permission" -> "没有修改这个歌单的权限"
     "account_changed", "account_unverified", "expired", "account_unavailable" -> "账号已变化"
     "network", "http", "timeout", "unavailable" -> "网络异常"
-    "rate", "risk", "limit" -> "请求太频繁，稍后再试"
+    "rate", "risk", "limit" -> "请求过于频繁，请稍后重试"
     "not_confirmed" -> "平台没有确认这次修改"
     "verification_required" -> "平台要求验证，请稍后在官方客户端处理"
     else -> "平台暂时没有接受"
@@ -478,9 +478,9 @@ internal fun writeFailureText(category: String?): String = when (category) {
 internal fun readFailureText(category: String): String = when (category) {
     "account_unverified", "account_changed", "expired", "account_unavailable" -> "账号未连接或已变化，请到「我的」确认登录"
     "limit" -> "歌单太多，暂时无法读取全部"
-    "network", "http", "timeout", "unavailable" -> "网络异常，没能读取歌单"
-    "rate", "risk" -> "请求太频繁，稍后再试"
-    else -> "没能读取歌单"
+    "network", "http", "timeout", "unavailable" -> "网络异常，未能加载歌单"
+    "rate", "risk" -> "请求过于频繁，请稍后重试"
+    else -> "未能加载歌单"
 }
 
 internal fun rejectedText(category: String): String = when (category) {

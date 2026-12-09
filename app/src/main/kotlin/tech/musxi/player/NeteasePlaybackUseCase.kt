@@ -69,9 +69,14 @@ class NeteasePlaybackUseCase(
     }
 
     fun restore(saved: tech.musxi.core.playback.SavedPlaybackQueue, result: (Result<Unit>) -> Unit) {
+        restore(saved, submitRestoredQueue, result)
+    }
+
+    internal fun restore(saved: tech.musxi.core.playback.SavedPlaybackQueue,
+        submit: ((PlaybackQueue, tech.musxi.core.playback.SavedPlaybackQueue, (Result<Unit>) -> Unit) -> Unit)?,
+        result: (Result<Unit>) -> Unit) {
         sourcePlaylist = null
         val generation = saved.songs.firstOrNull()?.key?.let(generationFor)
-        val submit = submitRestoredQueue
         if (generation == null || submit == null) {
             result(Result.failure(tech.musxi.core.library.LibraryPageFailure("account_unavailable"))); return
         }

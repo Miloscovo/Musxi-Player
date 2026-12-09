@@ -2,10 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
     <queries>
         <package android:name="com.kugou.android" />
         <package android:name="com.tencent.mobileqq" />
@@ -19,7 +22,53 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
+        <meta-data android:name="lyricon_module" android:value="true" />
+        <meta-data android:name="lyricon_module_author" android:value="Musxi" />
+        <meta-data android:name="lyricon_module_description" android:value="Musxi Player system lyrics provider" />
         <receiver android:name="tech.musxi.accounts.UpdateInstallReceiver" android:exported="false" />
+        <receiver android:name=".widget.DesktopPlaybackReceiver" android:exported="false" />
+        <receiver
+            android:name=".widget.MusxiPlaybackWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_playback_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musxi_playback_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.MusxiCompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musxi_compact_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.MusxiSquareWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_square_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musxi_square_widget_info" />
+        </receiver>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode">
             <intent-filter>
@@ -34,6 +83,10 @@
                 <data android:scheme="${applicationId}.login" android:host="login-return" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".widget.DesktopLaunch"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
         <activity
             android:name=".ui.lockscreen.LockScreenLyricsActivity"
             android:theme="@style/Theme.Musxi.LockScreenLyrics"

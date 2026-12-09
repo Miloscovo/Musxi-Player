@@ -104,6 +104,7 @@ data class PlaybackState(
     val playbackSpeed: Float = 1f,
     /** IDLE differs from pause: STOP may retain the current item while releasing the decoder. */
     val stopped: Boolean = false,
+    val restoringLocalQueue: Boolean = false,
 ) {
     /** Media3 isPlaying excludes buffering, pause and suppression; guard disconnected/error snapshots too. */
     val canExtrapolatePosition: Boolean
@@ -469,9 +470,14 @@ class PlaybackConnection(context: Context) {
     /** Restores original queue metadata as paused/idle. No signed capability is restored or prepared. */
     fun restoreQueue(queue: PlaybackQueue, saved: tech.musxi.core.playback.SavedPlaybackQueue,
         callback: (Result<Unit>) -> Unit) {
+        restoreQueue(queue, saved, false, { true }, callback)
+    }
+
+    fun restoreQueue(queue: PlaybackQueue, saved: tech.musxi.core.playback.SavedPlaybackQueue,
+        playWhenReady: Boolean, isCurrent: () -> Boolean, callback: (Result<Unit>) -> Unit) {
         val player = controller ?: return callback(Result.failure(IllegalStateException("Player unavailable")))
-        dispatch(player, QueueCommandMailbox.Action.Replace(queue, saved.positionMs, false,
-            saved.repeatMode, saved.shuffleEnabled), callback)
+        dispatch(player, QueueCommandMailbox.Action.Replace(queue, saved.positionMs, playWhenReady,
+            saved.repeatMode, saved.shuffleEnabled, isCurrent), callback)
     }
 
     fun toggle() { controller?.let { if (it.playbackState == Player.STATE_ENDED || !it.playWhenReady) resume() else it.pause() } }
@@ -699,6 +705,7 @@ class PlaybackConnection(context: Context) {
             },
             qualityName = extras.getString(MusxiPlaybackService.EXTRA_QUALITY_NAME),
             stopped = player.playbackState == Player.STATE_IDLE,
+            restoringLocalQueue = extras.getBoolean(MusxiPlaybackService.EXTRA_RESTORING_LOCAL_QUEUE),
             failureReason = failure?.let { coarse -> tech.musxi.core.playback.PlaybackFailureReason(
                 tech.musxi.core.playback.FailureReason.entries.firstOrNull {
                     it.name == extras.getString(MusxiPlaybackService.EXTRA_FAILURE_REASON)

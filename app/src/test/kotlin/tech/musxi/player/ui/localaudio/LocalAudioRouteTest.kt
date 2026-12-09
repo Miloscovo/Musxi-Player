@@ -245,7 +245,7 @@ class LocalAudioRouteTest {
         folder()
         compose.onNodeWithText("第一夜 · 海边的风").performClick()
         assertTrue(controller.plays.isEmpty())
-        assertEquals(listOf("播放服务还没准备好，请稍后再试"), notices)
+        assertEquals(listOf("播放服务正在准备，请稍后重试"), notices)
     }
 
     @Test fun rowMenuShowsItsActions() {
@@ -319,7 +319,7 @@ class LocalAudioRouteTest {
         compose.onNode(hasText("有声书") and hasAnyAncestor(isPopup())).performClick()
         compose.waitForIdle()
         assertEquals(2, controller.batches.size)
-        assertEquals("列表刚刚更新，请再试一次", notices.last())
+        assertEquals("列表刚刚更新，请重试", notices.last())
     }
 
     @Test fun deleteAsksFirst() {

@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.Dp
 import tech.musxi.core.account.Platform
 import tech.musxi.core.cache.CacheKind
 import tech.musxi.core.cache.CacheOperationResult
+import tech.musxi.core.pairing.PcPairingRequest
 import tech.musxi.core.playback.PreferredAudioQuality
 import tech.musxi.core.settings.LockScreenLyricsLayout
 import tech.musxi.core.settings.LockScreenLyricsMode
@@ -22,23 +23,49 @@ import tech.musxi.player.ui.account.AccountPageActions
 import tech.musxi.player.ui.account.AccountRowUi
 import tech.musxi.player.ui.account.UpdateActions
 import tech.musxi.player.ui.components.MusxiConfirmDialog
+import tech.musxi.player.ui.pairing.PcPairingScannerPage
 import tech.musxi.player.ui.me.LockScreenLyricsSettingsActions
 import tech.musxi.player.ui.me.LockScreenLyricsSettingsPage
+import tech.musxi.player.ui.me.MeAboutPage
 import tech.musxi.player.ui.me.MeActions
+import tech.musxi.player.ui.me.MeAppearancePage
+import tech.musxi.player.ui.me.MeLocalStoragePage
+import tech.musxi.player.ui.me.MeLyricsSettingsPage
+import tech.musxi.player.ui.me.MePlaybackLibraryPage
 import tech.musxi.player.ui.me.MeScreen
 import tech.musxi.player.ui.me.MeUi
+import tech.musxi.player.ui.me.OpenSourceLicenseDetailPage
+import tech.musxi.player.ui.me.OpenSourceLicensesPage
+import tech.musxi.player.ui.me.WidgetStudioPage
 import tech.musxi.player.ui.me.cacheSizeText
+import tech.musxi.player.ui.me.defaultWidgetStudioPreview
 import tech.musxi.player.ui.me.lockScreenLyricsSettingsUiOf
+import tech.musxi.player.ui.me.openSourceEntryById
 import tech.musxi.player.ui.nav.NavStackHost
 import tech.musxi.player.ui.nav.NavStackState
 import tech.musxi.player.ui.theme.Accent
+import tech.musxi.player.widget.PlaybackWidgetSnapshot
 
-/** Page keys of the "我的" tab's stack: root, per-platform account, and lock-screen lyrics settings. */
+/** Page keys of the "我的" tab's stack. */
 internal const val MeRootKey = "me"
+internal const val MePlaybackLibraryKey = "me/playback-library"
+internal const val MeLyricsSettingsKey = "me/lyrics"
 internal const val MeLockScreenLyricsKey = "me/lockscreen-lyrics"
+internal const val MeAppearanceKey = "me/appearance"
+internal const val MeWidgetStudioKey = "me/widget-studio"
+internal const val MeLocalStorageKey = "me/local-storage"
+internal const val MeAboutKey = "me/about"
+internal const val MeOpenSourceKey = "me/open-source"
+internal const val MePcPairingKey = "me/pc-pairing"
 private const val MeAccountPrefix = "me/account/"
+private const val MeOpenSourceDetailPrefix = "me/open-source/"
 
 internal fun meAccountKey(platform: Platform): String = MeAccountPrefix + platform.name
+
+internal fun meOpenSourceDetailKey(id: String): String = MeOpenSourceDetailPrefix + id
+
+internal fun meOpenSourceEntryId(key: String): String? =
+    key.removePrefix(MeOpenSourceDetailPrefix).takeIf { key.startsWith(MeOpenSourceDetailPrefix) && it.isNotEmpty() }
 
 internal fun meAccountPlatform(key: String): Platform? =
     if (key.startsWith(MeAccountPrefix)) {
@@ -75,6 +102,7 @@ class MeTabActions(
     val onSetLyricsTranslationFontWeight: (Int) -> Unit = {},
     val onSetLyricsInactiveBlur: (Boolean) -> Unit = {},
     val onSelectLockScreenLyricsLayout: (LockScreenLyricsLayout) -> Unit = {},
+    val onSetStatusBarLyricsEnabled: (Boolean) -> Unit = {},
 )
 
 /**
@@ -101,10 +129,23 @@ fun MeTab(
     scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState(),
     /** Observable lock-screen lyrics state for the permission guide inside the sub-page. */
     lockScreenState: LockScreenLyricsState = LockScreenLyricsState(),
+    /** Live playback snapshot used inside Widget Studio preview. */
+    widgetPreview: PlaybackWidgetSnapshot = defaultWidgetStudioPreview(),
+    onNotice: (String) -> Unit = {},
+    pcPairingSheetOpen: Boolean = false,
+    pcPairingExiting: Boolean = false,
+    onPcPairingScanned: (PcPairingRequest) -> Unit = {},
 ) {
     var askClear by remember { mutableStateOf(false) }
     val meActions = MeActions(
         onOpenAccount = { platform -> nav.push(meAccountKey(platform)) },
+        onOpenPcPairing = { nav.push(MePcPairingKey) },
+        onOpenPlaybackLibrary = { nav.push(MePlaybackLibraryKey) },
+        onOpenLyricsSettings = { nav.push(MeLyricsSettingsKey) },
+        onOpenAppearance = { nav.push(MeAppearanceKey) },
+        onOpenWidgetStudio = { nav.push(MeWidgetStudioKey) },
+        onOpenLocalStorage = { nav.push(MeLocalStorageKey) },
+        onOpenAbout = { nav.push(MeAboutKey) },
         onSetAutoSwitchSource = actions.onSetAutoSwitchSource,
         onSetRelaxDuration = actions.onSetRelaxDuration,
         onSetRecommendations = actions.onSetRecommendations,
@@ -124,6 +165,7 @@ fun MeTab(
         onSetLyricsMainFontWeight = actions.onSetLyricsMainFontWeight,
         onSetLyricsTranslationFontWeight = actions.onSetLyricsTranslationFontWeight,
         onSetLyricsInactiveBlur = actions.onSetLyricsInactiveBlur,
+        onSetStatusBarLyricsEnabled = actions.onSetStatusBarLyricsEnabled,
     )
     val lockScreenActions = remember(actions) {
         LockScreenLyricsSettingsActions(
@@ -136,7 +178,20 @@ fun MeTab(
     }
     NavStackHost(nav, backEnabled = backEnabled) { key ->
         val platform = meAccountPlatform(key)
+        val openSourceEntry = meOpenSourceEntryId(key)?.let(::openSourceEntryById)
         when {
+            key == MePlaybackLibraryKey -> MePlaybackLibraryPage(
+                ui = ui,
+                actions = meActions,
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            key == MeLyricsSettingsKey -> MeLyricsSettingsPage(
+                lyrics = ui.lyrics,
+                actions = meActions,
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
             key == MeLockScreenLyricsKey -> LockScreenLyricsSettingsPage(
                 ui = lockScreenLyricsSettingsUiOf(
                     mode = ui.lyrics.lockScreenLyricsMode,
@@ -144,6 +199,52 @@ fun MeTab(
                     layout = ui.lyrics.lockScreenLyricsLayout,
                 ),
                 actions = lockScreenActions,
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            key == MeAppearanceKey -> MeAppearancePage(
+                appearance = ui.appearance,
+                actions = meActions,
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            key == MeWidgetStudioKey -> WidgetStudioPage(
+                dark = dark,
+                preview = widgetPreview,
+                onBack = { nav.pop() },
+                onNotice = onNotice,
+                bottomInset = bottomInset,
+            )
+            key == MeLocalStorageKey -> MeLocalStoragePage(
+                appearance = ui.appearance,
+                storage = ui.storage,
+                actions = meActions,
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            key == MeAboutKey -> MeAboutPage(
+                appVersion = appVersion,
+                update = update,
+                updateActions = updateActions,
+                onOpenOpenSource = { nav.push(MeOpenSourceKey) },
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            key == MePcPairingKey -> PcPairingScannerPage(
+                pairingSheetOpen = pcPairingSheetOpen,
+                exiting = pcPairingExiting,
+                onScannedRequest = onPcPairingScanned,
+                onBack = { nav.pop() },
+                onNotice = onNotice,
+                bottomInset = bottomInset,
+            )
+            key == MeOpenSourceKey -> OpenSourceLicensesPage(
+                onSelectEntry = { entry -> nav.push(meOpenSourceDetailKey(entry.id)) },
+                onBack = { nav.pop() },
+                bottomInset = bottomInset,
+            )
+            openSourceEntry != null -> OpenSourceLicenseDetailPage(
+                entry = openSourceEntry,
                 onBack = { nav.pop() },
                 bottomInset = bottomInset,
             )
@@ -193,7 +294,7 @@ internal fun cacheClearNotice(result: CacheOperationResult): String {
     val failed = CacheKind.entries.filter { it in result.failed }.joinToString("、") { it.label() }
     // A number gets a space before it, like the other notices ("将在 15 分钟后停止播放").
     val remaining = result.usage.totalBytes?.let { " ${cacheSizeText(it)}" } ?: "未知"
-    return "${failed}缓存没能清除，剩余占用$remaining"
+    return "${failed}缓存未能清除，剩余占用$remaining"
 }
 
 private fun CacheKind.label(): String = when (this) {

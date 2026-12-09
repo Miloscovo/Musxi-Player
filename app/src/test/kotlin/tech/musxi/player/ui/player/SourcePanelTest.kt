@@ -87,7 +87,7 @@ class SourcePanelTest {
 
     @Test fun searchingNamesTheFailureAndEachPlatform() {
         show(panelSearching())
-        compose.onNodeWithText("《晴天》在酷狗放不了（需要会员）").assertExists()
+        compose.onNodeWithText("《晴天》在酷狗暂无法播放（需要会员）").assertExists()
         compose.onNodeWithText("正在其他平台找能播的版本").assertExists()
         compose.onNodeWithText("网易云 · 找到 2 个版本").assertExists()
         compose.onNodeWithText("QQ音乐 · 正在找").assertExists()
@@ -96,13 +96,13 @@ class SourcePanelTest {
 
     @Test fun userStartedSearchSaysChangeTheSource() {
         show(panelSearchingManual())
-        compose.onNodeWithText("换个音源").assertExists()
+        compose.onNodeWithText("切换音源").assertExists()
         compose.onNodeWithText("网易云 · 正在找").assertExists()
     }
 
     @Test fun choosingListsEveryVersionWithItsLengthNote() {
         show(panelChoosing())
-        compose.onNodeWithText("换个音源").assertExists()
+        compose.onNodeWithText("切换音源").assertExists()
         compose.onNodeWithText("晴天（Live）").assertExists()
         compose.onNodeWithText("长 32 秒").assertExists()
         compose.onNodeWithText("短 8 秒").assertExists()
@@ -110,7 +110,7 @@ class SourcePanelTest {
 
     @Test fun choosingWithMissingPlatformsSaysTheListMayBeShort() {
         show(panelChoosingPartial())
-        compose.onNodeWithText("有平台没回应，候选可能不全").assertExists()
+        compose.onNodeWithText("部分平台暂无响应，候选可能不完整").assertExists()
     }
 
     @Test fun tappingARowPicksItsIndex() {
@@ -132,8 +132,8 @@ class SourcePanelTest {
     }
 
     @Test fun failedWithoutLinesShowsTheSummarySentence() {
-        show(panelFailedPartial().copy(platformLines = emptyList(), failureDetail = "还有平台没回应，稍后可以再试一次"))
-        compose.onNodeWithText("还有平台没回应，稍后可以再试一次").assertExists()
+        show(panelFailedPartial().copy(platformLines = emptyList(), failureDetail = "部分平台暂无响应，请稍后重试"))
+        compose.onNodeWithText("部分平台暂无响应，请稍后重试").assertExists()
     }
 
     @Test fun aNewFaceKeepsTheSheetOpenAndReplacesTheBody() {

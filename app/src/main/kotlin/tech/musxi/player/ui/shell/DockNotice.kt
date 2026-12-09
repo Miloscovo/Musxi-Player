@@ -66,7 +66,7 @@ internal fun dockNoticeOf(
         SourceSelectionPhase.CHOOSING -> DockNoticeUi("找到可替换的音源，需要你确认", "选择", busy = false)
         SourceSelectionPhase.FAILED -> DockNoticeUi(withFailureReason("没找到能播的版本", reason), "查看", busy = false)
         SourceSelectionPhase.NONE ->
-            if (playbackFailed) DockNoticeUi("其他平台可能有能播的版本", "换个音源", busy = false, findsSources = true) else null
+            if (playbackFailed) DockNoticeUi("可尝试切换至其他平台播放", "切换音源", busy = false, findsSources = true) else null
         SourceSelectionPhase.SELECTED -> null
     }
 }

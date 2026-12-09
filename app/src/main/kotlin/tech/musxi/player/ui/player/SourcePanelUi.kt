@@ -74,7 +74,7 @@ const val AUTO_SELECT_MS = 5_000L
 private const val DURATION_NOTICE_MS = 5_000L
 
 /** The title of the sheet when the user is picking a version. */
-private const val SWITCH_TITLE = "换个音源"
+private const val SWITCH_TITLE = "切换音源"
 
 /**
  * Collapses the source-selection state into the panel.
@@ -105,7 +105,7 @@ fun sourcePanelUiOf(
         manual = manual,
         title = titleOf(state, phase, manual),
         subtitle = subtitleOf(state, phase, manual),
-        note = if (phase == SourcePhase.CHOOSING && state.partial) "有平台没回应，候选可能不全" else "",
+        note = if (phase == SourcePhase.CHOOSING && state.partial) "部分平台暂无响应，候选可能不完整" else "",
         originalTitle = original?.title.orEmpty(),
         originalArtist = original?.artists?.joinToString(" / ").orEmpty(),
         originalPlatform = original?.key?.platform,
@@ -181,7 +181,7 @@ internal fun titleOf(state: SourceSelectionState, phase: SourcePhase, manual: Bo
                 val platform = original.key.platform
                 // Only the original platform's reason belongs here; the others' go to the failed face.
                 val why = state.failureReasons[platform]?.let { "（${failureReasonText(it)}）" }.orEmpty()
-                "《${original.title}》在${platform.displayName}放不了$why"
+                "《${original.title}》在${platform.displayName}暂无法播放$why"
             }
         }
         // A user-started search finds nothing while the song plays fine, so it cannot say "没法播".
@@ -273,6 +273,6 @@ internal fun failureLinesOf(state: SourceSelectionState): List<PlatformLineUi> {
  */
 private fun failureDetailOf(state: SourceSelectionState, lines: List<PlatformLineUi>): String {
     if (lines.isNotEmpty()) return lines.joinToString(" · ") { it.text }
-    return if (state.partial) "还有平台没回应，稍后可以再试一次"
-    else "网易云、QQ音乐、酷狗都没有可播版本"
+    return if (state.partial) "部分平台暂无响应，请稍后重试"
+    else "网易云、QQ音乐、酷狗均暂无可播版本"
 }

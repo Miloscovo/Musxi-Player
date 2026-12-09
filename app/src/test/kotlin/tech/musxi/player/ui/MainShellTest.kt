@@ -133,11 +133,13 @@ class MainShellTest {
         mountShell()
         seedTimedLyrics(activeIndex = 0)
 
-        // Navigate into 我的 -> 锁屏歌词 so the underlying tab stack has depth 2.
-        // Scroll the Storage footer into view first so "锁屏歌词" sits well above the floating ShellDock.
+        // Navigate into 我的 -> 歌词与锁屏 -> 锁屏歌词 so the underlying tab stack has depth 3.
         compose.onNodeWithText("我的").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("账号与设置不受影响", substring = true).performScrollTo()
+        compose.onNodeWithText("歌词与锁屏").performClick()
+        compose.waitForIdle()
+        // Scroll the bottom footer into view first so "锁屏歌词" clears the floating ShellDock.
+        compose.onNodeWithText("锁屏歌词与状态栏歌词相互独立", substring = true).performScrollTo()
         compose.waitForIdle()
         compose.onNodeWithText("锁屏歌词").performClick()
         compose.waitForIdle()
@@ -166,15 +168,20 @@ class MainShellTest {
         compose.onNodeWithTag(PlayerCoverTag).assertIsDisplayed()
         compose.onNodeWithText("故事的小黄花").assertDoesNotExist()
 
-        // 3rd Back: collapses the full player back to the 我的 -> 锁屏歌词 sub-page.
+        // 3rd Back: collapses the full player back to the 我的 -> 歌词与锁屏 -> 锁屏歌词 sub-page.
         pressBack()
         compose.onNodeWithText("显示方式").assertIsDisplayed()
         compose.onNodeWithTag(PlayerCoverTag).assertDoesNotExist()
 
-        // 4th Back: pops 锁屏歌词 back to the 我的 root page.
+        // 4th Back: pops 锁屏歌词 back to 歌词与锁屏.
         pressBack()
         compose.onNodeWithText("显示方式").assertDoesNotExist()
-        compose.onNodeWithText("本地音频").assertIsDisplayed()
+        compose.onNodeWithText("显示与排版").assertIsDisplayed()
+
+        // 5th Back: pops 歌词与锁屏 back to 我的 root.
+        pressBack()
+        compose.onNodeWithText("显示与排版").assertDoesNotExist()
+        compose.onNodeWithText("外观与壁纸").assertIsDisplayed()
     }
 
     @Test
@@ -189,7 +196,7 @@ class MainShellTest {
 
         pressBack()
         compose.onNodeWithText("输入名称").assertDoesNotExist()
-        compose.onNodeWithText("还没有本地音频").assertIsDisplayed()
+        compose.onNodeWithText("暂无本地音频").assertIsDisplayed()
     }
 
     @Test
@@ -232,11 +239,11 @@ class MainShellTest {
             }
         compose.onNodeWithText("我的").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("账号与设置不受影响", substring = true).performScrollTo()
+        compose.onNodeWithText("本地音频与存储").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("为已导入的条目补取封面").performClick()
+        compose.onNodeWithText("为已导入音频补取封面").performClick()
         compose.waitForIdle()
-        val bottomNotice = compose.onNodeWithText("已导入的条目都有封面了")
+        val bottomNotice = compose.onNodeWithText("已导入的本地音频均已有封面")
         bottomNotice.assertIsDisplayed()
         val dockNoticeTop = bottomNotice.getUnclippedBoundsInRoot().top.value
         assertTrue(

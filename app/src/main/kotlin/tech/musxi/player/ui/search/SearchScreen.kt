@@ -72,6 +72,7 @@ import tech.musxi.player.ui.components.ReadableWidthBox
 import tech.musxi.player.ui.components.RowDivider
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.SectionTitle
+import tech.musxi.player.ui.components.ShimmerBox
 import tech.musxi.player.ui.components.SongActionsMenu
 import tech.musxi.player.ui.components.SongActionsUi
 import tech.musxi.player.ui.components.SongRow
@@ -449,8 +450,8 @@ private fun BestMatchCard(song: SongSummary, playing: Boolean, onClick: () -> Un
 }
 
 /**
- * Stand-in for the result list while the first page loads. It is deliberately still: a looping
- * shimmer would never let the screenshot tests go idle.
+ * Stand-in for the result list while the first page loads. Shares the global [ShimmerHost] phase
+ * on a phone and stays flat/deterministic in screenshot tests and reduced motion.
  */
 @Composable
 private fun ResultSkeleton() {
@@ -458,25 +459,25 @@ private fun ResultSkeleton() {
     val shape = MaterialTheme.shapes.small
     Column(Modifier.fillMaxSize().semantics { contentDescription = "正在搜索" }) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(96.dp).background(block, shape))
+            ShimmerBox(Modifier.size(96.dp), baseColor = block, shape = shape)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth(0.3f).height(12.dp).background(block, shape))
+                ShimmerBox(Modifier.fillMaxWidth(0.3f).height(12.dp), baseColor = block, shape = shape)
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth(0.75f).height(20.dp).background(block, shape))
+                ShimmerBox(Modifier.fillMaxWidth(0.75f).height(20.dp), baseColor = block, shape = shape)
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth(0.5f).height(14.dp).background(block, shape))
+                ShimmerBox(Modifier.fillMaxWidth(0.5f).height(14.dp), baseColor = block, shape = shape)
             }
         }
         Spacer(Modifier.height(28.dp))
         repeat(6) {
             Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).background(block, shape))
+                ShimmerBox(Modifier.size(48.dp), baseColor = block, shape = shape)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Box(Modifier.fillMaxWidth(0.6f).height(14.dp).background(block, shape))
+                    ShimmerBox(Modifier.fillMaxWidth(0.6f).height(14.dp), baseColor = block, shape = shape)
                     Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth(0.4f).height(12.dp).background(block, shape))
+                    ShimmerBox(Modifier.fillMaxWidth(0.4f).height(12.dp), baseColor = block, shape = shape)
                 }
             }
         }

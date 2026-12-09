@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,9 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -86,8 +86,12 @@ import tech.musxi.core.lyrics.LyricWordPosition
 import tech.musxi.core.lyrics.LyricsWordTimeline
 import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
+import tech.musxi.player.ui.components.LocalLiveIndicators
+import tech.musxi.player.ui.components.ShimmerBox
+import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.rememberReducedMotion
 
 /**
@@ -135,6 +139,8 @@ fun LyricsBlock(
     inactiveBlur: Boolean = false,
     anchorFraction: Float = 0.5f,
     horizontalPadding: Dp = 20.dp,
+    /** Long-pressing a non-blank lyric line opens the lyric share card studio on that line. */
+    onShareLyricLine: ((Int) -> Unit)? = null,
 ) {
     val sizes = lyricsTextSizes(fontSize).scaledBy(sizeScale)
     val timedSizes = sizes.copy(
@@ -158,6 +164,7 @@ fun LyricsBlock(
                 inactiveBlur = inactiveBlur,
                 anchorFraction = anchorFraction,
                 horizontalPadding = horizontalPadding,
+                onShareLyricLine = onShareLyricLine,
             )
             LyricsPhase.PLAIN -> PlainLyrics(ui, sizes, alignment, horizontalPadding)
             LyricsPhase.EMPTY -> EmptyLyrics(Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding))
@@ -187,6 +194,8 @@ fun LyricsBlock(
  * — a control smaller than a fingertip is not a control. `minimumInteractiveComponentSize` keeps the
  * padding visual and the target honest.
  */
+private val ReturnToCurrentShape = ContinuousRoundedShape(14.dp)
+
 @Composable
 private fun ReturnToCurrent(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -194,7 +203,7 @@ private fun ReturnToCurrent(onClick: () -> Unit, modifier: Modifier = Modifier) 
         "回到当前",
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(ReturnToCurrentShape)
             .background(cs.onSurface.copy(alpha = 0.08f))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -212,6 +221,103 @@ private data class ScrollLayoutConfig(
     val alignment: LyricsAlignment,
 )
 
+private const val InterludeMinimumMs = 4_000L
+private const val WordInterludeMinimumMs = 5_000L
+private const val OpeningCreditGapMinimumMs = 6_000L
+
+internal data class TimedLyricDisplayRow(
+    val line: LyricLine,
+    val originalIndex: Int,
+    val nextTimeMs: Long?,
+    val interlude: Boolean,
+    val triggerAfterIndex: Int? = null,
+)
+
+private val OpeningCreditKeywords = listOf(
+    ":", "：", " - ", "作词", "作曲", "编曲", "制作", "演唱", "词/", "曲/", "Lyric", "Composer", "Producer",
+)
+
+private fun isOpeningCreditLine(index: Int, line: LyricLine): Boolean {
+    if (index > 6 || line.timeMs > 5_000L || line.text.isBlank()) return false
+    val trimmed = line.text.trim()
+    return OpeningCreditKeywords.any { trimmed.contains(it, ignoreCase = true) }
+}
+
+internal fun timedLyricDisplayRows(lines: List<LyricLine>): List<TimedLyricDisplayRow> {
+    if (lines.isEmpty()) return emptyList()
+    val rows = ArrayList<TimedLyricDisplayRow>(lines.size + 4)
+    val first = lines.first()
+    if (first.timeMs >= InterludeMinimumMs) {
+        rows += TimedLyricDisplayRow(
+            line = LyricLine(0L, ""),
+            originalIndex = -1,
+            nextTimeMs = first.timeMs,
+            interlude = true,
+        )
+    }
+    var stillInOpeningCredits = true
+    lines.forEachIndexed { index, line ->
+        val nextLine = lines.getOrNull(index + 1)
+        val nextTimeMs = nextLine?.timeMs
+        val isCredit = stillInOpeningCredits && isOpeningCreditLine(index, line)
+        if (!isCredit) stillInOpeningCredits = false
+        rows += TimedLyricDisplayRow(
+            line = line,
+            originalIndex = index,
+            nextTimeMs = nextTimeMs,
+            interlude = line.text.isBlank() &&
+                nextTimeMs != null &&
+                nextTimeMs - line.timeMs >= InterludeMinimumMs,
+        )
+        if (nextTimeMs != null && line.text.isNotBlank()) {
+            var emittedSynthetic = false
+            if (line.words.isNotEmpty()) {
+                val vocalEndMs = line.words.maxOf { it.endTimeMs }
+                if (vocalEndMs >= line.timeMs && nextTimeMs - vocalEndMs >= WordInterludeMinimumMs) {
+                    rows += TimedLyricDisplayRow(
+                        line = LyricLine(vocalEndMs, ""),
+                        originalIndex = -1,
+                        nextTimeMs = nextTimeMs,
+                        interlude = true,
+                        triggerAfterIndex = index,
+                    )
+                    emittedSynthetic = true
+                }
+            }
+            if (!emittedSynthetic &&
+                isCredit &&
+                nextLine.text.isNotBlank() &&
+                !isOpeningCreditLine(index + 1, nextLine) &&
+                nextTimeMs - line.timeMs >= OpeningCreditGapMinimumMs
+            ) {
+                val startMs = (line.timeMs + 2_000L).coerceAtMost(nextTimeMs - InterludeMinimumMs)
+                if (nextTimeMs - startMs >= InterludeMinimumMs) {
+                    rows += TimedLyricDisplayRow(
+                        line = LyricLine(startMs, ""),
+                        originalIndex = -1,
+                        nextTimeMs = nextTimeMs,
+                        interlude = true,
+                        triggerAfterIndex = index,
+                    )
+                }
+            }
+        }
+    }
+    return rows
+}
+
+private fun activeDisplayRow(
+    rows: List<TimedLyricDisplayRow>,
+    activeIndex: Int,
+): Int = when {
+    rows.isEmpty() -> -1
+    activeIndex < 0 -> 0
+    else -> rows.indexOfFirst { it.originalIndex == activeIndex }.takeIf { it >= 0 } ?: activeIndex.coerceIn(rows.indices)
+}
+
+internal fun lyricClockPositionMs(playhead: LyricsPlayhead?, offsetMs: Long): Long =
+    (playhead?.positionNow() ?: 0L) - offsetMs
+
 @Composable
 private fun TimedLyrics(
     ui: LyricsUi,
@@ -227,31 +333,33 @@ private fun TimedLyrics(
     inactiveBlur: Boolean = false,
     anchorFraction: Float = 0.5f,
     horizontalPadding: Dp = 20.dp,
+    onShareLyricLine: ((Int) -> Unit)? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
         val listState = rememberLazyListState()
+        val displayRows = remember(ui.lines) { timedLyricDisplayRows(ui.lines) }
         val density = LocalDensity.current
         val reducedMotion = rememberReducedMotion()
         val latestUserScroll by rememberUpdatedState(onUserScroll)
         var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-        var lastScrolledDoc by remember { mutableStateOf<List<LyricLine>?>(null) }
+        var lastScrolledDoc by remember { mutableStateOf<List<TimedLyricDisplayRow>?>(null) }
         var lastScrolledIndex by remember { mutableIntStateOf(-1) }
         var lastLayoutConfig by remember { mutableStateOf<ScrollLayoutConfig?>(null) }
         // A group can be one line, bilingual, or several wrapped lines. Follow its measured anchor,
         // not its top. No extra end padding: at either boundary the content itself stops the scroll.
         // Short documents do not scroll at all; Arrangement.Center balances the whole document.
         LaunchedEffect(
-            ui.activeIndex, ui.isFollowing, ui.lines, ui.translation.showsText,
+            ui.activeIndex, ui.isFollowing, displayRows, ui.translation.showsText,
             viewportSize, density, sizes, anchorFraction, alignment, reducedMotion,
         ) {
             // Before the first timestamp (including a new song), show the document's beginning.
-            val index = ui.activeIndex.coerceAtLeast(0)
+            val index = activeDisplayRow(displayRows, ui.activeIndex)
             val viewportHeight = viewportSize.height
-            if (!ui.isFollowing || index !in ui.lines.indices || viewportHeight <= 0) return@LaunchedEffect
+            if (!ui.isFollowing || index !in displayRows.indices || viewportHeight <= 0) return@LaunchedEffect
             // Wait for the actual list, including the first layout, rather than losing the initial
             // request when layoutInfo still reports a zero viewport.
             snapshotFlow { listState.layoutInfo }.first {
-                it.viewportSize == viewportSize && it.totalItemsCount == ui.lines.size
+                it.viewportSize == viewportSize && it.totalItemsCount == displayRows.size
             }
             val clampedAnchor = anchorFraction.coerceIn(0.25f, 0.65f)
             val currentConfig = ScrollLayoutConfig(
@@ -262,7 +370,7 @@ private fun TimedLyrics(
                 anchorFraction = clampedAnchor,
                 alignment = alignment,
             )
-            val sameDoc = lastScrolledDoc === ui.lines
+            val sameDoc = lastScrolledDoc === displayRows
             val sameLayout = lastLayoutConfig == currentConfig
             val shouldAnimate = sameDoc && sameLayout &&
                 lastScrolledIndex >= 0 && lastScrolledIndex != index && !reducedMotion
@@ -280,7 +388,7 @@ private fun TimedLyrics(
             val row = snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } }
                 .first { it != null } ?: return@LaunchedEffect
             val targetOffset = ((row.size / 2f) - viewportHeight * clampedAnchor).roundToInt()
-            lastScrolledDoc = ui.lines
+            lastScrolledDoc = displayRows
             lastScrolledIndex = index
             lastLayoutConfig = currentConfig
             if (shouldAnimate) {
@@ -348,30 +456,57 @@ private fun TimedLyrics(
             // share a time and a text. The content type lets a scrolled-in row reuse a row of its
             // own kind (audit M4): blank gaps and interludes are not laid out like text lines.
             itemsIndexed(
-                ui.lines,
-                contentType = { _, line -> if (line.text.isBlank()) "gap" else "line" },
-            ) { index, line ->
+                displayRows,
+                contentType = { _, row ->
+                    when {
+                        row.interlude -> "interlude"
+                        row.line.text.isBlank() -> "gap"
+                        else -> "line"
+                    }
+                },
+            ) { index, row ->
+                val line = row.line
+                val active = when {
+                    row.triggerAfterIndex != null -> ui.activeIndex == row.triggerAfterIndex
+                    row.originalIndex < 0 -> ui.activeIndex < 0
+                    else -> row.originalIndex == ui.activeIndex
+                }
                 LyricRow(
                     line = line,
                     translation = ui.translationOf(line),
-                    nextTimeMs = ui.lines.getOrNull(index + 1)?.timeMs,
-                    active = index == ui.activeIndex,
+                    nextTimeMs = row.nextTimeMs,
+                    interlude = row.interlude,
+                    active = active,
                     accentCurrent = accentCurrent,
                     browsing = ui.browsing,
                     sizes = sizes,
                     // Only the current line sweeps; the rest keep their whole-line colour.
-                    playhead = if (index == ui.activeIndex) playhead else null,
+                    playhead = if (active) playhead else null,
                     offsetMs = ui.offsetMs,
                     // Fading by distance from the current line rather than by a mask over the block:
                     // a mask has to be a colour, and the backdrop is a gradient, so any mask colour
                     // shows up as a rectangle of the wrong shade.
-                    distance = if (ui.activeIndex < 0) 9 else index - ui.activeIndex,
+                    distance = when {
+                        active -> 0
+                        ui.activeIndex < 0 -> index + 1
+                        else -> row.originalIndex - ui.activeIndex
+                    },
                     alignment = alignment,
                     mainFontWeight = mainFontWeight,
                     translationFontWeight = translationFontWeight,
                     inactiveBlur = inactiveBlur,
                     horizontalPadding = horizontalPadding,
                     onSeek = if (readOnly) null else ({ onSeekLine(line.timeMs) }),
+                    onLongPressShare = if (
+                        readOnly ||
+                        onShareLyricLine == null ||
+                        row.originalIndex < 0 ||
+                        line.text.isBlank()
+                    ) {
+                        null
+                    } else {
+                        { onShareLyricLine(row.originalIndex) }
+                    },
                 )
             }
         }
@@ -396,6 +531,7 @@ private fun LyricRow(
     line: LyricLine,
     translation: String?,
     nextTimeMs: Long?,
+    interlude: Boolean,
     active: Boolean,
     accentCurrent: Boolean,
     browsing: Boolean,
@@ -410,12 +546,10 @@ private fun LyricRow(
     horizontalPadding: Dp,
     /** Null on a read-only block: the row is then not a button at all. */
     onSeek: (() -> Unit)?,
+    onLongPressShare: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val blank = line.text.isBlank()
-    // An interlude shorter than four seconds is a breath between lines, not an instrumental
-    // section; marking it would turn the list into a wall of dots.
-    val interlude = blank && nextTimeMs != null && nextTimeMs - line.timeMs >= 4_000
     if (blank && !interlude) {
         Spacer(Modifier.height(12.dp))
         return
@@ -463,11 +597,26 @@ private fun LyricRow(
         scaleY = scale
         transformOrigin = scaleOrigin
     }
+    val haptic = rememberHaptics()
     val endPadding = if (alignment == LyricsAlignment.START) horizontalPadding + 12.dp else horizontalPadding
     val rowVerticalPadding = if (interlude) 5.dp else 10.dp
+    val clickModifier = when {
+        onSeek != null && onLongPressShare != null -> Modifier.combinedClickable(
+            hapticFeedbackEnabled = false,
+            onClickLabel = "跳到这一句",
+            onClick = onSeek,
+            onLongClickLabel = "生成歌词分享卡片",
+            onLongClick = {
+                haptic(Haptic.LONG_PRESS)
+                onLongPressShare()
+            },
+        )
+        onSeek != null -> Modifier.clickable(onClickLabel = "跳到这一句", onClick = onSeek)
+        else -> Modifier
+    }
     Box(
         Modifier.fillMaxWidth()
-            .then(if (onSeek != null) Modifier.clickable(onClickLabel = "跳到这一句", onClick = onSeek) else Modifier)
+            .then(clickModifier)
             // The marker's ink is only 10dp tall against a text line's ~12dp, so a full text row's
             // padding would leave it floating in its own band. Five dp instead of ten keeps the
             // gap above and below it within a couple of dp of a normal line.
@@ -490,7 +639,13 @@ private fun LyricRow(
                 // Three dots rather than a "♪" glyph: the character's ink is a fraction of its em
                 // box (measured 5x8.5dp at 16sp) and read as a smudge. The dots are drawn at a
                 // fixed size so they cannot shrink with the font.
-                InstrumentalDots(active = active, distance = distance)
+                InstrumentalDots(
+                    active = active,
+                    startMs = line.timeMs,
+                    endMs = nextTimeMs,
+                    playhead = playhead,
+                    offsetMs = offsetMs,
+                )
             } else {
                 // Emphasis belongs to the active row, regardless of script, translation data or
                 // whether translations are visible.
@@ -576,7 +731,6 @@ private fun SweptLine(
     val maxFeatherPx = with(density) { 22.dp.toPx() }
     val defaultFeatherPx = with(density) { 14.dp.toPx() }
     val maxLiftPx = with(density) { 1.5.dp.toPx() }
-    val glowPadXPx = with(density) { 4.dp.toPx() }
     val topHeadroom = 2.dp
     val headroomPx = with(density) { topHeadroom.toPx() }
     val clipPath = remember { Path() }
@@ -585,46 +739,6 @@ private fun SweptLine(
     Text(
         line.text,
         modifier = modifier
-            .drawBehind {
-                val result = layout ?: return@drawBehind
-                val widths = wordRows ?: return@drawBehind
-                val position = LyricsWordTimeline.sample(line.words, shownMs - offsetMs)
-                if (position.index !in line.words.indices) return@drawBehind
-                val word = line.words[position.index]
-                if (word.endTimeMs - word.startTimeMs < 700L) return@drawBehind
-                val rows = widths.getOrNull(position.index)?.takeIf { it.lastRow >= it.firstRow }
-                    ?: return@drawBehind
-                val bell = sin(PI * position.progress.coerceIn(0f, 1f)).toFloat()
-                val glowAlpha = 0.16f * bell
-                if (glowAlpha <= 0.005f) return@drawBehind
-                val liftPx = maxLiftPx * bell
-                for (row in rows.firstRow..rows.lastRow) {
-                    if (row !in 0 until result.lineCount) continue
-                    val rowStartOffset = maxOf(word.textStart, result.getLineStart(row))
-                    val rowEndOffset = minOf(word.textEnd, result.getLineEnd(row, visibleEnd = true))
-                    if (rowEndOffset <= rowStartOffset) continue
-                    val segFrom = result.getBoundingBox(rowStartOffset).left
-                    val segTo = result.getBoundingBox(rowEndOffset - 1).right
-                    if (segTo <= segFrom) continue
-                    val segTop = result.getLineTop(row) + headroomPx - liftPx
-                    val segBottom = result.getLineBottom(row) + headroomPx - liftPx
-                    val glowLeft = (segFrom - glowPadXPx).coerceAtLeast(0f)
-                    val glowRight = (segTo + glowPadXPx).coerceAtMost(size.width)
-                    val segHeight = (segBottom - segTop).coerceAtLeast(1f)
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            0f to Color.Transparent,
-                            0.5f to sungColor.copy(alpha = glowAlpha),
-                            1f to Color.Transparent,
-                            startX = glowLeft,
-                            endX = glowRight,
-                        ),
-                        topLeft = Offset(glowLeft, segTop),
-                        size = Size((glowRight - glowLeft).coerceAtLeast(1f), segHeight),
-                        cornerRadius = CornerRadius(segHeight / 2f, segHeight / 2f),
-                    )
-                }
-            }
             // The glyphs are drawn once in white and then coloured in place (SrcIn), which needs a
             // layer of their own so the colour does not reach the page behind.
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -824,21 +938,96 @@ private fun wordRowWidths(layout: TextLayoutResult, line: LyricLine): List<WordR
  * Static on purpose: the direction asked for a 1.2s breathing loop, but an infinite animation never
  * lets the screenshot tests idle — this project has already had a sheet hang because of one.
  */
+/**
+ * Computes one interlude dot's opacity across an instrumental gap: dots 0, 1, 2 progressively
+ * brighten across the first, middle, and final thirds of the interlude with a gentle breathing
+ * wave so the listener feels the vocal entry approaching.
+ */
+internal fun interludeDotAlpha(dotIndex: Int, progress: Float, pulseRad: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    val start = dotIndex / 3f
+    val fill = ((p - start) * 3f).coerceIn(0f, 1f)
+    val wave = 0.5f + 0.5f * sin(pulseRad - dotIndex * 0.9f)
+    val base = 0.24f + fill * 0.44f
+    return (base + wave * (0.04f + fill * 0.08f)).coerceIn(0.20f, 0.82f)
+}
+
+/**
+ * The instrumental marker: three dots, 7dp, 5dp apart.
+ *
+ * The row box is exactly one text row tall (24dp line box + 5dp padding), so the rhythm of the
+ * list does not change when a stretch has no words.
+ *
+ * When actively playing live ([LocalLiveIndicators] true, reduced motion off, non-null [playhead]),
+ * the three dots progressively illuminate and gently breathe in draw phase only. In screenshot
+ * tests or reduced motion they stay completely static so Compose idles cleanly.
+ */
 @Composable
-private fun InstrumentalDots(active: Boolean, distance: Int) {
+private fun InstrumentalDots(
+    active: Boolean,
+    startMs: Long = 0L,
+    endMs: Long? = null,
+    playhead: LyricsPlayhead? = null,
+    offsetMs: Long = 0L,
+) {
     val cs = MaterialTheme.colorScheme
-    // Lighter than any lyric line: at 0.7 solid the dots read as a control ("more") and competed
-    // with the current line instead of describing the stretch between lines.
-    val alpha = if (active) 0.55f else 0.28f
+    val live = LocalLiveIndicators.current && !rememberReducedMotion()
+    val animate = active && live && playhead != null && endMs != null && endMs > startMs
+    val playing = animate && playhead.playing
+    var progress by remember(active, startMs, endMs) { mutableFloatStateOf(0f) }
+    var inInterlude by remember(active, startMs, endMs) { mutableStateOf(true) }
+    var pulseRad by remember(active, startMs, endMs) { mutableFloatStateOf(0f) }
+    var pulseOriginMs by remember(active, startMs, endMs) { mutableLongStateOf(-1L) }
+
+    // A playback sample may arrive twice a second while the breathing loop runs every frame.
+    // Keep sampling outside that loop so neither a revision nor a pause changes the phase origin.
+    LaunchedEffect(animate, playhead, playhead?.revision, startMs, endMs, offsetMs) {
+        if (!animate) return@LaunchedEffect
+        val span = (endMs - startMs).coerceAtLeast(1L).toFloat()
+        val pos = lyricClockPositionMs(playhead, offsetMs)
+        inInterlude = pos >= startMs
+        progress = ((pos - startMs) / span).coerceIn(0f, 1f)
+    }
+    LaunchedEffect(animate, playing, playhead, startMs, endMs, offsetMs) {
+        if (!animate) return@LaunchedEffect
+        val span = (endMs - startMs).coerceAtLeast(1L).toFloat()
+        if (!playing) return@LaunchedEffect
+        while (true) {
+            withFrameMillis { now ->
+                if (pulseOriginMs < 0L) pulseOriginMs = now
+                val pos = lyricClockPositionMs(playhead, offsetMs)
+                inInterlude = pos >= startMs
+                progress = ((pos - startMs) / span).coerceIn(0f, 1f)
+                // Gentle ~2.4s breathing cycle.
+                pulseRad = (((now - pulseOriginMs) % 2400L) / 2400f) * (2f * PI.toFloat())
+            }
+        }
+    }
+
+    val staticAlpha = if (active) 0.55f else 0.28f
     Row(
         Modifier.height(24.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        repeat(3) {
+        repeat(3) { index ->
             Box(
-                Modifier.size(7.dp).clip(CircleShape)
-                    .background(cs.onSurface.copy(alpha = alpha)),
+                Modifier
+                    .size(7.dp)
+                    .graphicsLayer {
+                        if (animate && inInterlude) {
+                            alpha = interludeDotAlpha(index, progress, pulseRad)
+                            translationY = sin(pulseRad - index * 0.9f) * 1.2.dp.toPx()
+                        } else if (animate) {
+                            alpha = 0.22f
+                            translationY = 0f
+                        } else {
+                            alpha = staticAlpha
+                            translationY = 0f
+                        }
+                    }
+                    .clip(CircleShape)
+                    .background(cs.onSurface),
             )
         }
     }
@@ -942,11 +1131,11 @@ private fun FailedLyrics(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             when (kind) {
-                LyricsErrorKind.NETWORK -> "网络断了，歌词没读到"
+                LyricsErrorKind.NETWORK -> "网络异常，未能加载歌词"
                 LyricsErrorKind.ACCOUNT -> "登录已过期"
-                LyricsErrorKind.RATE -> "请求太频繁"
-                LyricsErrorKind.FORMAT -> "歌词读不出来"
-                LyricsErrorKind.UNAVAILABLE -> "这个平台没有提供歌词"
+                LyricsErrorKind.RATE -> "请求过于频繁"
+                LyricsErrorKind.FORMAT -> "无法解析当前歌词"
+                LyricsErrorKind.UNAVAILABLE -> "当前平台暂未提供歌词"
             },
             style = MaterialTheme.typography.titleSmall,
             color = cs.onSurface,
@@ -954,12 +1143,12 @@ private fun FailedLyrics(
         Spacer(Modifier.height(6.dp))
         Text(
             when (kind) {
-                LyricsErrorKind.NETWORK -> "检查一下网络，再试一次"
+                LyricsErrorKind.NETWORK -> "请检查网络连接后重试"
                 LyricsErrorKind.ACCOUNT -> "重新登录后歌词会恢复"
-                LyricsErrorKind.RATE -> "稍等一下再试"
+                LyricsErrorKind.RATE -> "请求过于频繁，请稍后重试"
                 // Neutral: it says what happened, not who is to blame, because we do not know.
-                LyricsErrorKind.FORMAT -> "换个时机重试，多半能读到"
-                LyricsErrorKind.UNAVAILABLE -> "换一首，或者到别的平台找这首歌"
+                LyricsErrorKind.FORMAT -> "歌词格式异常，请稍后重试"
+                LyricsErrorKind.UNAVAILABLE -> "当前平台暂无歌词，可尝试切换音源或手动匹配"
             },
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
@@ -991,14 +1180,16 @@ private fun FailedLyrics(
 @Composable
 private fun Skeleton(modifier: Modifier = Modifier, horizontalPadding: Dp = 20.dp) {
     val cs = MaterialTheme.colorScheme
+    val barColor = cs.onSurfaceVariant.copy(alpha = 0.12f)
     Column(
         modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         listOf(214.dp, 268.dp, 176.dp).forEach { barWidth ->
-            Box(
-                Modifier.width(barWidth).height(12.dp).clip(CircleShape)
-                    .background(cs.onSurfaceVariant.copy(alpha = 0.12f)),
+            ShimmerBox(
+                modifier = Modifier.width(barWidth).height(12.dp),
+                baseColor = barColor,
+                shape = CircleShape,
             )
         }
     }

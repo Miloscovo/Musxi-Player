@@ -30,7 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -166,9 +166,9 @@ interface DialogActionsScope {
     fun Modifier.dialogActionWidth(): Modifier
 }
 
-private val DialogNoteShape = RoundedCornerShape(13.dp)
-private val DialogFieldShape = RoundedCornerShape(16.dp)
-private val DialogLargeButtonShape = RoundedCornerShape(22.dp)
+private val DialogNoteShape = ContinuousRoundedShape(13.dp)
+private val DialogFieldShape = ContinuousRoundedShape(16.dp)
+private val DialogLargeButtonShape = ContinuousRoundedShape(22.dp)
 private const val DialogScrimAlpha = 0.25f
 private const val SolidDialogScrimAlpha = 0.34f
 

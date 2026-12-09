@@ -41,7 +41,7 @@ internal class LocalArtworkFillRunner(
             }
             .map { it.id }
         if (missing.isEmpty()) {
-            onNotice("已导入的条目都有封面了")
+            onNotice("已导入的本地音频均已有封面")
             return
         }
         active = true
@@ -53,7 +53,7 @@ internal class LocalArtworkFillRunner(
         }
         fun run(index: Int, retried: Boolean) {
             if (index >= batches.size) {
-                finish(if (found == 0) "没有找到新的封面" else "补到 $found 张封面")
+                finish(if (found == 0) "未找到新的封面" else "已补取 $found 张封面")
                 return
             }
             // Only ids still in the library: a recording deleted meanwhile would fail the whole batch.
@@ -72,7 +72,7 @@ internal class LocalArtworkFillRunner(
                     }
                     error == LocalAudioError.STALE_STATE && !retried -> run(index, true)
                     error == LocalAudioError.INVALID_TARGET -> finish("读取本地封面已关闭，补取已停止")
-                    else -> finish(if (found == 0) "补取没能完成，请稍后重试" else "补到 $found 张封面，其余没能完成")
+                    else -> finish(if (found == 0) "封面补取未能完成，请稍后重试" else "已补取 $found 张封面，其余未能完成")
                 }
             }
         }

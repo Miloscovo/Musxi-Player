@@ -1,5 +1,6 @@
 package tech.musxi.player.ui.player
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -28,7 +30,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -41,11 +45,21 @@ import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.rememberReducedMotion
 
 /**
- * The dock under the surface leaves with the mini controls (gone by p = 0.3). Without it the tab
- * bar would peek out below the growing page until the page had covered it. Read in draw only.
+ * The dock under the surface leaves with the mini controls (gone by p = 0.3). Once faded out it is
+ * unplaced so hidden chrome never draws or catches touches behind the player, while keeping its
+ * measured height stable for [tech.musxi.player.ui.shell.rememberSettledDockInset].
  */
 internal fun Modifier.fadesWithPlayer(progress: PlayerProgress): Modifier =
-    graphicsLayer { alpha = PlayerMotion.miniAlpha(progress.p.value) }
+    this
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+                if (PlayerMotion.miniAlpha(progress.p.value) > 0f) {
+                    placeable.place(0, 0)
+                }
+            }
+        }
+        .graphicsLayer { alpha = PlayerMotion.miniAlpha(progress.p.value) }
 
 /**
  * The mini row and the full page as one surface (spec section 8). The surface grows from the mini
@@ -68,6 +82,7 @@ internal fun PlayerSurface(
     previous: CoverRef?,
     next: CoverRef?,
     coverShown: Boolean,
+    lyricsShown: Boolean,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -122,6 +137,19 @@ internal fun PlayerSurface(
     val lyricsT = rememberLyricsFraction(!coverShown)
     LaunchedEffect(ui.queueIndex) { swipe.indexChanged(ui.queueIndex) }
 
+    // Keep the screen awake only after the player has settled open on lyrics while playing.
+    val settledFull by remember(progress) { derivedStateOf { progress.p.value >= 0.99f } }
+    // Wide layouts can show both the interactive cover and lyrics.
+    val keepScreenOn = settledFull && lyricsShown && ui.playing
+    val hostView = LocalView.current
+    if (keepScreenOn) {
+        DisposableEffect(hostView) {
+            val previous = hostView.keepScreenOn
+            hostView.keepScreenOn = true
+            onDispose { hostView.keepScreenOn = previous }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
@@ -142,6 +170,22 @@ internal fun PlayerSurface(
         val shape = remember(frame, radius) { SurfaceShape(radius, frame.mini.height, frame.full.height) }
         val top = palette.backdropTop
         val bottom = palette.backdropBottom
+        val fluidEnabled = rememberFluidShaderEnabled(hasWallpaper = wallpaper != null)
+        val shaderHolder = remember(fluidEnabled) {
+            if (fluidEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                FluidBackdropShaderHolder()
+            } else {
+                null
+            }
+        }
+        val fluidPhase = rememberFluidBackdropPhase(
+            enabled = fluidEnabled &&
+                progress.covering &&
+                ui.playing &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                shaderHolder?.isAvailable == true,
+            running = true,
+        )
         // The wallpaper fills the window; the theme layer over it is decided once per picture,
         // frame, page and strength, never per frame of a drag.
         val base = MaterialTheme.colorScheme.background
@@ -176,7 +220,16 @@ internal fun PlayerSurface(
                         if (wallpaper != null && source != null) {
                             drawWallpaper(wallpaper, source, base, animatedScrim, alpha)
                         } else {
-                            drawRect(Brush.verticalGradient(listOf(top, bottom)), alpha = alpha)
+                            drawCoverBackdrop(
+                                top = top,
+                                bottom = bottom,
+                                glow = palette.accent,
+                                dark = dark,
+                                alpha = alpha,
+                                fluidEnabled = fluidEnabled,
+                                fluidPhase = fluidPhase.value,
+                                shaderHolder = shaderHolder,
+                            )
                         }
                     },
             ) {
@@ -200,7 +253,18 @@ internal fun PlayerSurface(
                     }
                 }
                 val current = remember(ui.coverSeed, ui.coverUrl) { CoverRef(ui.coverSeed, ui.coverUrl) }
-                PlayerCoverStack(progress, swipe, frame, probe, ui.queueIndex, current, previous, next, lyricsT)
+                PlayerCoverStack(
+                    progress = progress,
+                    swipe = swipe,
+                    frame = frame,
+                    probe = probe,
+                    index = ui.queueIndex,
+                    current = current,
+                    previous = previous,
+                    next = next,
+                    lyricsT = lyricsT,
+                    playing = ui.playing,
+                )
                 if (progress.busy) {
                     val link = remember(palette, probe, nested, lyricsT) { PlayerSurfaceLink(palette, probe, nested, lyricsT) }
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = PlayerMotion.fullAlpha(progress.p.value) }) {

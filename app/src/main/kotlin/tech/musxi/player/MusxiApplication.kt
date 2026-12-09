@@ -39,6 +39,16 @@ open class MusxiApplication : Application(), PlaybackHost {
                 playback, lyrics, waiting)
         }.distinctUntilChanged()
     }
+    override val statusBarLyricsBridge by lazy { tech.musxi.playback.StatusBarLyricsBridge(this) }
+    val statusBarLyricsStatus get() = statusBarLyricsBridge.status
+    override val statusBarLyricsInput by lazy {
+        combine(playback.state, lyrics.state, settings) { playback, lyrics, settings ->
+            tech.musxi.playback.StatusBarLyricsInput(
+                tech.musxi.playback.MediaCardLyricsState.from(settings.statusBarLyricsEnabled, playback, lyrics, false),
+                includeTranslation = settings.lyricsTranslationPreference == tech.musxi.core.settings.LyricsTranslationPreference.SHOW,
+            )
+        }.distinctUntilChanged()
+    }
     /** Personalization files are durable local settings, independent of account and content caches. */
     private val wallpaperPool by lazy { tech.musxi.player.wallpaper.AppWallpaperPool.get(this) }
     val wallpaper by lazy { wallpaperPool.player }
@@ -51,7 +61,10 @@ open class MusxiApplication : Application(), PlaybackHost {
             beforePrepare = { playback.checkpointBeforeInstall(it) },
             journalStore = tech.musxi.core.localaudio.FileLocalAudioPlaybackJournalStore(
                 java.io.File(filesDir, "local-audio-playback-v1")),
-            onNewIntent = ::cancelPlatformPlaybackWork)
+            onNewIntent = {
+                desktopQueueRestore.invalidate()
+                cancelPlatformPlaybackWork()
+            })
     }
     val cache by lazy { AppCacheRepository(this) { kind ->
         when (kind) {
@@ -223,6 +236,7 @@ open class MusxiApplication : Application(), PlaybackHost {
         }) }
     val playbackJournal: tech.musxi.core.playback.PlaybackJournalBrowser by lazy { tech.musxi.core.playback.PlaybackJournalBrowser(
         accounts::playbackIdentity, accounts::playbackJournal, { saved, result ->
+            desktopQueueRestore.invalidate()
             localAudioPlayback.cancelPendingPlay()
             queuePlayback.restore(saved, result)
         }) }
@@ -283,7 +297,10 @@ open class MusxiApplication : Application(), PlaybackHost {
         accounts.states.value.getValue(key.platform).takeIf {
             it.phase == tech.musxi.core.account.AccountPhase.CONNECTED
         }?.generation
-    }, playback::restoreQueue, { playbackJournal.cancelRestore(); localAudioPlayback.cancelPendingPlay() },
+    }, playback::restoreQueue, {
+        desktopQueueRestore.invalidate()
+        playbackJournal.cancelRestore(); localAudioPlayback.cancelPendingPlay()
+    },
         loadQueueHead = { playlist, song, known, result ->
             when (playlist.platform) {
                 Platform.NETEASE -> library.queueHead(playlist, song, known, result)
@@ -294,12 +311,19 @@ open class MusxiApplication : Application(), PlaybackHost {
         enqueueBatch = { songs, at, batchId, epoch, result -> playback.enqueueBatch(songs, at, batchId, epoch, result) },
         currentQueueEpoch = { playback.queueState.value.queueEpoch }) }
     val queuePlayback get() = queuePlaybackHolder.value
+    internal val desktopQueueRestore = tech.musxi.player.widget.DesktopQueueRestore(this)
+    internal fun restoreLocalFromDesktop(saved: tech.musxi.core.localaudio.SavedLocalAudioQueue,
+        playWhenReady: Boolean, isCurrent: () -> Boolean, result: (Result<Unit>) -> Unit) {
+        cancelPlatformPlaybackWork()
+        localAudioPlayback.restoreLastQueue(playWhenReady, saved, isCurrent, result)
+    }
     override fun onPlatformPlaybackRequested() {
         localAudioPlayback.cancelPendingPlay()
         localAudioPlayback.deactivateQueue()
     }
     override fun onLocalPlaybackRequested() { cancelPlatformPlaybackWork() }
     override fun onPlaybackStopRequested() {
+        desktopQueueRestore.invalidate()
         localAudioPlayback.cancelPendingPlay()
         localAudioPlayback.deactivateQueue()
         cancelPlatformPlaybackWork()
@@ -377,6 +401,7 @@ open class MusxiApplication : Application(), PlaybackHost {
         })
         lockScreenLyrics.start(appScope)
         updates.start()
+        tech.musxi.player.widget.PlaybackWidgetSync.ensureStarted(this)
         appScope.launch { accounts.states.collect { lyricsRepository.accountChanged() } }
         appScope.launch { accounts.states.collect { lyricsMatch.accountChanged() } }
         appScope.launch { accounts.states.collect { playbackJournal.accountChanged() } }

@@ -16,6 +16,7 @@ import tech.musxi.core.account.*
 import tech.musxi.core.library.*
 import tech.musxi.core.lyrics.*
 import tech.musxi.core.diagnostics.*
+import tech.musxi.core.pairing.*
 import tech.musxi.neteaseloginpoc.NeteaseApi
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -43,6 +44,7 @@ class AccountRepository internal constructor(
     private val officialLoginCompleted: (Platform, Long) -> Unit = { _, _ -> },
     private val officialLoginLaunching: (Platform, Long) -> Unit = { _, _ -> },
     private val officialLoginDiagnostic: (String) -> Unit = {},
+    pcPairingClient: PcPairingClient = PcPairingClient(),
 ) {
     constructor(context: Context, officialLoginCompleted: (Platform, Long) -> Unit = { _, _ -> },
         officialLoginLaunching: (Platform, Long) -> Unit = { _, _ -> },
@@ -64,14 +66,18 @@ class AccountRepository internal constructor(
     @Volatile private var networkValidated: Boolean? = null
     private val membershipRequests = mutableMapOf<Platform, Long>() // every access holds gate
     private val membershipRefreshGate = MembershipRefreshGate(SystemClock::elapsedRealtime)
-    private val playbackSearch = Executors.newFixedThreadPool(2)
-    private val requests = RequestLanes(queue, Executors.newSingleThreadExecutor(), playbackSearch)
     private val main = Handler(Looper.getMainLooper())
-    private val requestMetrics = RequestMetrics(SystemClock::elapsedRealtime)
+    private val pairing = PcPairingSender(pcPairingClient, Executors.newSingleThreadExecutor(), { main.post(it) },
+        ::pairingSnapshots, ::verifyPairingSnapshots)
+    private val requests = AccountRequests(
+        RequestLanes(queue, Executors.newSingleThreadExecutor(), Executors.newFixedThreadPool(2)),
+        RequestMetrics(SystemClock::elapsedRealtime), { states.value.getValue(it) },
+        ::sessionSnapshot, ::invalidateExpired, { main.post(it) },
+    )
 
     /** Bounded in-memory aggregates, with fixed platform/operation labels only. */
-    fun requestTimingSnapshot(): List<RequestMetricSummary> = requestMetrics.snapshot()
-    fun clearRequestTimings() = requestMetrics.clear()
+    fun requestTimingSnapshot(): List<RequestMetricSummary> = requests.timingSnapshot()
+    fun clearRequestTimings() = requests.clearTimings()
 
     enum class DefaultAudioQuality { STANDARD, HIGH, LOSSLESS, BEST }
     fun defaultAudioQuality(): DefaultAudioQuality = DefaultAudioQuality.valueOf(settingsRepository.settings.value.defaultQuality.name)
@@ -103,21 +109,7 @@ class AccountRepository internal constructor(
     }
 
     private fun qualityPreferenceKey(platform: Platform) = "quality.${platform.name.lowercase()}"
-    private val contentMetadataCache = ContentMetadataCache(app.noBackupFilesDir)
-    private val libraryCaches: Map<Platform, LibraryPageStore> = contentMetadataCache.libraryPages
-    private val cacheQueue = Executors.newSingleThreadExecutor()
-    private val lyricsCacheStore = contentMetadataCache.lyrics
-    private val lyricsBindings = Platform.entries.associateWith {
-        FileLyricsBindingStore(java.io.File(app.noBackupFilesDir, "lyrics-bindings-${it.name.lowercase()}-v1"))
-    }
-    private val playbackJournals = Platform.entries.associateWith { platform ->
-        tech.musxi.core.playback.FilePlaybackJournalStore(java.io.File(app.noBackupFilesDir,
-            "playback-journal-${platform.name.lowercase()}-v1"), platform)
-    }
-    // User arrangement preferences survive metadata-cache clearing and account logout.
-    private val playlistOrders = Platform.entries.associateWith { platform ->
-        FilePlaylistOrderStore(java.io.File(app.filesDir, "playlist-order-${platform.name.lowercase()}-v1"), platform)
-    }
+    private val storage = AccountStorage(app.noBackupFilesDir, app.filesDir, ::libraryCacheIdentity) { main.post(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val temporaryImage = TemporaryLoginImage(app)
     private val drivers by lazy {
@@ -186,7 +178,7 @@ class AccountRepository internal constructor(
             val driver = drivers.getValue(platform)
             val saved = driver.load()
             if (!coordinator.isCurrent(platform, token)) return null
-            if (saved == null) clearLibraryCache(platform)
+            if (saved == null) storage.clearLibraryCache(platform)
             accountTransition(platform) {
                 if (!coordinator.isCurrent(platform, token)) return@accountTransition
                 if (saved == null) {
@@ -210,7 +202,7 @@ class AccountRepository internal constructor(
                     val verified = driver.verify(existing)
                     if (!coordinator.isCurrent(platform, token)) return@verify
                     if (driver.identity(existing).id != driver.identity(verified).id)
-                        clearLibraryCache(platform)
+                        storage.clearLibraryCache(platform)
                     synchronized(platformGates.getValue(platform)) {
                         if (!coordinator.isCurrent(platform, token)) return@verify
                         driver.save(verified)
@@ -361,7 +353,7 @@ class AccountRepository internal constructor(
         accountQueues.getValue(platform).execute {
             try {
                 if (!coordinator.isCurrent(platform, token)) return@execute
-                clearLibraryCache(platform)
+                storage.clearLibraryCache(platform)
                 synchronized(platformGates.getValue(platform)) {
                     if (!coordinator.isCurrent(platform, token)) return@execute
                     if (platform == Platform.NETEASE) tech.musxi.neteaseloginpoc.WebLoginSession.markForClear(app)
@@ -467,6 +459,27 @@ class AccountRepository internal constructor(
             })
             changed()
         }
+    }
+
+    /** Sends only the accounts explicitly selected by the user. Credentials never enter UI state. */
+    fun submitPcPairing(request: PcPairingRequest, selectedPlatforms: Set<Platform>, allowLoopback: Boolean = false,
+        onResult: (Result<PcPairingOutcome>) -> Unit) = pairing.submit(request, selectedPlatforms, allowLoopback, onResult)
+
+    private fun pairingSnapshots(platforms: List<Platform>): List<PcPairingSender.Snapshot> = synchronized(gate) {
+        platforms.map { platform ->
+            val current = states.value.getValue(platform)
+            val session = sessions[platform]
+            if (current.phase != AccountPhase.CONNECTED || session == null)
+                throw java.io.IOException("请先在手机端登录所选平台")
+            PcPairingSender.Snapshot(platform, session, current.generation)
+        }
+    }
+
+    private fun verifyPairingSnapshots(snapshots: List<PcPairingSender.Snapshot>) = synchronized(gate) {
+        if (snapshots.any { snapshot ->
+                !states.value.getValue(snapshot.platform).isConnectedAt(snapshot.generation) ||
+                    sessions[snapshot.platform] !== snapshot.session
+            }) throw java.io.IOException("手机端登录状态已变化，请重新选择要同步的账号")
     }
 
     /** Optional, read-only entitlement metadata must never invalidate a verified login. */
@@ -578,128 +591,34 @@ class AccountRepository internal constructor(
         refreshMembership(platform)
     }
 
-    /** Audio and bounded playback searches bypass bulk reads; session and delivery fences retain account ownership. */
     internal fun <T> withNeteaseSession(work: (NeteaseApi, NeteaseApi.Session) -> T, result: (Result<T>) -> Unit,
-        operation: RequestOperation = RequestOperation.OTHER, playbackSearch: Boolean = false) {
-        val expected = states.value.getValue(Platform.NETEASE)
-        val timing = requestMetrics.queued(Platform.NETEASE, operation)
-        requests.execute(operation, playbackSearch) {
-            requestMetrics.started(timing)
-            var entered = false
-            val response = runCatching {
-                val state = states.value.getValue(Platform.NETEASE)
-                if (state.phase != AccountPhase.CONNECTED || state.generation != expected.generation) throw LibraryUnavailable()
-                val session = sessionSnapshot(Platform.NETEASE, expected.generation) as? NeteaseApi.Session ?: throw LibraryUnavailable()
-                entered = true
-                val value = work((drivers.getValue(Platform.NETEASE) as NeteaseDriver).api, session)
-                val latest = states.value.getValue(Platform.NETEASE)
-                if (latest.generation != expected.generation || latest.phase != AccountPhase.CONNECTED) throw LibraryUnavailable()
-                value
-            }
-            requestMetrics.finished(timing, when {
-                !entered -> RequestOutcome.REJECTED
-                response.exceptionOrNull() is LibraryUnavailable -> RequestOutcome.STALE
-                (response.exceptionOrNull() as? LibraryPageFailure)?.category in setOf("account_changed", "cancelled") -> RequestOutcome.STALE
-                response.isSuccess -> RequestOutcome.SUCCESS
-                else -> RequestOutcome.FAILED
-            })
-            val failure = response.exceptionOrNull()
-            val expirationGeneration = invalidateExpired(Platform.NETEASE, expected.generation, failure)
-            main.post {
-                requestMetrics.delivered(timing)
-                val latest = states.value.getValue(Platform.NETEASE)
-                if (expirationGeneration != null && latest.generation == expirationGeneration
-                    && latest.phase == AccountPhase.REAUTH_REQUIRED) result(response)
-                else if (latest.generation != expected.generation || latest.phase != AccountPhase.CONNECTED)
-                    result(Result.failure(LibraryUnavailable()))
-                else result(response)
-            }
+        operation: RequestOperation = RequestOperation.OTHER, playbackSearch: Boolean = false) =
+        requests.execute<NeteaseApi.Session, T>(Platform.NETEASE, operation, playbackSearch, result) { session ->
+            work((drivers.getValue(Platform.NETEASE) as NeteaseDriver).api, session)
         }
-    }
-
-    internal fun isNeteaseGenerationConnected(generation: Long): Boolean {
-        val state = states.value.getValue(Platform.NETEASE)
-        return state.phase == AccountPhase.CONNECTED && state.generation == generation
-    }
 
     internal fun <T> withQqSession(work: (tech.musxi.qqloginpoc.QqMusicApi, tech.musxi.qqloginpoc.QqMusicApi.Session) -> T,
         result: (Result<T>) -> Unit, operation: RequestOperation = RequestOperation.OTHER,
-        playbackSearch: Boolean = false) {
-        val expected = states.value.getValue(Platform.QQ)
-        val timing = requestMetrics.queued(Platform.QQ, operation)
-        requests.execute(operation, playbackSearch) {
-            requestMetrics.started(timing)
-            var entered = false
-            val response = runCatching {
-                val state = states.value.getValue(Platform.QQ)
-                if (state.phase != AccountPhase.CONNECTED || state.generation != expected.generation) throw LibraryUnavailable()
-                val session = sessionSnapshot(Platform.QQ, expected.generation) as? tech.musxi.qqloginpoc.QqMusicApi.Session ?: throw LibraryUnavailable()
-                entered = true
-                val value = work((drivers.getValue(Platform.QQ) as QqDriver).api, session)
-                val latest = states.value.getValue(Platform.QQ)
-                if (latest.generation != expected.generation || latest.phase != AccountPhase.CONNECTED) throw LibraryUnavailable()
-                value
-            }
-            requestMetrics.finished(timing, when {
-                !entered -> RequestOutcome.REJECTED
-                response.exceptionOrNull() is LibraryUnavailable -> RequestOutcome.STALE
-                (response.exceptionOrNull() as? LibraryPageFailure)?.category in setOf("account_changed", "cancelled") -> RequestOutcome.STALE
-                response.isSuccess -> RequestOutcome.SUCCESS
-                else -> RequestOutcome.FAILED
-            })
-            val failure = response.exceptionOrNull()
-            val expirationGeneration = invalidateExpired(Platform.QQ, expected.generation, failure)
-            main.post {
-                requestMetrics.delivered(timing)
-                val latest = states.value.getValue(Platform.QQ)
-                if (expirationGeneration != null && latest.generation == expirationGeneration
-                    && latest.phase == AccountPhase.REAUTH_REQUIRED) result(response)
-                else if (latest.generation != expected.generation || latest.phase != AccountPhase.CONNECTED)
-                    result(Result.failure(LibraryUnavailable()))
-                else result(response)
-            }
+        playbackSearch: Boolean = false) =
+        requests.execute<tech.musxi.qqloginpoc.QqMusicApi.Session, T>(Platform.QQ, operation, playbackSearch, result) { session ->
+            work((drivers.getValue(Platform.QQ) as QqDriver).api, session)
         }
-    }
-
-    internal fun isQqGenerationConnected(generation: Long): Boolean {
-        val state = states.value.getValue(Platform.QQ)
-        return state.phase == AccountPhase.CONNECTED && state.generation == generation
-    }
 
     internal fun <T> withKugouSession(work: (tech.musxi.loginpoc.KugouApi, tech.musxi.loginpoc.KugouApi.Session) -> T,
         result: (Result<T>) -> Unit, operation: RequestOperation = RequestOperation.OTHER,
-        playbackSearch: Boolean = false) {
-        val expected = states.value.getValue(Platform.KUGOU).generation
-        val timing = requestMetrics.queued(Platform.KUGOU, operation)
-        requests.execute(operation, playbackSearch) {
-            requestMetrics.started(timing)
-            var entered = false
-            val response = runCatching {
-                if (!isKugouGenerationConnected(expected)) throw LibraryUnavailable()
-                val session = sessionSnapshot(Platform.KUGOU, expected) as? tech.musxi.loginpoc.KugouApi.Session ?: throw LibraryUnavailable()
-                entered = true
-                val value = work((drivers.getValue(Platform.KUGOU) as KugouDriver).api, session)
-                if (!isKugouGenerationConnected(expected)) throw LibraryUnavailable()
-                value
-            }
-            requestMetrics.finished(timing, when {
-                !entered -> RequestOutcome.REJECTED
-                response.exceptionOrNull() is LibraryUnavailable -> RequestOutcome.STALE
-                (response.exceptionOrNull() as? LibraryPageFailure)?.category in setOf("account_changed", "cancelled") -> RequestOutcome.STALE
-                response.isSuccess -> RequestOutcome.SUCCESS
-                else -> RequestOutcome.FAILED
-            })
-            val expirationGeneration = invalidateExpired(Platform.KUGOU, expected, response.exceptionOrNull())
-            main.post {
-                requestMetrics.delivered(timing)
-                val latest = states.value.getValue(Platform.KUGOU)
-                if (expirationGeneration != null && latest.generation == expirationGeneration &&
-                    latest.phase == AccountPhase.REAUTH_REQUIRED) result(response)
-                else if (!isKugouGenerationConnected(expected)) result(Result.failure(LibraryUnavailable()))
-                else result(response)
-            }
+        playbackSearch: Boolean = false) =
+        requests.execute<tech.musxi.loginpoc.KugouApi.Session, T>(Platform.KUGOU, operation, playbackSearch, result) { session ->
+            work((drivers.getValue(Platform.KUGOU) as KugouDriver).api, session)
         }
-    }
+
+    internal fun isNeteaseGenerationConnected(generation: Long): Boolean =
+        states.value.getValue(Platform.NETEASE).isConnectedAt(generation)
+
+    internal fun isQqGenerationConnected(generation: Long): Boolean =
+        states.value.getValue(Platform.QQ).isConnectedAt(generation)
+
+    internal fun isKugouGenerationConnected(generation: Long): Boolean =
+        states.value.getValue(Platform.KUGOU).isConnectedAt(generation)
 
     /** Only an explicit authentication rejection retires a business session, never a song error. */
     private fun invalidateExpired(platform: Platform, expected: Long, failure: Throwable?): Long? = accountTransition(platform) {
@@ -712,13 +631,8 @@ class AccountRepository internal constructor(
 
     // Do not retain gate during HTTP. Logout/re-auth can invalidate an in-flight snapshot immediately.
     private fun sessionSnapshot(platform: Platform, generation: Long): Any = synchronized(gate) {
-        val state = states.value.getValue(platform)
-        if (state.phase != AccountPhase.CONNECTED || state.generation != generation) throw LibraryUnavailable()
+        if (!states.value.getValue(platform).isConnectedAt(generation)) throw LibraryUnavailable()
         sessions[platform] ?: throw LibraryUnavailable()
-    }
-    internal fun isKugouGenerationConnected(generation: Long): Boolean {
-        val state = states.value.getValue(Platform.KUGOU)
-        return state.phase == AccountPhase.CONNECTED && state.generation == generation
     }
 
     fun createSearchBrowser(fetch: SearchPageFetch): SearchBrowser {
@@ -729,15 +643,11 @@ class AccountRepository internal constructor(
 
     /** Independent disk executor permits cached display while restore is waiting on the network. */
     fun createLibraryBrowser(fetch: LibraryPageFetch, platform: Platform = Platform.NETEASE): LibraryBrowser {
-        val store = libraryCaches.getValue(platform)
         val pages = LibraryPageRequestGate(fetch, platform,
             { delay, task -> main.postDelayed({ task() }, delay) }, SystemClock::elapsedRealtime)
         val browser = LibraryBrowser({ libraryCacheIdentity(platform) }, { expected, action ->
-            // All disk work and erasure share cacheQueue. Never hold the account/UI lock here.
-            if (!expected.sameAttempt(libraryCacheIdentity(platform))) throw LibraryPageFailure("account_changed")
-            action(store)
-            if (!expected.sameAttempt(libraryCacheIdentity(platform))) throw LibraryPageFailure("account_changed")
-        }, pages, { task -> cacheQueue.execute(task) }, { task -> main.post(task) }, platform = platform)
+            storage.library(platform, expected, action)
+        }, pages, storage::execute, { task -> main.post(task) }, platform = platform)
         scope.launch {
             states.map { it.getValue(platform) }.distinctUntilChanged().collect { browser.accountChanged() }
         }
@@ -747,7 +657,7 @@ class AccountRepository internal constructor(
     fun createPlaylistCatalog(fetch: LibraryPageFetch, platform: Platform): PlaylistCatalog {
         val browser = createLibraryBrowser(fetch, platform)
         val catalog = PlaylistCatalog(platform, browser, { playbackIdentity(platform) },
-            PlaylistOrderAccess { expected, change, result -> playlistOrder(platform, expected, change, result) },
+            PlaylistOrderAccess { expected, change, result -> storage.playlistOrder(platform, expected, change, result) },
             continuationStride = if (platform == Platform.KUGOU) 30 else null)
         scope.launch { browser.state.collect { catalog.accept(it) } }
         scope.launch {
@@ -756,178 +666,43 @@ class AccountRepository internal constructor(
         return catalog
     }
 
-    private fun playlistOrder(platform: Platform, expected: LibraryCacheIdentity,
-        change: ((List<MediaKey>) -> List<MediaKey>)?, result: (Result<List<MediaKey>>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching {
-                if (expected != playbackIdentity(platform)) throw LibraryPageFailure("account_changed")
-                val store = playlistOrders.getValue(platform)
-                val saved = store.read(expected.owner)
-                val next = change?.invoke(saved)?.toList() ?: saved
-                if (expected != playbackIdentity(platform)) throw LibraryPageFailure("account_changed")
-                if (change != null) store.write(expected.owner, next)
-                next
-            }.recoverCatching { throw LibraryPageFailure((it as? LibraryPageFailure)?.category ?: "storage") }
-            main.post {
-                result(if (expected == playbackIdentity(platform)) response
-                    else Result.failure(LibraryPageFailure("account_changed")))
-            }
-        }
-    }
-
     /** Independent disk work and account fences mirror the library browser's ownership rules. */
     fun createRecommendationsBrowser(): tech.musxi.core.recommendation.RecommendationsBrowser = recommendationsBrowser
 
     private fun buildRecommendationsBrowser(): tech.musxi.core.recommendation.RecommendationsBrowser {
         val browser = tech.musxi.core.recommendation.RecommendationsBrowser(::libraryCacheIdentity,
-            { platform, expected, action ->
-                if (expected != libraryCacheIdentity(platform)) throw LibraryPageFailure("account_changed")
-                action(contentMetadataCache.recommendations.getValue(platform))
-                if (expected != libraryCacheIdentity(platform)) throw LibraryPageFailure("account_changed")
-            }, RecommendationRepository(this), { task -> cacheQueue.execute(task) },
+            storage::recommendations, RecommendationRepository(this), storage::execute,
             { task -> main.post(task) }, elapsed = SystemClock::elapsedRealtime,
             isEnabled = { settingsRepository.settings.value.recommendationsEnabled },
-            clearCache = {
-                // Try every platform even if one directory is damaged. Shared artwork and
-                // library/lyrics caches are deliberately outside this operation.
-                var failed = false
-                contentMetadataCache.recommendations.values.forEach { store ->
-                    try { store.clear() } catch (_: Exception) { failed = true }
-                }
-                check(!failed) { "Recommendation cache unavailable" }
-            })
+            clearCache = storage::clearRecommendations)
         scope.launch { states.collect { browser.accountChanged() } }
         return browser
     }
 
-    /** Only the account worker waits; cacheQueue never waits for the account worker or UI. */
-    private fun clearLibraryCache(platform: Platform) {
-        val store = libraryCaches[platform] ?: return
-        cacheQueue.submit {
-            store.clear()
-            contentMetadataCache.recommendations.getValue(platform).clear()
-            playbackJournals.getValue(platform).clear()
-            lyricsCacheStore.clearPlatform(platform)
-            lyricsBindings.values.forEach { it.removePlatform(platform) }
-        }.get()
-    }
+    /** Explicit erasure preserves the user's manually saved bindings. */
+    fun clearLyricsCache(result: (Result<Unit>) -> Unit = {}) = storage.clearLyricsCache(result)
 
-    /** Explicit lyrics-cache erasure preserves the user's manually saved bindings. */
-    fun clearLyricsCache(result: (Result<Unit>) -> Unit = {}) {
-        cacheQueue.execute {
-            val response = runCatching { lyricsCacheStore.clear() }
-            main.post { result(response) }
-        }
-    }
+    fun cachedContentBytes(kind: tech.musxi.core.cache.CacheKind, result: (Result<Long>) -> Unit) =
+        storage.cachedContentBytes(kind, result)
 
-    /** Settings-page maintenance; deliberately separate from disconnect's destructive cleanup. */
-    fun cachedContentBytes(kind: tech.musxi.core.cache.CacheKind, result: (Result<Long>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching { contentMetadataCache.sizeBytes(kind) }
-            main.post { result(response) }
-        }
-    }
+    fun clearCachedContent(kind: tech.musxi.core.cache.CacheKind, result: (Result<Unit>) -> Unit) =
+        storage.clearCachedContent(kind, result)
 
-    /** Clears only the selected metadata cache; does not touch accounts, bindings or journals. */
-    fun clearCachedContent(kind: tech.musxi.core.cache.CacheKind, result: (Result<Unit>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching { contentMetadataCache.clear(kind) }
-            main.post { result(response) }
-        }
-    }
+    fun lyricsCache(key: MediaKey, expected: LibraryCacheIdentity, write: ParsedLyrics? = null,
+        result: (Result<LyricsCacheHit?>) -> Unit) = storage.lyricsCache(key, expected, write, result)
 
-    fun lyricsCache(key: MediaKey, expected: LibraryCacheIdentity,
-        write: ParsedLyrics? = null, result: (Result<LyricsCacheHit?>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching {
-                if (expected != playbackIdentity(key.platform) || (write != null && !expected.verified))
-                    throw LibraryPageFailure("account_changed")
-                val store = lyricsCacheStore
-                if (write != null) store.write(expected.owner, key, write)
-                store.read(expected.owner, key)
-            }
-            main.post {
-                result(if (expected == playbackIdentity(key.platform)) response
-                    else Result.failure(LibraryPageFailure("account_changed")))
-            }
-        }
-    }
+    fun lyricsBinding(key: MediaKey, expected: LibraryCacheIdentity, change: ((LyricsBinding?) -> LyricsBinding?)? = null,
+        result: (Result<LyricsBinding?>) -> Unit) = storage.lyricsBinding(key, expected, change, result)
 
-    fun lyricsBinding(key: MediaKey, expected: LibraryCacheIdentity,
-        change: ((LyricsBinding?) -> LyricsBinding?)? = null,
-        result: (Result<LyricsBinding?>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching {
-                if (expected != playbackIdentity(key.platform) || (change != null && !expected.verified))
-                    throw LibraryPageFailure("account_changed")
-                val store = lyricsBindings.getValue(key.platform)
-                val next = change?.invoke(store.read(expected.owner, key)) ?: if (change == null)
-                    store.read(expected.owner, key) else null
-                if (next != null) {
-                    val candidate = playbackIdentity(next.candidateKey.platform)
-                    if (next.originalKey != key || candidate == null || candidate.owner != next.candidateOwner ||
-                        (change != null && !candidate.verified) ||
-                        (change != null && candidate.generation != next.candidateGeneration))
-                        throw LibraryPageFailure("account_changed")
-                }
-                if (expected != playbackIdentity(key.platform)) throw LibraryPageFailure("account_changed")
-                if (change != null) {
-                    if (next == null) store.remove(expected.owner, key) else store.write(expected.owner, next)
-                }
-                next
-            }
-            main.post {
-                result(if (expected == playbackIdentity(key.platform)) response
-                    else Result.failure(LibraryPageFailure("account_changed")))
-            }
-        }
-    }
+    fun searchCachedPlaylist(playlist: MediaKey, query: String, result: (Result<CachedPlaylistSearchResult>) -> Unit) =
+        storage.searchCachedPlaylist(playlist, query, result)
+
+    fun playbackJournal(platform: Platform, expected: LibraryCacheIdentity,
+        change: ((tech.musxi.core.playback.PlaybackJournal) -> tech.musxi.core.playback.PlaybackJournal)? = null,
+        result: (Result<tech.musxi.core.playback.PlaybackJournal>) -> Unit) = storage.playbackJournal(platform, expected, change, result)
 
     /** Opaque account ownership for public playback metadata; never exposes session material. */
     fun playbackIdentity(platform: Platform): LibraryCacheIdentity? = libraryCacheIdentity(platform)
-
-    /** Search every retained metadata page, including pages after an eviction gap. No network request. */
-    fun searchCachedPlaylist(playlist: MediaKey, query: String,
-        result: (Result<CachedPlaylistSearchResult>) -> Unit) {
-        if (query.length > 256 || query.any(Char::isISOControl)) {
-            result(Result.failure(LibraryPageFailure("request"))); return
-        }
-        val expected = libraryCacheIdentity(playlist.platform)
-            ?: return result(Result.failure(LibraryPageFailure("account_unavailable")))
-        cacheQueue.execute {
-            val response = runCatching {
-                if (expected != libraryCacheIdentity(playlist.platform)) throw LibraryPageFailure("account_changed")
-                CachedPlaylistSearch.search(libraryCaches.getValue(playlist.platform).readTrackPages(expected.owner, playlist), query)
-            }.recoverCatching { throw LibraryPageFailure((it as? LibraryPageFailure)?.category ?: "storage") }
-            main.post {
-                result(if (expected == libraryCacheIdentity(playlist.platform)) response
-                    else Result.failure(LibraryPageFailure("account_changed")))
-            }
-        }
-    }
-
-    /** Same disk queue as disconnect/identity cleanup: stale writes cannot resurrect erased data. */
-    fun playbackJournal(platform: Platform, expected: LibraryCacheIdentity,
-        change: ((tech.musxi.core.playback.PlaybackJournal) -> tech.musxi.core.playback.PlaybackJournal)? = null,
-        result: (Result<tech.musxi.core.playback.PlaybackJournal>) -> Unit) {
-        cacheQueue.execute {
-            val response = runCatching {
-                if (expected != playbackIdentity(platform)) throw LibraryPageFailure("account_changed")
-                val store = playbackJournals.getValue(platform)
-                val previous = store.read(expected.owner)
-                val next = change?.invoke(previous) ?: previous
-                if (expected != playbackIdentity(platform)) throw LibraryPageFailure("account_changed")
-                if (change != null) store.write(expected.owner, next)
-                next
-            }.recoverCatching { error ->
-                throw LibraryPageFailure(if (error is LibraryPageFailure) error.category else "storage")
-            }
-            main.post {
-                result(if (expected == playbackIdentity(platform)) response
-                    else Result.failure(LibraryPageFailure("account_changed")))
-            }
-        }
-    }
 
     private fun libraryCacheIdentity(platform: Platform): LibraryCacheIdentity? {
         val state = states.value.getValue(platform)
@@ -1032,7 +807,6 @@ class AccountRepository internal constructor(
         }
     }
 
-    private class LibraryUnavailable : java.io.IOException()
     private fun profile(platform: Platform, identity: Identity) = AccountProfile(platform, identity.id,
         identity.name.filterNot { it.isISOControl() }.take(80), AvatarPolicy.sanitize(platform, identity.avatarUrl))
 

@@ -88,6 +88,7 @@ fun PlayerSurfaceSheet(
                 PlayerSurface(
                     progress = progress, mini = mini, ui = ui, dark = dark, miniRect = miniRect,
                     nowPlaying = null, previous = null, next = null, coverShown = lyrics == null,
+                    lyricsShown = lyrics != null,
                     onPlayPause = {}, onPrevious = {}, onNext = {}, wallpaper = wallpaper,
                 ) { surface ->
                     FullPlayer(ui = ui, dark = dark, lyrics = lyrics, surface = surface)

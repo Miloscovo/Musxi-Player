@@ -17,6 +17,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Space
 import tech.musxi.player.ui.theme.rememberHaptics
@@ -314,11 +317,15 @@ fun Avatar(label: String, url: String?, signedIn: Boolean, modifier: Modifier = 
         DefaultAvatar(modifier, size)
         return
     }
+    val platformContext = LocalPlatformContext.current
+    val request = remember(platformContext, url) {
+        url?.takeIf { it.isNotBlank() }?.let { ImageRequest.Builder(platformContext).data(it).build() }
+    }
     Box(modifier.size(size).clip(CircleShape)) {
         Monogram(label, size = size)
-        if (!url.isNullOrBlank()) {
+        if (request != null) {
             AsyncImage(
-                model = url,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),

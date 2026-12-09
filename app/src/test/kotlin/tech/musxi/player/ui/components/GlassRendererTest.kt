@@ -11,6 +11,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
+import tech.musxi.player.ui.theme.MusxiShapes
 
 /**
  * The parts of the glass renderers that need no device: which renderer a device gets, and the
@@ -85,8 +87,24 @@ class GlassRendererTest {
         assertTrue(RoundedCornerShape(28.dp).supportsLens())
         assertTrue(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp).supportsLens())
         assertTrue(AbsoluteRoundedCornerShape(12.dp).supportsLens())
+        assertTrue(ContinuousRoundedShape(20.dp).supportsLens())
+        assertTrue(ContinuousRoundedShape(topStart = 28.dp, topEnd = 28.dp).supportsLens())
         assertTrue(CircleShape.supportsLens())
         assertFalse(RectangleShape.supportsLens())
         assertFalse(CutCornerShape(8.dp).supportsLens())
+    }
+
+    @Test fun musxiShapesUseContinuousCornersAndSupportLens() {
+        val tiers = listOf(
+            MusxiShapes.extraSmall,
+            MusxiShapes.small,
+            MusxiShapes.medium,
+            MusxiShapes.large,
+            MusxiShapes.extraLarge,
+        )
+        for (shape in tiers) {
+            assertTrue("Expected ContinuousRoundedShape for $shape", shape is ContinuousRoundedShape)
+            assertTrue("Expected supportsLens() for $shape", shape.supportsLens())
+        }
     }
 }

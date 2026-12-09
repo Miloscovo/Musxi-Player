@@ -13,21 +13,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toArgb
 import tech.musxi.player.ui.MainShell
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.MusxiTheme
 import tech.musxi.player.ui.theme.ThemeMode
+import tech.musxi.player.widget.MusxiShortcuts
+import tech.musxi.player.widget.ShellLaunchAction
+import tech.musxi.player.widget.readDesktopLaunch
 
 /**
  * Real front-end entry point. `DeveloperActivity` stays in the debug source set for fixed-step
  * validation only; it must not be presented as the product UI.
  */
 class MainActivity : ComponentActivity() {
+    private var launchActionSeq = 0L
+    private val launchRequest = mutableStateOf<Pair<Long, ShellLaunchAction>?>(null)
+
+    private fun consumeLaunchIntent(intent: android.content.Intent?) {
+        val action = readDesktopLaunch(this, intent) ?: return
+        intent?.removeExtra(ShellLaunchAction.EXTRA_LAUNCH_ACTION)
+        launchRequest.value = (++launchActionSeq) to action
+    }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        consumeLaunchIntent(intent)
         if (intent.getStringExtra("officialLoginReturn") == "KUGOU") {
             (application as MusxiApplication).recordOfficialLoginReturn()
             intent.removeExtra("officialLoginReturn")
@@ -42,6 +55,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureEdgeToEdge()
         val app = application as MusxiApplication
+        MusxiShortcuts.publish(this)
+        savedInstanceState?.getString(ShellLaunchAction.EXTRA_LAUNCH_ACTION)?.let(ShellLaunchAction::fromId)?.let {
+            launchRequest.value = (++launchActionSeq) to it
+        }
+        consumeLaunchIntent(intent)
         setContent {
             val settings by app.settings.collectAsState()
             val dark = when (settings.themeMode) {
@@ -60,10 +78,22 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.runtime.CompositionLocalProvider(
                     tech.musxi.player.ui.components.LocalLiveIndicators provides true,
                 ) {
-                    MainShell(app, dark = dark)
+                    MainShell(
+                        app = app,
+                        dark = dark,
+                        launchRequest = launchRequest.value,
+                        onConsumeLaunchRequest = { token ->
+                            if (launchRequest.value?.first == token) launchRequest.value = null
+                        },
+                    )
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        launchRequest.value?.second?.let { outState.putString(ShellLaunchAction.EXTRA_LAUNCH_ACTION, it.actionId) }
     }
 
     @Suppress("DEPRECATION")

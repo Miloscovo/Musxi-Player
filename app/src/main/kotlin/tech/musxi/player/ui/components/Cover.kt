@@ -1,13 +1,13 @@
 package tech.musxi.player.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -20,6 +20,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 
 /**
  * Seeds the two colours of a placeholder cover. Kept separate because the player page derives its
@@ -55,24 +57,37 @@ fun Cover(
     shape: Shape = MaterialTheme.shapes.large,
     url: String? = null,
 ) {
-    val (a, b) = coverColors(seed)
-    Box(modifier.clip(shape).background(Brush.linearGradient(listOf(a, b)))) {
-        Canvas(Modifier.fillMaxSize()) {
-            val m = size.minDimension
-            drawCircle(
-                color = Color.White.copy(alpha = 0.12f),
-                radius = m * 0.36f,
-                center = Offset(size.width * 0.74f, size.height * 0.28f),
-            )
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.10f),
-                radius = m * 0.62f,
-                center = Offset(size.width * 0.12f, size.height * 1.02f),
-            )
-        }
-        if (!url.isNullOrBlank()) {
+    val (a, b) = remember(seed) { coverColors(seed) }
+    val platformContext = LocalPlatformContext.current
+    val request = remember(platformContext, url) {
+        url?.takeIf { it.isNotBlank() }?.let { ImageRequest.Builder(platformContext).data(it).build() }
+    }
+    Box(
+        modifier
+            .clip(shape)
+            .drawWithCache {
+                val gradient = Brush.linearGradient(listOf(a, b))
+                val bloomLight = Color.White.copy(alpha = 0.12f)
+                val bloomDark = Color.Black.copy(alpha = 0.10f)
+                onDrawBehind {
+                    drawRect(gradient)
+                    val m = size.minDimension
+                    drawCircle(
+                        color = bloomLight,
+                        radius = m * 0.36f,
+                        center = Offset(size.width * 0.74f, size.height * 0.28f),
+                    )
+                    drawCircle(
+                        color = bloomDark,
+                        radius = m * 0.62f,
+                        center = Offset(size.width * 0.12f, size.height * 1.02f),
+                    )
+                }
+            },
+    ) {
+        if (request != null) {
             AsyncImage(
-                model = url,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),

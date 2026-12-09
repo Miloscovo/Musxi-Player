@@ -7,6 +7,7 @@ import tech.musxi.core.settings.LockScreenLyricsMode
 import tech.musxi.core.settings.LyricsAlignment
 import tech.musxi.core.settings.LyricsFontSize
 import tech.musxi.core.settings.ThemeMode
+import tech.musxi.playback.StatusBarLyricsStatus
 import tech.musxi.player.ui.theme.Accent
 import tech.musxi.player.ui.theme.displayName
 
@@ -72,6 +73,8 @@ data class MeLyricsUi(
     val translationFontWeight: Int = 400,
     val inactiveBlur: Boolean = false,
     val lockScreenLyricsLayout: LockScreenLyricsLayout = LockScreenLyricsLayout.IMMERSIVE_MULTILINE,
+    val statusBarLyricsEnabled: Boolean = false,
+    val statusBarLyricsStatus: StatusBarLyricsStatus = StatusBarLyricsStatus(),
 )
 
 data class MeAppearanceUi(
@@ -109,6 +112,13 @@ data class MeUi(
  */
 class MeActions(
     val onOpenAccount: (Platform) -> Unit = {},
+    val onOpenPcPairing: () -> Unit = {},
+    val onOpenPlaybackLibrary: () -> Unit = {},
+    val onOpenLyricsSettings: () -> Unit = {},
+    val onOpenAppearance: () -> Unit = {},
+    val onOpenWidgetStudio: () -> Unit = {},
+    val onOpenLocalStorage: () -> Unit = {},
+    val onOpenAbout: () -> Unit = {},
     val onSetAutoSwitchSource: (Boolean) -> Unit = {},
     val onSetRelaxDuration: (Boolean) -> Unit = {},
     val onSetRecommendations: (Boolean) -> Unit = {},
@@ -129,4 +139,5 @@ class MeActions(
     val onSetLyricsMainFontWeight: (Int) -> Unit = {},
     val onSetLyricsTranslationFontWeight: (Int) -> Unit = {},
     val onSetLyricsInactiveBlur: (Boolean) -> Unit = {},
+    val onSetStatusBarLyricsEnabled: (Boolean) -> Unit = {},
 )

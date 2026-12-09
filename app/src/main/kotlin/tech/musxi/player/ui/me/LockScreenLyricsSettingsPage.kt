@@ -119,7 +119,7 @@ fun LockScreenLyricsSettingsPage(
 
             SectionGroup(
                 title = "显示方式",
-                footer = "锁屏歌词页的字号跟随「我的 → 歌词 → 字号」设置，并在锁屏显示时略微放大，便于远距离阅读。",
+                footer = "锁屏歌词页的字号跟随「我的 → 歌词与锁屏 → 字号」设置，并在锁屏显示时略微放大，便于远距离阅读。",
             ) {
                 ChoiceRow(
                     label = "关闭",

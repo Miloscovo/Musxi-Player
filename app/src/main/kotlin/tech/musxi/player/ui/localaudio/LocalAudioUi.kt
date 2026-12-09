@@ -156,7 +156,7 @@ class LocalLibraryIndex(
         val ids = memberIds(folder.id)
         val cursorIndex = cursors[folder.id]?.let { ids.indexOf(it) }?.takeIf { it >= 0 }
         val subtitle = when {
-            ids.isEmpty() -> "还没有音频"
+            ids.isEmpty() -> "暂无音频"
             cursorIndex != null -> {
                 val at = progress[ids[cursorIndex]]
                 val where = when {
@@ -208,7 +208,7 @@ internal fun localErrorText(error: LocalAudioError?, busy: Boolean = false, limi
     // The backend uses one code for several ceilings (batch size, library size, links); a caller
     // that knows which one it hit passes its own words.
     LocalAudioError.LIMIT_REACHED -> when {
-        busy -> "已有任务在进行，请稍后再试"
+        busy -> "已有任务在进行，请稍后重试"
         limitText != null -> limitText
         else -> "超出数量上限，每次最多 500 个"
     }
@@ -225,7 +225,7 @@ internal fun localErrorText(error: LocalAudioError?, busy: Boolean = false, limi
     LocalAudioError.SOURCE_CHANGED -> "原文件已变化，请重新选择"
     LocalAudioError.INVALID_BACKUP -> "备份文件已损坏，或不是 Musxi 整理备份"
     LocalAudioError.UNSUPPORTED_BACKUP -> "备份版本较新，当前版本无法读取"
-    LocalAudioError.STALE_STATE -> "列表刚刚更新，请再试一次"
+    LocalAudioError.STALE_STATE -> "列表刚刚更新，请重试"
     LocalAudioError.INVALID_TARGET -> "所选位置不可用，请新建一个空文件"
 }
 

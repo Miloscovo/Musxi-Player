@@ -60,7 +60,7 @@ class PlaylistMembershipSheetTest {
         messageWarning = false,
         rows = listOf(
             row("a", "通勤路上", 85, present = false),
-            row("b", "深夜单曲循环", 42, present = false, outcome = RowOutcome("没能加入：没有修改这个歌单的权限", true)),
+            row("b", "深夜单曲循环", 42, present = false, outcome = RowOutcome("未能加入：没有修改这个歌单的权限", true)),
             row("c", "跑步 160 BPM", 121, present = true, outcome = RowOutcome("结果未确认，已按最新读取显示", false)),
             row("d", "周末", 18, present = false),
         ),
@@ -99,7 +99,7 @@ class PlaylistMembershipSheetTest {
     @Test fun partialSave() {
         show(partial)
         compose.onNodeWithTag(MembershipSaveTag).assertIsNotEnabled()
-        compose.onNodeWithText("没能加入：没有修改这个歌单的权限").assertExists()
+        compose.onNodeWithText("未能加入：没有修改这个歌单的权限").assertExists()
         capture("playlist_membership_partial")
     }
 

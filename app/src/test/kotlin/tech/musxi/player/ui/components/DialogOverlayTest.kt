@@ -209,8 +209,8 @@ class DialogOverlayTest {
         compose.onNodeWithText("周杰伦").assertIsDisplayed()
         compose.onNodeWithText("叶惠美").assertIsDisplayed()
         compose.onNodeWithText("无损").assertIsDisplayed()
-        // No format facts: no "音频格式" group and no note.
-        compose.onNodeWithText("音频格式").assertDoesNotExist()
+        // No format facts: no "音频信号链路" group and no note.
+        compose.onNodeWithText("音频信号链路").assertDoesNotExist()
     }
 
     @Test fun songInfoSheetShowsTheFormatGroupWithItsNote() {
@@ -227,7 +227,7 @@ class DialogOverlayTest {
                 )
             }
         }
-        compose.onNodeWithText("音频格式").assertIsDisplayed()
+        compose.onNodeWithText("音频信号链路").assertIsDisplayed()
         compose.onNodeWithText("FLAC · 44.1 kHz · 16 bit · 立体声").assertIsDisplayed()
         compose.onNodeWithText("应用输出").assertIsDisplayed()
         compose.onNodeWithText(tech.musxi.player.ui.player.AudioFormatNote).assertExists()

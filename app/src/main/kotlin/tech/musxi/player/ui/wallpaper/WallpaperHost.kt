@@ -426,7 +426,7 @@ internal fun rememberPrefersDark(
         val source = tech.musxi.player.ui.player.wallpaperSource(look.image.width, look.image.height, ratio, 1f, look.frame)
         if (source.isEmpty) return@remember false
         val tone = tech.musxi.player.ui.player.wallpaperTone(look.image, look.probe, source)
-        val lightBase = tech.musxi.player.ui.player.lumaOf(androidx.compose.ui.graphics.Color(0xFFFAFAFA))
+        val lightBase = tech.musxi.player.ui.player.lumaOf(androidx.compose.ui.graphics.Color(0xFFF5F5F7))
         when (kind) {
             WallpaperKind.PLAYER -> tech.musxi.player.ui.player.wallpaperPrefersDark(tone, lightBase)
             WallpaperKind.INTERFACE -> tech.musxi.player.ui.player.interfaceWallpaperPrefersDark(tone, lightBase)
@@ -435,14 +435,14 @@ internal fun rememberPrefersDark(
 
 /** One sentence per backend refusal; null when a newer action reports for itself. */
 internal fun wallpaperErrorText(error: WallpaperError): String? = when (error) {
-    WallpaperError.UNSUPPORTED_FORMAT -> "不支持这种图片格式，请换一张 JPEG、PNG 或 WebP"
-    WallpaperError.ANIMATED_IMAGE -> "不支持动图，请换一张静态图片"
-    WallpaperError.INVALID_IMAGE -> "这张图片读不出来，请换一张"
-    WallpaperError.IMAGE_TOO_LARGE -> "图片太大，请换一张"
-    WallpaperError.READ_FAILED -> "没能读取这张图片，请重新选择"
-    WallpaperError.STORAGE_FAILED -> "壁纸没能保存，请稍后重试"
+    WallpaperError.UNSUPPORTED_FORMAT -> "暂不支持该图片格式，请选择 JPEG、PNG 或 WebP 图片"
+    WallpaperError.ANIMATED_IMAGE -> "暂不支持动图，请选择静态图片"
+    WallpaperError.INVALID_IMAGE -> "无法读取该图片，请重新选择"
+    WallpaperError.IMAGE_TOO_LARGE -> "图片尺寸过大，请重新选择"
+    WallpaperError.READ_FAILED -> "未能读取该图片，请重新选择"
+    WallpaperError.STORAGE_FAILED -> "未能保存壁纸，请稍后重试"
     WallpaperError.SAVED_IMAGE_UNAVAILABLE -> "壁纸图片已不可用，请重新选择"
-    WallpaperError.NO_IMAGE -> "还没有选择图片"
+    WallpaperError.NO_IMAGE -> "尚未选择图片"
     WallpaperError.INVALID_ARGUMENT -> "取景位置无效，请重新调整"
     WallpaperError.STALE_CANDIDATE -> null
 }

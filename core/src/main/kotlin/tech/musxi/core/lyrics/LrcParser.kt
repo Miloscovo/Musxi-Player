@@ -78,11 +78,9 @@ object LrcParser {
 
             hasValidTimestamp = true
             plainLines.add(timed.text)
-            if (timed.text.isNotEmpty()) {
-                if (timedLines.size + timed.times.size > MAX_PARSED_LINES) invalidLyrics()
-                timed.times.forEach { timestamp ->
-                    timedLines.add(TimedLine(nextSequence++, timestamp, timed.text))
-                }
+            if (timedLines.size + timed.times.size > MAX_PARSED_LINES) invalidLyrics()
+            timed.times.forEach { timestamp ->
+                timedLines.add(TimedLine(nextSequence++, timestamp, timed.text))
             }
         }
 
@@ -96,9 +94,25 @@ object LrcParser {
             adjustedLines.sortWith(
                 compareBy<TimedLine> { (it.timeMs + offsetMs).coerceAtLeast(0L) }.thenBy { it.sequence }
             )
-            signedTimes = adjustedLines.map { it.timeMs + offsetMs }
+            // Retain only explicit markers for a bounded silence between sung lines.
+            val visible = ArrayList<TimedLine>(adjustedLines.size)
+            var followingText = Long.MIN_VALUE
+            val nextText = LongArray(adjustedLines.size)
+            for (i in adjustedLines.indices.reversed()) {
+                val row = adjustedLines[i]
+                nextText[i] = followingText
+                if (row.text.isNotEmpty()) followingText = row.timeMs
+            }
+            adjustedLines.forEachIndexed { i, row ->
+                val previous = visible.lastOrNull()
+                if (row.text.isNotEmpty() || (previous != null && previous.text.isNotEmpty() &&
+                        row.timeMs > previous.timeMs && nextText[i] >= row.timeMs + 4_000L)) {
+                    visible.add(row)
+                }
+            }
+            signedTimes = visible.map { it.timeMs + offsetMs }
             Collections.unmodifiableList(
-                adjustedLines.mapTo(ArrayList(adjustedLines.size)) {
+                visible.mapTo(ArrayList(visible.size)) {
                     LyricLine((it.timeMs + offsetMs).coerceAtLeast(0L), it.text)
                 }
             )

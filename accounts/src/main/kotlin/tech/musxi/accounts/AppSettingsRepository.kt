@@ -103,6 +103,9 @@ class AppSettingsRepository(
     fun setLockScreenLyricsMode(value: tech.musxi.core.settings.LockScreenLyricsMode): AppSettings =
         synchronized(commandLock) { core.setLockScreenLyricsMode(value) }
 
+    fun setStatusBarLyricsEnabled(value: Boolean): AppSettings =
+        synchronized(commandLock) { core.setStatusBarLyricsEnabled(value) }
+
     fun setLockScreenLyricsLayout(value: LockScreenLyricsLayout): AppSettings =
         synchronized(commandLock) { core.setLockScreenLyricsLayout(value) }
 

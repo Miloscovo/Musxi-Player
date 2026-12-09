@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -78,7 +78,7 @@ enum class SheetDetent(val fraction: Float) { MEDIUM(0.56f), FULL(1f) }
 internal const val SheetTag = "musxi-sheet"
 internal const val SheetDragTag = "musxi-sheet-drag"
 
-private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val SheetShape = ContinuousRoundedShape(topStart = 28.dp, topEnd = 28.dp)
 
 /** The grab handle and the strip under it that start a drag (spec section 6). */
 private val DragZone = 56.dp

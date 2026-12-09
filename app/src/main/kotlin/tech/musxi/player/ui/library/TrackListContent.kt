@@ -37,7 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import tech.musxi.player.ui.theme.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,6 +91,7 @@ import tech.musxi.player.ui.shell.rememberTitleProbe
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.Space
+import tech.musxi.player.ui.theme.isDarkSurface
 import tech.musxi.player.ui.theme.nowPlayingAccent
 import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.tabular
@@ -293,12 +295,17 @@ fun TrackListContent(
                         enter = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = Motion.Scale.FloatingButton),
                         exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = Motion.Scale.FloatingButton),
                     ) {
+                        val locateBg = if (MaterialTheme.colorScheme.background.isDarkSurface()) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+                        } else {
+                            Color.White.copy(alpha = 0.96f)
+                        }
                         Box(
                             Modifier
                                 .size(48.dp)
                                 .shadow(8.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f))
+                                .background(locateBg)
                                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
                                 .then(if (locateEnabled) Modifier.clickable(role = Role.Button) {
                                     scope.launch {
@@ -517,6 +524,8 @@ private fun Header(state: TrackListUiState, playlist: PlaylistSummary, dark: Boo
  * 40dp capsule plus one line of progress. Neutral: on this page the accent marks the playing row
  * and nothing else.
  */
+private val PlayAllButtonShape = ContinuousRoundedShape(20.dp)
+
 @Composable
 private fun ActionRow(state: TrackListUiState, onPlayAll: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -532,7 +541,7 @@ private fun ActionRow(state: TrackListUiState, onPlayAll: () -> Unit) {
             onClick = onPlayAll,
             enabled = state.items.isNotEmpty(),
             modifier = Modifier.height(40.dp),
-            shape = RoundedCornerShape(20.dp),
+            shape = PlayAllButtonShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = cs.surfaceContainerHigh,
                 contentColor = cs.onSurface,
@@ -662,7 +671,7 @@ private fun FailureBlock(onRetry: () -> Unit) {
         Modifier.fillMaxWidth().padding(top = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("网络异常，没能读取曲目", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+        Text("网络异常，未能加载歌曲", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
             "刷新一下试试，或者稍后再来",
