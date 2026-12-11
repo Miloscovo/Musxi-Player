@@ -4,7 +4,7 @@ import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../components/ui/context-menu';
 import type { useLibrary } from '../composables/useLibrary';
-import { platformNames, type DiscoveryKind, type DiscoveryResult, type MusicPlatform, type Track } from '../native/library';
+import { platformNames, type DiscoveryKind, type DiscoveryResult, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
 import SongMenuActions from './SongMenuActions';
 
 export const discoveryPlatforms = Object.keys(platformNames) as MusicPlatform[];

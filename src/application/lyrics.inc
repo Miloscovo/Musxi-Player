@@ -453,6 +453,20 @@ Json requestLyrics(const std::string& source,const std::string& id,bool retryTra
     const bool forceTranslation=translationManualId==id;translationManualId.clear();
     if(forceTranslation) {translationAttempted.erase(id);translationOutcomes.erase(id);}
     const auto generation=++lyricsGeneration;
+    if(externalTrack(id)) {
+        const auto call=hostHooks.musicSource;
+        lyricsFuture=std::async(std::launch::async,[call,source,id,generation] {
+            const auto response=call(Json{{"op","lyrics"},{"id",id}}.dump());
+            const auto text=response.code?std::string{}:Json::parse(response.json).at("text").get<std::string>();
+            const auto lyrics=musxi::lyrics::parse(text);
+            auto result=lyricsReply(source,id,std::string(musicPlatformOf(id)),"online",lyrics);
+            result["generation"]=generation;
+            translationLookup(result,"unsupported",lyrics.lines.empty()?"no_lyrics":"not_provided",false);
+            if(response.code)result["error"]=true;
+            return result;
+        });
+        return pending;
+    }
     if(id.rfind("local:",0)!=0) {
         const auto* track=findLyricsTrack(id);
         if(!track)throw std::out_of_range("歌曲信息不可用");

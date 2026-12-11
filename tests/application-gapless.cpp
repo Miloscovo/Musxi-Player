@@ -117,6 +117,40 @@ int main() try {
     const auto unfinished=gaplessCacheDir()/L"interrupted.mp3";
     {std::ofstream stream(unfinished);stream<<"partial download";}
     collectStoppedPreparations();require(!fs::exists(unfinished),"stopped service left an unclaimed partial cache");
+    const std::string platform="ext:org.example.synthetic:00000000000000000000000000000000";
+    const auto externalId=platform+":61";
+    const auto externalFile=directory/L"external.audio";
+    {std::ofstream stream(externalFile);stream<<"host-owned fixture";}
+    cloudConnected=cloudInitialized=false;
+    hostHooks.musicSource=+[](const std::string& params)->musxi::LibraryReply {
+        const auto request=Json::parse(params);
+        const auto op=request.at("op").get<std::string>();
+        const auto identity="ext:org.example.synthetic:00000000000000000000000000000000:61";
+        const auto track=Json{{"id",identity},{"name","Synthetic"}};
+        if(op=="search")return {0,{},Json{{"tracks",Json::array({track})},{"keywords","tone"},{"page",1}}.dump()};
+        const auto path=fs::temp_directory_path()/L"musxi-application-gapless"/L"external.audio";
+        if(op=="audio" && request.at("id")==identity)return {0,{},Json{{"path",path.u8string()},{"track",track}}.dump()};
+        return {503,"Unexpected external operation",{}};
+    };
+    const auto drain=[&]{
+        const auto start=GetTickCount64();
+        do {cloudTick();Sleep(1);} while((cloudBusy() || !libraryNextPlay.is_null()) && GetTickCount64()-start<3000);
+        require(!cloudBusy(),"music source request did not finish");
+    };
+    require(!musxi::applicationLibrary("library.search",R"({"extensionId":"org.example.synthetic","keywords":"tone","page":1})").code,
+        "external search required a built-in account");
+    drain();
+    require(searchTracks.size()==1 && searchTracks[0].at("id")==externalId,"external search did not reach results");
+    require(!musxi::applicationLibrary("library.play",Json{{"source","search"},{"id",externalId}}.dump()).code,
+        "external playback required a built-in account");
+    drain();
+    require(audioTrackId==externalId,"external playback did not update the current track");
+    require(fs::path(output->current)==externalFile,"external cache did not reach the audio backend");
+    hostHooks.takeMusicSourceInvalidations=+[]{return std::vector<std::string>{"org.example.synthetic"};};
+    drain();
+    collectAudioCaches();
+    require(!opened && cloudQueue.empty() && !fs::exists(externalFile),"revocation retained playback, queue or cache");
+    hostHooks={};
     fs::remove(file);fs::remove(directory);audioBackendStorage().reset();
     std::cout<<"PASS application gapless preparation, boundary identity, loop, cancellation, random fallback and cloud handoff\n";
     return 0;

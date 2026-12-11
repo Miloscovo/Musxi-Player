@@ -1,9 +1,24 @@
 #include <winsock2.h>
 #include "../src/cef/extension_worker.hpp"
 #include "../src/cef/extension_storage.hpp"
+#include "../src/cef/extension_registry.hpp"
+#ifdef MUSXI_ENABLE_FFMPEG
+#include "../src/cef/extension_audio_cache.hpp"
+#endif
+#include <future>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <thread>
+
+namespace musxi::cef_adapter {
+namespace { nlohmann::json fixtureMusicSources=nlohmann::json::array(); }
+nlohmann::json installedMusicSources(bool) {return fixtureMusicSources;}
+musxi::LibraryReply accessWallpaperExtension(std::optional<bool>,ExtensionState& state) {
+    state={0, {{"source","official"}}};
+    return {0,{},{}};
+}
+}
 
 namespace {
 using namespace musxi::cef_adapter;
@@ -120,6 +135,90 @@ void brokerPolicy(const ExtensionCredentials& store){
     rejected([&]{policy.request("check",ExtensionClock::now());},"extension_http_timeout");
 }
 
+void publicBrokerPolicy(const ExtensionCredentials& store) {
+    const ExtensionScope binding{scope.extensionId,scope.connectionId,"api.example.test"};
+    store.store(binding,std::span(reinterpret_cast<const unsigned char*>(secret.data()),secret.size()));
+    unsigned hops=0;
+    ExtensionBroker::Policy rules{
+        {"search",{L"https://api.example.test/search",{L"files.example.test"},{"tracks","echo"},true,
+            {"cursor"},{},true,true}},
+        {"private",{L"https://private.example.test/search",{},{"tracks"},false,{"cursor"},{},true,true}}
+    };
+    const ExtensionBroker broker(binding,store,std::move(rules),[&](const auto& target,auto bearer,auto){
+        ++hops;
+        check(target.address==L"1.1.1.1","extended broker passed a pinned address");
+        if(target.host==L"api.example.test"){
+            check(target.path==L"/search?cursor=a%26b%3Dc%2F%2B","only encoded cursor values reach endpoint");
+            check(std::string(bearer.begin(),bearer.end())==secret,"scoped token missing");
+            return ExtensionHttpResponse{302,L"https://files.example.test/result",{}};
+        }
+        check(bearer.empty(),"credential crossed API hosts");
+        return ExtensionHttpResponse{200,{},Json{{"tracks",Json::array({Json{{"id","fixture"}}})},
+            {"echo",{{"secret",secret}}},{"other","excluded"}}.dump()};
+    },[](const auto& host,auto){
+        return host==L"private.example.test"?std::vector<std::wstring>{L"1.1.1.1",L"127.0.0.1"}:
+            std::vector<std::wstring>{L"1.1.1.1"};
+    });
+    const auto deadline=ExtensionClock::now()+3s;
+    rejected([&]{broker.request("private",deadline);},"extension_http_denied");
+    rejected([&]{broker.request("search",{{"query",{{"unexpected","value"}}}},deadline);},"extension_http_denied");
+    check(hops==0,"unapproved address or argument reached transport");
+    check(broker.request("search",{{"query",{{"cursor","a&b=c/+"}}}},deadline)==
+        Json{{"tracks",Json::array({Json{{"id","fixture"}}})}} && hops==2,"structured response filtered");
+    store.erase(binding);
+    store.erase(binding);
+    rejected([&]{store.load(binding);},"extension_storage_unavailable");
+    check(readSecret(store,scope)==secret,"credential removal preserves unrelated scopes");
+
+    const std::vector<std::wstring> audioHosts{L"audio.example.test",L"files.example.test"};
+    const ExtensionBroker audio(scope,store,{},[&](const auto& target,auto bearer,auto){
+        check(bearer.empty(),"audio request received credentials");
+        if(target.host==audioHosts.front()){
+            check(target.referer==L"https://audio.example.test/list" && target.userAgent==L"Fixture","safe audio headers missing");
+            return ExtensionHttpResponse{302,L"https://files.example.test/media",{}};
+        }
+        check(target.referer.empty() && target.userAgent.empty(),"redirect copied audio headers across hosts");
+        return ExtensionHttpResponse{200,{},"synthetic audio bytes"};
+    });
+    std::string bytes;
+    const auto sink=[&](std::span<const char> chunk){bytes.append(chunk.data(),chunk.size());};
+    rejected([&]{audio.downloadAudio(L"file:///host.dat",Json::object(),audioHosts,sink,deadline);},"extension_http_denied");
+    rejected([&]{audio.downloadAudio(L"https://audio.example.test/media",{{"Authorization","not allowed"}},
+        audioHosts,sink,deadline);},"extension_http_denied");
+    audio.downloadAudio(L"https://audio.example.test/media",{{"Referer","https://audio.example.test/list"},{"User-Agent","Fixture"}},
+        audioHosts,sink,deadline);
+    check(bytes=="synthetic audio bytes","download returned wrong bytes");
+}
+
+#ifdef MUSXI_ENABLE_FFMPEG
+void audioCachePolicy(const ExtensionCredentials& store) {
+    std::string wav="RIFF";
+    const auto appendLE=[&](unsigned n,unsigned bytes){
+        for(unsigned i=0;i<bytes;i++)wav.push_back(static_cast<char>(n>>(8*i)));
+    };
+    constexpr unsigned samples=2400;
+    appendLE(samples*2+36,4);wav+="WAVEfmt ";
+    appendLE(16,4);appendLE(1,2);appendLE(1,2);appendLE(48000,4);
+    appendLE(96000,4);appendLE(2,2);appendLE(16,2);wav+="data";appendLE(samples*2,4);
+    wav.append(samples*2,'\0');
+    const ExtensionBroker broker(scope,store,{},[&](const auto& target,auto,auto){
+        return ExtensionHttpResponse{200,{},target.path==L"/fixture"?wav:"#EXTM3U\nfile:///secret.wav\n"};
+    });
+    const std::vector<std::wstring> hosts{L"audio.example.test"};
+    std::atomic_bool cancelled=false;
+    const auto cache=cacheExtensionAudio(store.profile(),broker,L"https://audio.example.test/fixture",Json::object(),hosts,cancelled);
+    check(cache.extension()==L".audio" && fs::file_size(cache)==wav.size(),"verified audio cache was not published");
+    bool invalid=false;
+    try{cacheExtensionAudio(store.profile(),broker,L"https://audio.example.test/playlist",Json::object(),hosts,cancelled);}
+    catch(const std::exception&){invalid=true;}
+    check(invalid,"playlist accepted as audio");
+    check(std::distance(fs::directory_iterator(cache.parent_path()),fs::directory_iterator{})==1,"partial audio was retained");
+    cancelled=true;
+    rejected([&]{cacheExtensionAudio(store.profile(),broker,L"https://audio.example.test/fixture",Json::object(),hosts,cancelled);},
+        "extension_audio_cancelled");
+}
+#endif
+
 void worker(const fs::path& profile,std::span<const unsigned char> image,const ExtensionCredentials& store,
     const fs::path& marker,const fs::path& ciphertext) {
     const auto broker=std::make_shared<ExtensionBroker>(scope,store,
@@ -168,6 +267,61 @@ void worker(const fs::path& profile,std::span<const unsigned char> image,const E
     rejected([&]{session.request("broker",{{"operation","slow"}},120ms);},"extension_worker_timeout");
     check(!session.running(),"broker deadline left worker running");
 }
+
+void registry(const fs::path& profile,std::span<const unsigned char> image) {
+    const std::string approval(64,'a');
+    const Json source={{"id",scope.extensionId},{"name","Fixture"},{"version","1.0.0"},
+        {"source","unverified"},{"permissions",Json::array()},{"approval",approval}};
+    fixtureMusicSources=Json::array({source});
+    initExtensionRegistry(profile);
+    const auto snapshot=[] {
+        const auto reply=extensionsCommand("extensions.list","{}");
+        check(reply.code==0,"registry snapshot");
+        return Json::parse(reply.json);
+    };
+    const auto toggle=[&](bool enabled,const std::string& consent={}) {
+        Json data={{"id",scope.extensionId},{"enabled",enabled}};
+        if(!consent.empty())data["approval"]=consent;
+        return extensionsCommand("extensions.setEnabled",data.dump()).code;
+    };
+    const auto retry=[&]{
+        return extensionsCommand("extensions.retry",Json{{"id",scope.extensionId}}.dump()).code;
+    };
+    const auto initial=snapshot();
+    check(initial.at("extensions").back().at("state")=="disabled","import remains disabled");
+    check(toggle(true)==409 && toggle(true,std::string(64,'b'))==409,"activation requires current consent");
+    check(toggle(true,approval)==0,"enable current version");
+    check(snapshot().at("revision")>initial.at("revision"),"unified revision advances");
+    auto session=std::make_shared<ExtensionWorker>(profile,scope,image);
+    check(bindMusicSourceWorker(scope.extensionId,approval,session),"attach approved worker");
+    check(retry()==409,"healthy worker has no retry action");
+    for(int i=0;i<3;i++)rejected([&]{session->request("crash",{},2s);},"extension_worker_io");
+    check(snapshot().at("extensions").back().at("state")=="failed","circuit in registry snapshot");
+    check(retry()==0 && snapshot().at("extensions").back().at("state")=="idle","registry resets circuit");
+    session->request("info",{},2s);
+    check(snapshot().at("extensions").back().at("state")=="running","registry reports running session");
+
+    auto pending=std::async(std::launch::async,[&]{
+        rejected([&]{session->request("slow",{},4s);},"extension_worker_stopped");
+    });
+    const auto started=ExtensionClock::now();
+    std::this_thread::sleep_for(100ms);
+    check(toggle(false)==0,"disable approved source");
+    check(pending.wait_for(1s)==std::future_status::ready,"disable cancels in-flight worker immediately");
+    pending.get();
+    check(ExtensionClock::now()-started<2s && !session->running(),"disabled session stopped");
+    check(toggle(true,approval)==0,"authorize installed version again");
+    session=std::make_shared<ExtensionWorker>(profile,scope,image);
+    check(bindMusicSourceWorker(scope.extensionId,approval,session),"bind after reauthorization");
+    fixtureMusicSources[0]["approval"]=std::string(64,'c');
+    reconcileMusicSourceWorkers();
+    check(snapshot().at("extensions").back().at("state")=="disabled","a changed activation cannot inherit consent");
+    rejected([&]{session->request("info",{},1s);},"extension_worker_stopped");
+    fixtureMusicSources.clear();
+    reconcileMusicSourceWorkers();
+    check(snapshot().at("extensions").size()==4,"remove external contribution only");
+    shutdownExtensionRegistry();
+}
 }
 
 int wmain(int argc,wchar_t** argv){
@@ -190,8 +344,16 @@ int wmain(int argc,wchar_t** argv){
         credentials(store,root,ciphertext);
         stage="verify broker policy";
         brokerPolicy(store);
+        stage="verify parameterized broker policy";
+        publicBrokerPolicy(store);
+#ifdef MUSXI_ENABLE_FFMPEG
+        stage="verify extension audio cache";
+        audioCachePolicy(store);
+#endif
         stage="verify worker runtime";
         worker(profile.path,image,store,marker,ciphertext);
+        stage="verify registered worker lifecycle";
+        registry(profile.path,image);
         std::cout<<"Persistent LPAC, DPAPI scope and HTTPS broker policy passed.\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<stage<<": "<<e.what()<<'\n';return 1;}

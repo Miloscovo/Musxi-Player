@@ -1,5 +1,5 @@
 import CardGridSkeleton from '../components/CardGridSkeleton';
-import { platformNames, type LibraryState, type Track } from '../native/library';
+import { musicPlatformName, type LibraryState, type Track } from '../native/library';
 import { canOpenPlaylist } from '../lib/playlistLoadingCounts';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
@@ -36,7 +36,7 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
         return <Button variant="ghost" key={list.id} className="playlist" disabled={busy || !canOpen}
           title={canOpen ? undefined : '账号验证或歌单同步完成后可打开'} onClick={() => open(list.id)}>
           <CoverImage url={list.cover} animateLoading/>
-          <div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${platformNames[list.platform]}`}</span></div>
+          <div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
         </Button>;
       })}
     </div>

@@ -1,6 +1,8 @@
 import { AccountDialog, PlatformIcon } from '../components/AccountDialog';
-import { platformNames, type MusicPlatform } from '../native/library';
+import { isBuiltinMusicPlatform, musicPlatformName, platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import { isDemoMode } from '../demo/context.ts';
+import { native } from '../native/client';
+import { isMusicSource, type MusicSourceEntry } from '../native/extensions';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -63,6 +65,20 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   const playlistRows = state?.tracks || [];
   const [searchRows, setSearchRows] = useState<Track[]>([]);
   const [view, setView] = useState<'library' | 'search' | 'settings' | 'recent' | 'extensions'>('library');
+  const [musicSources, setMusicSources] = useState<MusicSourceEntry[]>([]);
+  const [searchSource, setSearchSource] = useState('');
+  const submittedSource = useRef('');
+  useEffect(() => {
+    if (view !== 'search' && view !== 'library') return;
+    const controller = new AbortController();
+    void native.extensions.list({ signal: controller.signal }).then(snapshot => {
+      if (controller.signal.aborted) return;
+      const enabled = snapshot.extensions.filter(isMusicSource).filter(source => source.enabled);
+      setMusicSources(enabled);
+      setSearchSource(previous => enabled.some(source => source.id === previous) ? previous : '');
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [view]);
   const [extensionHeaderActions, setExtensionHeaderActions] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState(''); const [showTracks, setShowTracks] = useState(false);
   const [requestedPlaylist, setRequestedPlaylist] = useState('');
@@ -74,7 +90,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     state?.accounts?.some(account => account.platform === platform && account.connected)) || 'kugou';
   const discoveryDetail = view === 'library' && showTracks ? discoveryPlaylist : null;
   const discoveryHome = view === 'search' && !showTracks;
-  const guestPlatform = discoveryDetail?.platform && !state?.accounts?.some(account =>
+  const guestPlatform = isBuiltinMusicPlatform(discoveryDetail?.platform) && !state?.accounts?.some(account =>
     account.platform === discoveryDetail.platform && account.connected) ? discoveryDetail.platform : undefined;
   const [requestedSearch, setRequestedSearch] = useState('');
   const searchOperationBefore = useRef('');
@@ -259,7 +275,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
       try { await lib.loadNextPage(); } finally { loadingMore.current = false; }
     } else if (view === 'search' && state.searchMore && state.keywords) {
       loadingMore.current = true;
-      try { await lib.search(state.keywords, state.searchPage + 1); } finally { loadingMore.current = false; }
+      try { await lib.search(state.keywords, state.searchPage + 1, submittedSource.current); } finally { loadingMore.current = false; }
     }
   }
   function checkLoadMore() {
@@ -302,7 +318,8 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     if (!query.trim() || view === 'recent' || (view === 'library' && showTracks)) return;
     searchOperationBefore.current = state?.operation.id || '';
     setRequestedSearch(query.trim());
-    navigate(() => { setSearchRows([]); setView('search'); setShowTracks(true); }); await lib.search(query);
+    submittedSource.current = searchSource;
+    navigate(() => { setSearchRows([]); setView('search'); setShowTracks(true); }); await lib.search(query, 1, searchSource);
   }
   async function menu(id: string) { setMenuId(id); await lib.menu(id); }
 
@@ -344,7 +361,9 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
       </div><div className="header-actions" ref={view === 'extensions' ? setExtensionHeaderActions : undefined}>
         {view === 'recent' && <Button variant="ghost" className="playlist-play-button" disabled={pending || !state?.recent?.length} onClick={()=>void lib.recentClear()}>清空记录</Button>}
         {view === 'library' && showTracks && <Button variant="ghost" className="playlist-play-button" aria-label="播放歌单" title="播放歌单"
-          disabled={busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete || !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform) || (!!discoveryDetail && state?.playlistId !== discoveryDetail.id)} onClick={() => {
+          disabled={busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete || !state?.trackCount ||
+            (!isLocal && !state?.connected && !guestPlatform && !state?.playlistId.startsWith('ext:')) ||
+            (!!discoveryDetail && state?.playlistId !== discoveryDetail.id)} onClick={() => {
             if (guestPlatform) signIn(guestPlatform);
             else if (state) void lib.playPlaylist(state.playlistId);
           }}>
@@ -352,6 +371,11 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
         </Button>}
         {isLocal && showTracks && <Button variant="ghost" className="playlist-play-button" disabled={busy} aria-live="polite" onClick={() => { if(state) { setRescanning(true); void lib.rescanLocal(state.playlistId); } }}>{rescanning && busy ? '扫描中…' : '重新扫描'}</Button>}
         {(view === 'recent' || view === 'search' || showTracks) && <form className="collection-search" onSubmit={event => { event.preventDefault(); void searchSongs(); }}>
+          {view === 'search' && musicSources.length > 0 && <select aria-label="搜索音源" value={searchSource}
+            onChange={event => setSearchSource(event.currentTarget.value)}>
+            <option value="">内置音源</option>
+            {musicSources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
+          </select>}
           <Button variant="unstyled" type="submit" disabled={busy || !(view !== 'search' ? playlistQuery : query).trim()} aria-label="搜索"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" fill="none" stroke="currentColor" strokeWidth="2"/><path d="m16 16 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></Button>
           <input value={view !== 'search' ? playlistQuery : query} onChange={event => {
             if (view !== 'search') { resetScroll(); setPlaylistQuery(event.currentTarget.value); }
@@ -398,7 +422,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
           <CoverImage url=""/><div className="playlist-info"><strong>本地歌曲整合</strong>{state?.playlistId === 'musxi:local' && <span>{state.trackCount} 首</span>}</div>
         </Button>
         {state?.localPlaylists?.map(list => <Button key={list.id} variant="ghost" className="playlist" disabled={busy} onClick={() => void open(list.id)}>
-          <CoverImage url={list.cover}/><div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${platformNames[list.platform]}`}</span></div>
+          <CoverImage url={list.cover}/><div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
         </Button>)}
         <TooltipProvider delayDuration={300}>
         <Tooltip><TooltipTrigger asChild>
@@ -433,8 +457,10 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
         wallpaper={wallpaper} wallpaperEnabled={wallpaperEnabled} onWallpaperEnabled={onWallpaperEnabled} playerTransparent={playerTransparent} onPlayerTransparent={onPlayerTransparent} liquidGlass={liquidGlass} onLiquidGlass={onLiquidGlass}
         dynamicWallpaperEnabled={dynamicWallpaper.settings.enabled} onDynamicWallpaper={() => navigate(() => {resetScroll();setView('extensions');setShowTracks(false);dynamicWallpaper.setManager(dynamicWallpaper.settings.enabled);})}/> : view === 'library' && !showTracks ? <>
         {!isLocal && <>
+          {musicSources.map(source => <Button key={source.id} variant="secondary" disabled={busy}
+            onClick={() => void lib.sourceCollections(source.id)}>加载 {source.name} 的歌单</Button>)}
           <LibraryPlaylistGrid state={state} visiblePlaylists={visiblePlaylists} created={librarySection === 'created'}
-            busy={busy} signedOut={signedOut} playlistsLoading={playlistsLoading} skeletonCount={skeletonCount}
+            busy={busy} signedOut={signedOut && !visiblePlaylists.some(list => list.id.startsWith('ext:'))} playlistsLoading={playlistsLoading} skeletonCount={skeletonCount}
             open={open} signIn={() => { setAccountPlatform(null); setAccount(true); }}/>
         </>}
       </> : discoveryHome ? <DiscoveryView platform={discoveryPlatform} library={lib} open={list => void openDiscovery(list)} signIn={signIn} menuId={menuId} menu={menu}

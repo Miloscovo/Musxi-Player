@@ -210,20 +210,84 @@ class ExtensionPackagesTest(unittest.TestCase):
                 download_release(Path("unused"))
             build.return_value.open.assert_called_once()
 
-    def archive(self, root, version="1.0.0", extra=None, digest=None):
+    def archive(self, root, version="1.0.0", extra=None, digest=None, point=None):
         file = root / "extension.zip"
         payload = b"fixture"
+        entry = point["entry"] if point else "data.txt"
         with zipfile.ZipFile(file, "w") as archive:
             archive.writestr("manifest.json", json.dumps({
                 "schemaVersion": 1, "id": "org.example.fixture", "name": "Fixture", "version": version,
-                "minHostVersion": "0.5.0", "permissions": [], "points": [],
-                "files": [{"path": "data.txt", "size": len(payload),
+                "minHostVersion": "0.5.0", "permissions": [], "points": [point] if point else [],
+                "files": [{"path": entry, "size": len(payload),
                            "sha256": digest or hashlib.sha256(payload).hexdigest()}],
             }))
-            archive.writestr("data.txt", payload)
+            archive.writestr(entry, payload)
             if extra:
                 archive.writestr(extra, payload)
         return file
+
+    def test_music_source_registration_identity_changes_after_rollback_and_reinstall(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(root / "packages", "0.7.1")
+            point = {"type": "MusicSourceProvider", "version": 1, "entry": "provider.exe", "runtime": "win32-x64",
+                     "capabilities": ["search", "listCollections", "listTracks", "resolveAudio"],
+                     "network": {"apiHosts": ["api.example.test"], "audioHosts": ["audio.example.test"]}}
+            preview = store.prepare(self.archive(root, point=point))
+            self.assertEqual(store.music_sources(), [])
+            store.install(preview["ticket"])
+            first, = store.music_sources()
+            self.assertEqual(first["apiHosts"], ["api.example.test"])
+            self.assertEqual(first["source"], "unverified")
+            self.assertEqual(Store(store.root, "0.7.1").music_sources(), [first])
+            runtime = store.music_source_runtime(first["id"], first["approval"])
+            self.assertEqual(runtime["entry"], "provider.exe")
+            self.assertEqual(runtime["sha256"], hashlib.sha256(b"fixture").hexdigest())
+            path = store.versions / runtime["key"] / runtime["entry"]
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(PackageError, "digest_mismatch"):
+                store.music_source_runtime(first["id"], first["approval"])
+            path.write_bytes(b"fixture")
+            store.install(store.prepare(self.archive(root, "2.0.0", point=point))["ticket"])
+            self.assertNotEqual(store.music_sources()[0]["approval"], first["approval"])
+            store.change("rollback", first["id"])
+            restored, = store.music_sources()
+            self.assertEqual(restored["version"], first["version"])
+            self.assertNotEqual(restored["approval"], first["approval"])
+            with self.assertRaisesRegex(PackageError, "music_source_changed"):
+                store.music_source_runtime(first["id"], first["approval"])
+            store.change("remove", first["id"])
+            self.assertEqual(store.music_sources(), [])
+            store.install(store.prepare(self.archive(root, point=point))["ticket"])
+            self.assertNotEqual(store.music_sources()[0]["approval"], first["approval"])
+            installed = store.versions / store.active[first["id"]]["active"]["key"]
+            (installed / "manifest.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(store.music_sources(), [])
+
+            for invalid in ({"network": {"apiHosts": ["*.example.test"]}}, {"capabilities": ["search"]},
+                            {"runtime": "exe"}):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(PackageError, "invalid_music_source"):
+                    store.prepare(self.archive(root, point=point | invalid))
+
+    @unittest.skipUnless(os.name == "nt", "uses Windows CNG")
+    def test_music_source_publisher_is_independent_of_package_trust(self):
+        with tempfile.TemporaryDirectory() as temp, official_fixture_signer() as (public_key, sign):
+            root = Path(temp)
+            point = {"type": "MusicSourceProvider", "version": 1, "entry": "provider.exe", "runtime": "win32-x64",
+                     "capabilities": ["search", "listCollections", "listTracks", "resolveAudio"]}
+            archive = self.archive(root, point=point)
+            with zipfile.ZipFile(archive, "a") as package:
+                package.writestr("manifest.sig", sign(package.read("manifest.json")))
+            trusted = [{"publicKey": public_key, "name": "Fixture signer"}]
+            store = Store(root / "packages", "0.7.1", trusted)
+            store.install(store.prepare(archive)["ticket"])
+            self.assertEqual(store.snapshot()[0]["package"]["source"], "verified")
+            unverified, = store.music_sources()
+            self.assertEqual(unverified["source"], "unverified")
+            verified, = Store(store.root, "0.7.1", music_publishers=trusted).music_sources()
+            self.assertEqual(verified["source"], "verified")
+            self.assertEqual(verified["publisher"], "Fixture signer")
+            self.assertNotEqual(unverified["approval"], verified["approval"])
 
     def test_install_restart_upgrade_rollback_and_remove(self):
         with tempfile.TemporaryDirectory() as temp:

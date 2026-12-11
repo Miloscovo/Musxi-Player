@@ -149,7 +149,7 @@ struct FfmpegDecoder::Impl {
         info.output=output;
         if(outputLayout.order==AV_CHANNEL_ORDER_NATIVE)info.output.channelMask=outputLayout.u.mask;
     }
-    void initialize(const std::wstring& localPath,PcmFormat output) {
+    void initialize(const std::wstring& localPath,PcmFormat output,bool extensionAudio=false) {
         checkCancelled();
         path=localPath;
         {std::ifstream marker(std::filesystem::path(path+L".download"));
@@ -176,7 +176,10 @@ struct FfmpegDecoder::Impl {
         format->interrupt_callback={interrupted,this};
         if(downloadSize>0) {format->probesize=65536;format->max_analyze_duration=300000;}
         // A2 accepts only local audio containers, not playlists or external URLs.
-        check(av_opt_set(format,"format_whitelist","wav,mp3,flac,mov,aac,ogg,asf,dsf",0),"Demuxer policy");
+        if(extensionAudio)format->io_open=[](AVFormatContext*,AVIOContext**,const char*,int,AVDictionary**){
+            return AVERROR(EACCES);
+        };
+        check(av_opt_set(format,"format_whitelist",extensionAudio?"wav,mp3,flac,mov,aac,ogg":"wav,mp3,flac,mov,aac,ogg,asf,dsf",0),"Demuxer policy");
         check(av_opt_set(format,"protocol_whitelist","file",0),"Protocol policy");
         check(avformat_open_input(&format,nullptr,nullptr,nullptr),"Probe audio");
         info.dsd=std::strcmp(format->iformat->name,"dsf")==0;
@@ -295,6 +298,15 @@ FfmpegDecoder::~FfmpegDecoder()=default;
 void FfmpegDecoder::close() noexcept {impl_.reset();}
 void FfmpegDecoder::open(const std::wstring& path,PcmFormat output) {
     close();auto next=std::make_unique<Impl>();next->cancelled=cancelled_;next->initialize(path,output);impl_=std::move(next);
+}
+void FfmpegDecoder::verifyExtensionAudio(const std::wstring& path) {
+    close();
+    auto next=std::make_unique<Impl>();
+    next->cancelled=cancelled_;
+    next->initialize(path,{},true);
+    impl_=std::move(next);
+    if(read(1).samples.empty())fail("No playable audio",AVERROR_INVALIDDATA);
+    close();
 }
 std::string FfmpegDecoder::embeddedLyrics(const std::wstring& path,const std::atomic_bool* cancelled) {
     Impl s;s.cancelled=cancelled;s.initialize(path,{});

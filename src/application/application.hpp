@@ -5,6 +5,7 @@ namespace musxi::updates { class Fixture; }
 namespace musxi {
 // C++17 boundary: ownership stays in the application; no CEF types exposed.
 int runApplication(void* instance);
+struct LibraryReply;
 // Host integration runs on the Application thread.
 // Install before runApplication; the host owns callback lifetime.
 struct HostHooks {
@@ -14,6 +15,9 @@ struct HostHooks {
     bool connectCloud=true; // Disable network startup for host smoke tests only.
     bool testProfile=false; // Existing independent test installation only.
     std::shared_ptr<updates::Fixture> updateFixture; // Validated dev-only fixture, owned across shutdown.
+    LibraryReply (*musicSource)(const std::string&)=nullptr; // Background, host-owned RPC.
+    std::vector<std::string> (*takeMusicSourceInvalidations)()=nullptr;
+    void (*stopMusicSources)()=nullptr;
 };
 void setHostHooks(HostHooks hooks);
 // Application-thread only; returns a copy, never a borrowed backend object.

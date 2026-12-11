@@ -8,21 +8,31 @@ Json playbackTrack(const Json& row,bool source=false) {
         if(value.size()>4096)throw std::runtime_error("Invalid playback metadata");
         result[key]=value;
     }
-    if(result["id"].get<std::string>().empty())throw std::runtime_error("Missing playback ID");
+    const auto id=result["id"].get<std::string>();
+    const auto platform=musicPlatformOf(id);
+    if(id.empty() || platform.empty())throw std::runtime_error("Invalid playback ID");
+    const bool external=platform.substr(0,4)=="ext:";
+    if(external){
+        result["platform"]=platform;
+        const auto label=row.value("platformLabel",std::string{});
+        if(label.size()>400)throw std::runtime_error("Invalid music source label");
+        if(!label.empty())result["platformLabel"]=label;
+    }
     const auto duration=row.value("duration",0.0);
     if(!std::isfinite(duration) || duration<0 || duration>UINT32_MAX)throw std::runtime_error("Invalid duration");
     result["duration"]=duration;
-    if(row.contains("sources")) {
+    if(row.contains("sources") && !external) {
         if(source || !row["sources"].is_array() || row["sources"].size()>3)throw std::runtime_error("Invalid playback sources");
         result["sources"]=Json::array();
         for(const auto& candidate:row["sources"])result["sources"].push_back(playbackTrack(candidate,true));
     }
-    if(!source && result["id"].get<std::string>().rfind("local:",0)!=0) {
-        const auto platformOf=[](const std::string& id){return id.rfind("netease:",0)==0?"netease":id.rfind("qq:",0)==0?"qq":"kugou";};
-        std::set<std::string> platforms{platformOf(result["id"].get<std::string>())};
-        for(const auto& candidate:result.value("sources",Json::array()))platforms.insert(platformOf(candidate.at("id").get<std::string>()));
+    if(!source && external) result["platforms"]=Json::array({platform});
+    else if(!source && platform!="local") {
+        std::set<std::string> platforms{std::string(platform)};
+        for(const auto& candidate:result.value("sources",Json::array()))
+            platforms.emplace(musicPlatformOf(candidate.at("id").get_ref<const std::string&>()));
         result["platforms"]=Json::array();
-        for(const auto* platform:{"netease","kugou","qq"})if(platforms.count(platform))result["platforms"].push_back(platform);
+        for(const auto* builtin:{"netease","kugou","qq"})if(platforms.count(builtin))result["platforms"].push_back(builtin);
     }
     return result;
 }
@@ -39,7 +49,9 @@ fs::path playbackCachePath(const fs::path& profile,const std::string& relative) 
 bool sameRecentTrack(const Json& a,const Json& b) {
     const auto id=a.value("id","");
     if(id==b.value("id",""))return true;
-    if(id.rfind("local:",0)==0 || b.value("id","").rfind("local:",0)==0 || a.value("name","").empty())return false;
+    const auto other=b.value("id","");
+    if(id.rfind("local:",0)==0 || other.rfind("local:",0)==0 || id.rfind("ext:",0)==0 || other.rfind("ext:",0)==0
+        || a.value("name","").empty())return false;
     for(const auto* field:{"name","artist","album"}) {
         const auto trim=[](const std::string& value) {
             auto text=cloud::toWide(value);
@@ -55,13 +67,14 @@ bool sameRecentTrack(const Json& a,const Json& b) {
 void prependRecentTrack(Json& recent,const Json& row) {
     auto track=playbackTrack(row);
     const auto id=track.at("id").get<std::string>();
-    track["platform"]=id.rfind("local:",0)==0?"":id.rfind("netease:",0)==0?"netease":id.rfind("qq:",0)==0?"qq":"kugou";
-    for(const auto& item:recent)if(sameRecentTrack(track,item) && id.rfind("local:",0)!=0) {
+    const auto trackPlatform=musicPlatformOf(id);
+    track["platform"]=trackPlatform=="local"?std::string_view{}:trackPlatform;
+    for(const auto& item:recent)if(sameRecentTrack(track,item) && trackPlatform!="local" && id.rfind("ext:",0)!=0) {
         Json sources=Json::array();std::set<std::string> platforms;
         const auto add=[&](const Json& candidate) {
             const auto sourceId=candidate.value("id","");
-            const std::string platform=sourceId.rfind("netease:",0)==0?"netease":sourceId.rfind("qq:",0)==0?"qq":"kugou";
-            if(platforms.insert(platform).second){auto source=candidate;source.erase("sources");sources.push_back(playbackTrack(source,true));}
+            const auto platform=musicPlatformOf(sourceId);
+            if(platforms.emplace(platform).second){auto source=candidate;source.erase("sources");sources.push_back(playbackTrack(source,true));}
         };
         add(track);for(const auto& source:track.value("sources",Json::array()))add(source);
         add(item);for(const auto& source:item.value("sources",Json::array()))add(source);
@@ -87,7 +100,8 @@ bool savePlaybackHistory(const fs::path& file) {
         Json current=nullptr;std::string cache;
         if(audio.opened && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
             current=playbackTrack(currentPlaybackTrack);
-            if(!cloudTempPath.empty() && !fs::exists(cloudTempPath+L".download") && !fs::exists(cloudTempPath+L".failed")) {
+            if(audioTrackId.rfind("ext:",0)!=0 && !cloudTempPath.empty() &&
+                !fs::exists(cloudTempPath+L".download") && !fs::exists(cloudTempPath+L".failed")) {
                 cache=fs::relative(fs::path(cloudTempPath),file.parent_path()).u8string();
                 (void)playbackCachePath(file.parent_path(),cache);
             }
@@ -136,6 +150,7 @@ bool restorePlaybackHistory(const fs::path& file) {
         cloudCurrent=-1;audioBackend().setVolume(volume);
         if(current.is_null())return true;
         cloudNowTitle=cloud::toWide(current.value("name",""));cloudNowArtist=cloud::toWide(current.value("artist",""));cloudNowCover=current.value("cover","");
+        if(current.value("id","").rfind("ext:",0)==0)return true;
         if(path.empty() || !fs::is_regular_file(path) || fs::exists(path.wstring()+L".download") || fs::exists(path.wstring()+L".failed")) {notice(L"上次播放的音频已丢失或未完成下载，请从播放列表重新播放");return true;}
         localActive=localIndex>=0;localCurrent=localIndex;
         audioTrackId=current.at("id").get<std::string>();

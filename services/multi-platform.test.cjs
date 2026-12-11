@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {MultiPlatform}=require('./multi-platform.cjs');
+const {MultiPlatform,platformOf}=require('./multi-platform.cjs');
 const {providers,platforms,createAdapter}=require('./music-providers.cjs');
 const bridge=require('./bridge.cjs');
 const {NeteaseAdapter}=require('./netease.cjs');
@@ -26,6 +26,20 @@ test('built-in provider IDs map to the intended adapters with independent instan
 });
 
 function fixture(){const calls=[];const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(r){calls.push([platform,r]);if(r.op==='init')return {connected:!!r.session,profile:{name:platform},session:r.session};if(r.op==='sync')return {playlists:[{id:platform==='kugou'?'1':platform+':1'}]};if(r.op==='search')return {tracks:[{id:platform+':song',name:platform,artist:'Artist',album:'Album'}],total:1,hasMore:false};if(r.op==='vip_auto')return {session:{cookie:{token:'private'}},outcome:'skipped'};return {status:'connected',profile:{name:platform},session:{platform}};}}]));return {calls,adapters,manager:new MultiPlatform(adapters)};}
+
+test('external identities never resolve through a built-in adapter or account',async()=>{
+  const {calls,manager}=fixture();
+  const platform=`ext:org.example.fixture:${'a'.repeat(32)}`;
+  const id=`${platform}:6162`;
+  assert.equal(platformOf(id),platform);
+  assert.equal(platformOf(`${platform}:6`),'');
+  assert.equal(platformOf('private-legacy-id'),'kugou');
+  assert.equal(platformOf('local:track'),'local');
+  await assert.rejects(manager.run({op:'audio',id}),/外置音源由宿主处理/);
+  await assert.rejects(manager.run({op:'song_update',id:'legacy',playlistId:id}),/外置音源由宿主处理/);
+  await assert.rejects(manager.run({op:'qr',platform}),/未知账号平台/);
+  assert.deepEqual(calls,[]);
+});
 
 test('startup exposes cached cards read-only and a ready platform before slow login, VIP and favorite reads finish',async()=>{
   let releaseLogin,releaseExtras;

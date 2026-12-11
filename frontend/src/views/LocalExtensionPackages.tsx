@@ -5,22 +5,29 @@ import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
 import { isDemoMode } from '../demo/context';
 import { native } from '../native/client';
-import type { ExtensionPackage, InstalledPackage, PackagePreview } from '../native/extensions';
+import { isMusicSource, type ExtensionPackage, type ExtensionSnapshot, type InstalledPackage,
+  type MusicSourceEntry, type PackagePreview } from '../native/extensions';
 import { prepareLocalExtension } from './localExtensionImport';
 
 const client = native.extensions.packages;
 type Confirmation =
   | { kind: 'install'; preview: PackagePreview }
   | { kind: 'rollback'; entry: ExtensionPackage; previous: string }
+  | { kind: 'enable'; entry: ExtensionPackage; source: MusicSourceEntry }
   | { kind: 'remove'; entry: ExtensionPackage };
 
-function sourceText(entry: ExtensionPackage) {
+function sourceText(entry: Pick<ExtensionPackage, 'source' | 'publisher'>) {
   return entry.source === 'verified' ? `已验证发布者 · ${entry.publisher}` : '未验证来源';
 }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : '无法处理扩展包';
 }
+
+const musicStates = {
+  disabled: '已停用', idle: '已启用，等待调用', starting: '正在启动',
+  running: '运行中', stopping: '正在停止', failed: '运行已暂停',
+};
 
 export default function LocalExtensionPackages({ headerActions }: { headerActions: HTMLDivElement | null }) {
   const demo = isDemoMode();
@@ -29,6 +36,7 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [keepData, setKeepData] = useState(true);
+  const [snapshot, setSnapshot] = useState<ExtensionSnapshot | null>(null);
   const scope = useRef<AbortController | null>(null);
   const working = useRef(true);
   const stagedTicket = useRef<string | null>(null);
@@ -38,9 +46,7 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
     const controller = new AbortController();
     const { signal } = controller;
     scope.current = controller;
-    void client.list({ signal }).then(rows => {
-      if (!signal.aborted) setInstalled(rows);
-    }).catch(error => {
+    void read(signal).catch(error => {
       if (!signal.aborted) setError(errorText(error));
     }).finally(() => {
       if (!signal.aborted) {
@@ -56,6 +62,27 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
       if (ticket) void client.cancel(ticket).catch(() => {});
     };
   }, []);
+
+  const hasMusicSources = snapshot?.extensions.some(isMusicSource) ?? false;
+  useEffect(() => {
+    if (!hasMusicSources) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function poll() {
+      try { if (!working.current) await refreshSources(controller.signal); } catch { /* The next poll retries. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1500);
+    }
+    timer = window.setTimeout(poll, 1500);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [hasMusicSources]);
+
+  function applySnapshot(next: ExtensionSnapshot, signal: AbortSignal) {
+    if (!signal.aborted) setSnapshot(current => !current || next.revision >= current.revision ? next : current);
+  }
+
+  async function refreshSources(signal: AbortSignal) {
+    applySnapshot(await native.extensions.list({ signal }), signal);
+  }
 
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
     const signal = scope.current?.signal;
@@ -78,6 +105,7 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
   async function read(signal: AbortSignal) {
     const rows = await client.list({ signal });
     if (!signal.aborted) setInstalled(rows);
+    if (rows.length && !signal.aborted) await refreshSources(signal);
   }
 
   function prepare() {
@@ -105,10 +133,15 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
       stagedTicket.current = null;
       setConfirmation(null);
       try {
+        if (action.kind === 'enable') {
+          applySnapshot(await native.extensions.setEnabled(action.source.id, true, action.source.approval), signal);
+          return;
+        }
         const rows = action.kind === 'install' ? await client.install(action.preview.ticket)
           : action.kind === 'rollback' ? await client.rollback(action.entry.id)
           : await client.remove(action.entry.id, keepData);
         if (!signal.aborted) setInstalled(rows);
+        if (!signal.aborted) await refreshSources(signal);
       } catch (error) {
         if (action.kind === 'install') await client.cancel(action.preview.ticket).catch(() => {});
         // A reply can fail after the host commits a change. Recover the current list.
@@ -119,6 +152,7 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
   }
 
   const preview = confirmation?.kind === 'install' ? confirmation.preview : null;
+  const approval = confirmation?.kind === 'enable' ? confirmation.source : null;
   const entry = confirmation?.kind === 'install' ? confirmation.preview.package : confirmation?.entry;
   return <>
     {headerActions && createPortal(
@@ -127,14 +161,31 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
         onClick={event => { returnFocus.current = event.currentTarget; prepare(); }}>导入本地扩展包</Button>,
       headerActions,
     )}
-    {installed?.map(({ package: item, previous }) => <article className="local-extension-card" key={item.id}>
+    {installed?.map(({ package: item, previous }) => {
+      const source = snapshot?.extensions.filter(isMusicSource).find(source => source.id === item.id && source.version === item.version);
+      return <article className="local-extension-card" key={item.id}>
         <span className="extension-icon"><ExtensionIcon /></span>
         <div className="local-extension-info">
           <h2>{item.name}</h2><span>{item.id} · {item.version}</span>
-          <span>{sourceText(item)}</span>
+          <span>{sourceText(source ?? item)}</span>
           <span>声明权限：{item.permissions.length ? item.permissions.join('、') : '无'}</span>
+          {source && <span role="status">{musicStates[source.state]}
+            {source.reason?.code === 'extension_worker_circuit_open' && ' · 连续运行失败'}</span>}
         </div>
         <div className="local-extension-actions">
+          {source && <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={source.enabled}
+            aria-label={source.enabled ? `停用 ${item.name}` : `启用 ${item.name}`} disabled={busy} onClick={event => {
+              if (working.current) return;
+              if (source.enabled) void run(async signal => applySnapshot(await native.extensions.setEnabled(item.id, false), signal));
+              else {
+                returnFocus.current = event.currentTarget;
+                setConfirmation({ kind: 'enable', entry: item, source });
+              }
+            }}><span /></Button>}
+          {source?.reason?.retryable && <Button variant="secondary" disabled={busy}
+            onClick={() => void run(async signal => applySnapshot(await native.extensions.retry(item.id), signal))}>重试音源</Button>}
+          {source?.enabled && source.authHost && <Button variant="secondary" disabled={busy}
+            onClick={() => void run(async () => { await native.extensions.configureMusicSource(source.id, source.approval); })}>配置凭据</Button>}
           {previous !== null && <Button variant="secondary" disabled={busy}
             onClick={event => {
               if (working.current) return;
@@ -148,7 +199,8 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
             setConfirmation({ kind: 'remove', entry: item });
           }}>卸载</Button>
         </div>
-    </article>)}
+    </article>;
+    })}
     {busy && <p className="local-extension-status" role="status">{installed === null ? '正在读取本地扩展包…' : '正在处理扩展包…'}</p>}
     {error && <div className="local-extension-status local-extension-error">
       <span className="playback-settings-error" role="alert">{error}</span>
@@ -161,8 +213,9 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
         if (trigger?.isConnected && !trigger.disabled) trigger.focus();
         else headerActions?.closest('header')?.querySelector<HTMLElement>('.extensions-title')?.focus();
       }}>
-        <DialogTitle>{preview ? '确认安装扩展包' : confirmation.kind === 'rollback' ? '确认回滚扩展包' : '确认卸载扩展包'}</DialogTitle>
+        <DialogTitle>{approval ? '确认启用外置音源' : preview ? '确认安装扩展包' : confirmation.kind === 'rollback' ? '确认回滚扩展包' : '确认卸载扩展包'}</DialogTitle>
         <DialogDescription>{preview ? '第三方扩展包当前仅用于安装与版本管理，不会自动执行代码。'
+          : approval ? `授权 ${entry.name}（${entry.version}）使用以下能力与域名。`
           : confirmation.kind === 'rollback' ? `将 ${entry.name} 从 ${entry.version} 回滚到 ${confirmation.previous}。`
           : `卸载 ${entry.name}（${entry.version}）。`}</DialogDescription>
         {preview && <>
@@ -178,13 +231,20 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
           </dl>
           {preview.downgrade && <p className="playback-settings-error" role="alert">此次安装将降级到 {entry.version}。</p>}
         </>}
+        {approval && <dl className="local-extension-details">
+          <dt>来源</dt><dd>{sourceText(approval)}</dd>
+          <dt>音源能力</dt><dd>{approval.capabilities.join('、')}</dd>
+          <dt>API 域名</dt><dd>{approval.apiHosts.join('、') || '无'}</dd>
+          <dt>音频域名</dt><dd>{approval.audioHosts.join('、') || '无'}</dd>
+          {approval.authHost && <><dt>凭据发送目标</dt><dd>{approval.authHost}</dd></>}
+        </dl>}
         {confirmation.kind === 'remove' && <label className="local-extension-keep-data">
           <input type="checkbox" checked={keepData} onChange={event => setKeepData(event.target.checked)} />保留扩展数据
         </label>}
         <div className="close-dialog-actions">
           <Button variant="secondary" disabled={busy} onClick={dismiss}>取消</Button>
           <Button variant={confirmation.kind === 'remove' ? 'destructive' : 'default'} disabled={busy} onClick={confirm}>
-            {preview ? '确认安装' : confirmation.kind === 'rollback' ? '确认回滚' : '确认卸载'}
+            {approval ? '授权并启用' : preview ? '确认安装' : confirmation.kind === 'rollback' ? '确认回滚' : '确认卸载'}
           </Button>
         </div>
       </DialogContent>}

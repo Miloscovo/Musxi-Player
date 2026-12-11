@@ -16,7 +16,7 @@ export interface ExtensionEntry {
   name: string;
   version: string;
   point: string;
-  source: 'builtin' | 'official';
+  source: 'builtin' | 'official' | 'verified' | 'unverified';
   installed?: boolean;
   pendingVersion?: string;
   packageMessage?: string;
@@ -27,6 +27,33 @@ export interface ExtensionEntry {
   enabled: boolean;
   state: typeof states[number];
   reason?: { code: string; retryable: boolean };
+}
+const requiredMusicCapabilities = ['search', 'listCollections', 'listTracks', 'resolveAudio'] as const;
+const musicCapabilities = [...requiredMusicCapabilities, 'auth', 'favorites', 'playlistWrite', 'lyrics'] as const;
+export interface MusicSourceEntry extends ExtensionEntry {
+  source: 'verified' | 'unverified';
+  publisher?: string;
+  approval: string;
+  capabilities: typeof musicCapabilities[number][];
+  apiHosts: string[];
+  audioHosts: string[];
+  authHost?: string;
+}
+function isMusicHosts(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 16 && new Set(value).size === value.length
+    && value.every(host => typeof host === 'string' && host.length <= 253 && /^[a-z0-9.-]+$/.test(host));
+}
+export function isMusicSource(entry: ExtensionEntry): entry is MusicSourceEntry {
+  const local = entry as MusicSourceEntry;
+  return (local.source === 'verified' || local.source === 'unverified') && local.point === 'MusicSourceProvider'
+    && local.canDisable === true && typeof local.approval === 'string' && /^[a-f0-9]{64}$/.test(local.approval)
+    && (local.source === 'verified' ? isText(local.publisher) : local.publisher === undefined)
+    && Array.isArray(local.capabilities) && new Set(local.capabilities).size === local.capabilities.length
+    && local.capabilities.every(capability => musicCapabilities.includes(capability))
+    && requiredMusicCapabilities.every(capability => local.capabilities.includes(capability))
+    && isMusicHosts(local.apiHosts) && isMusicHosts(local.audioHosts)
+    && (local.capabilities.includes('auth') ? typeof local.authHost === 'string' && local.apiHosts.includes(local.authHost)
+      : local.authHost === undefined);
 }
 export interface ExtensionSnapshot { revision: number; extensions: ExtensionEntry[] }
 export interface ExtensionPackage {
@@ -40,7 +67,8 @@ function parseSnapshot(value: unknown): ExtensionSnapshot {
   const snapshot = value as ExtensionSnapshot;
   if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || !Array.isArray(snapshot.extensions)
     || !snapshot.extensions.every(entry => entry && typeof entry.id === 'string' && typeof entry.name === 'string'
-      && typeof entry.version === 'string' && typeof entry.point === 'string' && (entry.source === 'builtin' || entry.source === 'official')
+      && typeof entry.version === 'string' && typeof entry.point === 'string'
+      && (entry.source === 'builtin' || entry.source === 'official' || isMusicSource(entry))
       && (entry.source !== 'official' || typeof entry.installed === 'boolean' && typeof entry.pendingVersion === 'string'
         && typeof entry.packageMessage === 'string' && (entry.packageStatus === undefined || packageStatuses.includes(entry.packageStatus)))
       && (entry.downloadProgress === undefined || entry.id === wallpaperExtensionId && entry.source === 'official'
@@ -114,7 +142,14 @@ export function createExtensionsClient(host: CefTransport) {
   }
   return Object.freeze({
     list: async (options?: RequestOptions) => parseSnapshot(await request(host, 'extensions.list', {}, options)),
-    setEnabled: async (id: string, enabled: boolean) => parseSnapshot(await request(host, 'extensions.setEnabled', { id, enabled })),
+    setEnabled: async (id: string, enabled: boolean, approval?: string) =>
+      parseSnapshot(await request(host, 'extensions.setEnabled', { id, enabled, ...(approval === undefined ? {} : { approval }) })),
+    retry: async (id: string) => parseSnapshot(await request(host, 'extensions.retry', { id })),
+    configureMusicSource: async (id: string, approval: string) => {
+      const result = await request(host, 'extensions.musicSource.configure', { id, approval }, undefined, 10 * 60_000);
+      if (result !== true && result !== null) throw new NativeError(502, 'Invalid music source credential response');
+      return result;
+    },
     checkWallpaperUpdate: async (options?: RequestOptions) =>
       (await request(host, 'extensions.webwallgl.check', {}, options, 35000)) === true,
     webwallgl,

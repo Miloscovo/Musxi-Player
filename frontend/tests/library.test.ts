@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createNativeClient } from '../src/native/client.ts';
 import { parseLibraryState, parseLyrics, safeImage } from '../src/native/library.ts';
 import { PlaylistPages } from '../src/composables/playlistPages.ts';
+import { canOpenPlaylist } from '../src/lib/playlistLoadingCounts.ts';
 import type { Track } from '../src/native/library.ts';
 const snapshot = {
   connected: false, busy: false, user: '', status: '', notice: '', qr: '', avatar: '',
@@ -11,6 +12,40 @@ const snapshot = {
   now: { name: '', artist: '', cover: '' }, menu: { id: '', liked: false, canFavorite: false, playlists: [] },
   operation: { id: '0', status: 'idle', kind: '', error: '' }
 };
+
+test('external track and lyrics identities are scoped to their connection while pairing stays built-in', () => {
+  const platform = `ext:org.example.fixture:${'a'.repeat(32)}`;
+  const other = `ext:org.example.fixture:${'b'.repeat(32)}`;
+  const row = { id: `${platform}:e88a82e68b8d`, platform, platforms: [platform], platformLabel: 'Fixture',
+    name: 'Track', artist: '', cover: '', duration: 0, count: 0, editable: false };
+  assert.deepEqual(parseLibraryState({ ...snapshot, tracks: [row] }).tracks, [row]);
+  assert.equal(canOpenPlaylist(parseLibraryState({ ...snapshot, playlists: [row] }), row.id), true);
+  assert.equal(canOpenPlaylist(parseLibraryState(snapshot), row.id), false);
+  assert.throws(() => parseLibraryState({ ...snapshot, tracks: [{ ...row, platform: other }] }), { code: 502 });
+  assert.throws(() => parseLibraryState({ ...snapshot, tracks: [{ ...row, id: `${platform}:abc` }] }), { code: 502 });
+  assert.throws(() => parseLibraryState({ ...snapshot, pairing: { status: 'waiting', platforms: [platform] } }), { code: 502 });
+  const lyrics = { id: row.id, platform, source: 'search', status: 'ready', kind: 'none', origin: '', lines: [] };
+  assert.equal(parseLyrics(lyrics).platform, platform);
+  assert.throws(() => parseLyrics({ ...lyrics, platform: other }), { code: 502 });
+});
+
+test('routes legacy and external searches through the same one-shot library bridge', async()=>{
+  const calls:unknown[]=[];
+  const client=createNativeClient({cefQuery(query){
+    calls.push(JSON.parse(query.request));
+    assert.equal(query.persistent,false);
+    query.onSuccess(JSON.stringify({version:1,result:{id:'1'}}));
+    return calls.length;
+  },cefQueryCancel(){}});
+  await client.library.search('tone',1);
+  await client.library.search('tone',2,undefined,'org.example.fixture');
+  await client.library.sourceCollections('org.example.fixture');
+  assert.deepEqual(calls,[
+    {version:1,command:'library.search',params:{keywords:'tone',page:1}},
+    {version:1,command:'library.search',params:{keywords:'tone',page:2,extensionId:'org.example.fixture'}},
+    {version:1,command:'library.sourceCollections',params:{extensionId:'org.example.fixture'}},
+  ]);
+});
 
 test('cover size is optional and thumbnails request their own native variant',async()=>{
  const calls:unknown[]=[];

@@ -31,7 +31,8 @@ struct DpapiResult {
 
 ExtensionSecret::~ExtensionSecret(){if(!bytes_.empty())SecureZeroMemory(bytes_.data(),bytes_.size());}
 
-ExtensionCredentials::ExtensionCredentials(fs::path profile):root_(std::move(profile)/L"extension-credentials") {
+ExtensionCredentials::ExtensionCredentials(fs::path profile,const std::string& extensionId)
+    :profile_(std::move(profile)),root_(profile_/L"extension-credentials"),extensionId_(extensionId) {
     PinnedDirectories parent(root_.parent_path());
     DirectorySecurity security(hostAcl());
     auto attributes=security.attributes();
@@ -39,9 +40,20 @@ ExtensionCredentials::ExtensionCredentials(fs::path profile):root_(std::move(pro
         throw std::runtime_error("extension_storage_unavailable");
     PinnedDirectories root(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
     security.verify(root.leaf());
+    if(!extensionId_.empty()){
+        if(extensionId_.size()>95 || extensionId_.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-.")!=extensionId_.npos ||
+           extensionId_.front()=='.' || extensionId_.back()=='.')
+            throw std::runtime_error("extension_credential_scope");
+        root_/=extensionId_;
+        if(!CreateDirectoryW(root_.c_str(),&attributes) && GetLastError()!=ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("extension_storage_unavailable");
+        PinnedDirectories extension(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
+        security.verify(extension.leaf());
+    }
 }
 
 void ExtensionCredentials::store(const ExtensionScope& scope,std::span<const unsigned char> secret) const {
+    if(!extensionId_.empty() && extensionId_!=scope.extensionId)throw std::runtime_error("extension_credential_scope");
     if(secret.empty() || secret.size()>secretLimit)throw std::runtime_error("extension_credential_size");
     PinnedDirectories root(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
     DirectorySecurity security(hostAcl());
@@ -79,6 +91,7 @@ void ExtensionCredentials::store(const ExtensionScope& scope,std::span<const uns
 }
 
 ExtensionSecret ExtensionCredentials::load(const ExtensionScope& scope) const {
+    if(!extensionId_.empty() && extensionId_!=scope.extensionId)throw std::runtime_error("extension_credential_scope");
     PinnedDirectories root(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
     DirectorySecurity security(hostAcl());
     security.verify(root.leaf());
@@ -100,5 +113,33 @@ ExtensionSecret ExtensionCredentials::load(const ExtensionScope& scope) const {
     if(!CryptUnprotectData(&input,nullptr,&extra,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&decrypted.blob) ||
        !decrypted.blob.cbData || decrypted.blob.cbData>secretLimit)throw std::runtime_error("extension_credential_decrypt");
     return ExtensionSecret({decrypted.blob.pbData,decrypted.blob.pbData+decrypted.blob.cbData});
+}
+
+void ExtensionCredentials::erase(const ExtensionScope& scope) const {
+    if(!extensionId_.empty() && extensionId_!=scope.extensionId)throw std::runtime_error("extension_credential_scope");
+    PinnedDirectories root(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
+    DirectorySecurity(hostAcl()).verify(root.leaf());
+    const auto target=root_/(extension_crypto::hex(extension_crypto::sha256(entropy(root_,scope)))+".bin");
+    ExtensionHandle file;
+    file.value=CreateFileW(target.c_str(),DELETE|FILE_READ_ATTRIBUTES,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(file.value==INVALID_HANDLE_VALUE && GetLastError()==ERROR_FILE_NOT_FOUND)return;
+    verifyFile(file.value,false);
+    FILE_DISPOSITION_INFO deletion{TRUE};
+    if(!SetFileInformationByHandle(file.value,FileDispositionInfo,&deletion,sizeof(deletion)))
+        throw std::runtime_error("extension_credential_delete");
+}
+
+void ExtensionCredentials::eraseExtension() const {
+    if(extensionId_.empty())throw std::runtime_error("extension_credential_scope");
+    PinnedDirectories root(root_,READ_CONTROL|FILE_READ_ATTRIBUTES);
+    DirectorySecurity(hostAcl()).verify(root.leaf());
+    for(const auto& entry:fs::directory_iterator(root_)){
+        ExtensionHandle file;
+        file.value=CreateFileW(entry.path().c_str(),DELETE|FILE_READ_ATTRIBUTES,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        verifyFile(file.value,false);
+        FILE_DISPOSITION_INFO deletion{TRUE};
+        if(!SetFileInformationByHandle(file.value,FileDispositionInfo,&deletion,sizeof(deletion)))
+            throw std::runtime_error("extension_credential_delete");
+    }
 }
 }

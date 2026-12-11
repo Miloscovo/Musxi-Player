@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { useLibrary } from '../composables/useLibrary';
 import type { PlaybackOrder } from '../native/library';
-import { platformNames, type MusicPlatform } from '../native/library';
+import { isExternalMusicPlatform, musicPlatformName, platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import { Button } from './ui/button';
 import PlayerControl from './PlayerControl';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
@@ -21,32 +21,36 @@ export default function PlayerActions({ library, currentId, onNotice, children }
   const [favoriteOpen, setFavoriteOpen] = useState(false);
   const fetched = useRef({ track: '', update: '' });
   const local = currentId.startsWith('local:');
+  const external = currentId.startsWith('ext:');
   const state = library.state;
   const update = state?.operation.kind === 'song_update' && state.operation.status === 'completed' ? state.operation.id : '';
   useEffect(() => {
-    if (!currentId || local || !state?.connected || state.busy || library.pending
+    if (!currentId || local || !state || (!external && !state.connected) || state.busy || library.pending
       || (fetched.current.track === currentId && (!update || fetched.current.update === update))) return;
     fetched.current = { track: currentId, update };
     void library.menu(currentId);
-  }, [currentId, local, update, state?.connected, state?.busy, library.pending, library.menu]);
+  }, [currentId, external, local, update, state, library.pending, library.menu]);
   const ready = state?.menu.id === currentId;
   const currentPlatform=state?.now.platform || (currentId.startsWith('netease:')?'netease':currentId.startsWith('qq:')?'qq':'kugou');
   const providers=ready ? state.menu.providers : undefined;
   const liked=!local && (providers?.some(provider=>provider.liked) || !!state?.now.liked);
   useEffect(()=>setFavoriteOpen(false),[currentId]);
-  const unavailable = !currentId || library.pending || (!local && (!state?.connected || state.busy));
+  const unavailable = !currentId || library.pending || (!local && ((!external && !state?.connected) || state?.busy));
   const order = orders.find(item => item.id === state?.playbackOrder) || orders[0];
   const qualityReady=state?.qualities?.id===currentId;
   function localNotice() { onNotice('本地歌曲无法收藏和添加到歌单'); }
   return <div className="play-controls">
-    <Popover open={favoriteOpen} onOpenChange={setFavoriteOpen}>
+    {(!external || (ready && state.menu.canFavorite)) && <Popover open={favoriteOpen} onOpenChange={setFavoriteOpen}>
     <PopoverTrigger asChild><PlayerControl variant="unstyled" aria-label={liked ? '取消收藏当前歌曲' : '收藏当前歌曲'}
       aria-pressed={liked} disabled={unavailable} className="player-favorite"
       onClick={event => { if(local) {event.preventDefault();localNotice();} else void library.menu(currentId); }}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S3 14.5 3 8.5a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1C21 14.5 12 20 12 20Z"/></svg>
     </PlayerControl></PopoverTrigger>
     <PopoverContent side="top" sideOffset={16} className="player-action-menu" aria-label="收藏平台">
-      {ready ? (['netease','kugou','qq'] as MusicPlatform[]).filter(platform=>(state.accounts?.find(account=>account.platform===platform)?.connected ?? (platform==='kugou' && state.connected)) && (platform===currentPlatform || state.now.platforms?.includes(platform) || providers?.some(provider=>provider.platform===platform))).map(platform=>{
+      {ready && external ? <Button variant="unstyled" aria-pressed={state.menu.liked} disabled={library.pending}
+        onClick={()=>{void library.favorite(currentId,!state.menu.liked);setFavoriteOpen(false);}}>
+        {isExternalMusicPlatform(currentPlatform) ? musicPlatformName(currentPlatform, state.now.platformLabel) : '外置音源'}
+      </Button> : ready ? (['netease','kugou','qq'] as MusicPlatform[]).filter(platform=>(state.accounts?.find(account=>account.platform===platform)?.connected ?? (platform==='kugou' && state.connected)) && (platform===currentPlatform || state.now.platforms?.includes(platform) || providers?.some(provider=>provider.platform===platform))).map(platform=>{
         const provider=providers?.find(provider=>provider.platform===platform);
         const selected=provider?.liked ?? (platform===currentPlatform && state.now.liked) ?? false;
         const canFavorite=provider?.canFavorite ?? (!providers && platform===currentPlatform && state.menu.canFavorite);
@@ -56,8 +60,8 @@ export default function PlayerActions({ library, currentId, onNotice, children }
         </Button>;
       }) : <span>正在获取收藏状态…</span>}
     </PopoverContent>
-    </Popover>
-    <Popover open={addOpen} onOpenChange={setAddOpen}>
+    </Popover>}
+    {(!external || (ready && state.menu.playlists.length > 0)) && <Popover open={addOpen} onOpenChange={setAddOpen}>
       <PopoverTrigger asChild><PlayerControl variant="unstyled" aria-label="添加当前歌曲到歌单" disabled={unavailable}
         onClick={event => { if (local) { event.preventDefault(); localNotice(); } else void library.menu(currentId); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12M3 10h12M3 15h7M17 12v9m-4-4.5h8"/></svg>
@@ -68,7 +72,7 @@ export default function PlayerActions({ library, currentId, onNotice, children }
           onClick={() => { void library.add(currentId, list.id); setAddOpen(false); }}>{list.name}</Button>)}
         {(!ready || !state?.menu.playlists.length) && <span>{ready ? '暂无可添加的歌单' : '正在获取歌单…'}</span>}
       </PopoverContent>
-    </Popover>
+    </Popover>}
     {children}
     <Popover open={orderOpen} onOpenChange={setOrderOpen}>
       <PopoverTrigger asChild><PlayerControl variant="unstyled" aria-label={`播放顺序：${order.name}`} title={order.name}>

@@ -19,7 +19,7 @@ function fakeClient() {
   const queries: { version: number; command: string; params: object }[] = [];
   let reply: unknown;
   let failure: { code: number; message: string } | undefined;
-  const client = createExtensionsClient({
+  const extensions = createExtensionsClient({
     cefQuery({ request, onSuccess, onFailure }) {
       queries.push(JSON.parse(request));
       if (failure) onFailure(failure.code, failure.message);
@@ -27,10 +27,39 @@ function fakeClient() {
       return queries.length;
     },
     cefQueryCancel() {},
-  }).packages;
-  return { client, queries, reply: (value: unknown) => { reply = value; },
+  });
+  return { client: extensions.packages, extensions, queries, reply: (value: unknown) => { reply = value; },
     fail: (code: number, message: string) => { failure = { code, message }; } };
 }
+
+test('external music registration requires a well-formed approval and preserves the enable and retry envelopes', async () => {
+  const { extensions, queries, reply } = fakeClient();
+  const music = {
+    ...entry, point: 'MusicSourceProvider', enabled: false, canDisable: true, state: 'disabled',
+    approval: 'b'.repeat(64), apiHosts: ['api.example.test'], audioHosts: [],
+    capabilities: ['search', 'listCollections', 'listTracks', 'resolveAudio'],
+  };
+  reply({ revision: 7, extensions: [music] });
+  assert.deepEqual((await extensions.list()).extensions, [music]);
+  await extensions.setEnabled(entry.id, true, music.approval);
+  assert.deepEqual(queries.at(-1)?.params, { id: entry.id, enabled: true, approval: music.approval });
+  await extensions.retry(entry.id);
+  assert.deepEqual(queries.at(-1), { version: 1, command: 'extensions.retry', params: { id: entry.id } });
+  for (const invalid of [{ approval: 'bad' }, { apiHosts: ['*.example.test'] }, { capabilities: ['search'] }]) {
+    reply({ revision: 7, extensions: [{ ...music, ...invalid }] });
+    await assert.rejects(extensions.list(), { code: 502 });
+  }
+  const authenticated = { ...music, capabilities: [...music.capabilities, 'auth'], authHost: 'api.example.test' };
+  reply({ revision: 8, extensions: [authenticated] });
+  assert.deepEqual((await extensions.list()).extensions, [authenticated]);
+  reply({ revision: 8, extensions: [{ ...authenticated, authHost: 'other.example.test' }] });
+  await assert.rejects(extensions.list(), { code: 502 });
+  reply(null);
+  assert.equal(await extensions.configureMusicSource(entry.id, music.approval), null);
+  assert.deepEqual(queries.at(-1), { version: 1, command: 'extensions.musicSource.configure', params: { id: entry.id, approval: music.approval } });
+  reply({ secret: 'invalid response' });
+  await assert.rejects(extensions.configureMusicSource(entry.id, music.approval), { code: 502 });
+});
 
 test('local extension commands preserve parameters and validate every reply', async () => {
   const { client, queries, reply } = fakeClient();

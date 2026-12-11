@@ -1,4 +1,4 @@
-import type { Lyrics, Track, MusicPlatform, TranslationLookup } from '../native/library.ts';
+import type { Lyrics, Track, BuiltinMusicPlatform as MusicPlatform, TranslationLookup } from '../native/library.ts';
 import type { MatchState } from '../native/lyricsMatch.ts';
 export function createDemoLyricsMatch(track:(id:string)=>Track) {
   const saved=new Map<string,{original:Lyrics;preview:Lyrics;name:string;platform:MusicPlatform | '';lookup:TranslationLookup;checkAt?:number}>();let sequence=0;let state:MatchState | undefined;

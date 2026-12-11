@@ -9,8 +9,9 @@ export default function SongMenuActions({ song, library: lib, selected }: {
 }) {
   const { state, error, pending } = lib;
   const busy = pending || !!state?.busy;
+  const external = song.id.startsWith('ext:');
   return selected && state?.menu.id === song.id ? <>
-    {state.menu.providers ? <>
+    {state.menu.providers && !external ? <>
       {[false,true].map(liked => {
         const providers=state.menu.providers!.filter(provider=>provider.liked===liked);
         return !!providers.length && <ContextMenuSub key={String(liked)}><ContextMenuSubTrigger disabled={busy}>{liked?'取消收藏':'收藏到我喜欢'}</ContextMenuSubTrigger>
@@ -28,14 +29,16 @@ export default function SongMenuActions({ song, library: lib, selected }: {
           </ContextMenuSub>
         )}</ContextMenuSubContent>
       </ContextMenuSub>
-    </> : <><ContextMenuItem disabled={busy || !state.menu.canFavorite} onSelect={() => void lib.favorite(song.id, !state.menu.liked)}>
+    </> : <>{(!external || state.menu.canFavorite) &&
+      <ContextMenuItem disabled={busy || !state.menu.canFavorite} onSelect={() => void lib.favorite(song.id, !state.menu.liked)}>
       {state.menu.liked ? '取消收藏' : '收藏到我喜欢'}
-    </ContextMenuItem>
-    <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.playlists.length}>添加到歌单</ContextMenuSubTrigger>
+    </ContextMenuItem>}
+    {(!external || state.menu.playlists.length > 0) &&
+      <ContextMenuSub><ContextMenuSubTrigger disabled={busy || !state.menu.playlists.length}>添加到歌单</ContextMenuSubTrigger>
       <ContextMenuSubContent aria-label="选择歌单">{state.menu.playlists.map(list =>
         <ContextMenuItem key={list.id} disabled={busy} onSelect={() => void lib.add(song.id, list.id)}>{list.name}</ContextMenuItem>
       )}</ContextMenuSubContent>
-    </ContextMenuSub>
+    </ContextMenuSub>}
     </>}
   </> : <ContextMenuItem disabled>{error || '正在读取歌曲信息…'}</ContextMenuItem>;
 }

@@ -15,6 +15,7 @@
 #include "include/cef_task.h"
 #include "dynamic_wallpaper.hpp"
 #include "extension_packages.hpp"
+#include "music_source_runtime.hpp"
 #include "extension_registry.hpp"
 
 namespace musxi::cef_adapter {
@@ -254,7 +255,13 @@ public:
                         catch(const std::exception&) {callback->Failure(500,"无法打开扩展包文件选择器");return true;}
                     }
                     CefPostTask(TID_FILE_USER_VISIBLE,new WallpaperTask([command,params,selected,callback]{
-                        const auto reply=extensionPackageCommand(command,params.dump(),selected);
+                        auto reply=extensionPackageCommand(command,params.dump(),selected);
+                        if(command=="extensions.packages.install" || command=="extensions.packages.rollback" ||
+                            command=="extensions.packages.remove")reconcileMusicSourceWorkers();
+                        if(!reply.code && command=="extensions.packages.remove" && params.at("keepData")==false){
+                            try {eraseMusicSourceCredentials(params.at("id").get<std::string>());}
+                            catch(const std::exception&){reply={500,"扩展包已卸载，但音源凭据清理失败",{}};}
+                        }
                         CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
                             if(reply.code)callback->Failure(reply.code,reply.message);
                             else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
@@ -262,9 +269,19 @@ public:
                     }));
                     return true;
                 }
-                const auto reply=extensionsCommand(command,params.dump());
-                if(reply.code)callback->Failure(reply.code,reply.message);
-                else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                if(command=="extensions.musicSource.configure"){
+                    const auto reply=configureMusicSource(params.dump(),testWindow_?testWindow_:window_);
+                    if(reply.code)callback->Failure(reply.code,reply.message);
+                    else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                    return true;
+                }
+                CefPostTask(TID_FILE_BACKGROUND,new WallpaperTask([command,params,callback]{
+                    const auto reply=extensionsCommand(command,params.dump());
+                    CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
+                        if(reply.code)callback->Failure(reply.code,reply.message);
+                        else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                    }));
+                }));
                 return true;
             }
             if(lyrics_ && command.rfind("fullscreenAppOverlay.",0)==0){callback->Failure(403,"Command unavailable in desktop lyrics");return true;}

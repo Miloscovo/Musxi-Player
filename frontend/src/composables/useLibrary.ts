@@ -1,4 +1,4 @@
-import type { MusicPlatform } from '../native/library';
+import type { BuiltinMusicPlatform, MusicPlatform } from '../native/library';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { native } from '../native/client';
 import type { LibraryState, PlaybackOrder, AudioQuality } from '../native/library';
@@ -62,10 +62,11 @@ export function useLibrary() {
       catch (e) { if (r.active && !signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
     }
     return { refresh, loadNextPage, discover: native.library.discover,
-      search: (query: string, p = 1) => run(signal => native.library.search(query, p, signal)),
+      search: (query: string, p = 1, extensionId?: string) => run(signal => native.library.search(query, p, signal, extensionId)),
+      sourceCollections: (extensionId: string) => run(signal => native.library.sourceCollections(extensionId, signal)),
       open: (id: string, onFailure?: () => void) => { changePage(1); return run(signal => native.library.open(id, signal), onFailure); },
       play: (source: 'search' | 'library' | 'queue' | 'local' | 'recent', id: string) => playback(signal => native.library.play(source, id, signal)),
-      playDiscovery: (platform: MusicPlatform, id: string) => playback(signal => native.library.playDiscovery(platform, id, signal)),
+      playDiscovery: (platform: BuiltinMusicPlatform, id: string) => playback(signal => native.library.playDiscovery(platform, id, signal)),
       playPlaylist: (id: string) => run(signal => native.library.playPlaylist(id, signal)),
       setPlaybackOrder: (order: PlaybackOrder) => run(signal => native.library.setPlaybackOrder(order, signal)),
       qualities: (id: string) => run(signal => native.library.qualities(id, signal)),
@@ -84,8 +85,8 @@ export function useLibrary() {
       menu: (id: string) => run(signal => native.library.menu(id, signal)),
       favorite: (id: string, enabled: boolean, platform?: MusicPlatform) => run(signal => native.library.favorite(id, enabled, signal, platform)),
       add: (id: string, playlistId: string, platform?: MusicPlatform) => run(signal => native.library.add(id, playlistId, signal, platform)),
-      login: (platform?:MusicPlatform) => run(signal => native.library.login(signal,platform)), logout: (platform?:MusicPlatform) => run(signal => native.library.logout(signal,platform)),
-      pairStart: (mode: 'multi' | 'single', platform?: MusicPlatform) => run(signal => native.library.pairStart(mode, platform, signal)),
+      login: (platform?:BuiltinMusicPlatform) => run(signal => native.library.login(signal,platform)), logout: (platform?:BuiltinMusicPlatform) => run(signal => native.library.logout(signal,platform)),
+      pairStart: (mode: 'multi' | 'single', platform?: BuiltinMusicPlatform) => run(signal => native.library.pairStart(mode, platform, signal)),
       pairStop: () => playback(signal => native.library.pairStop(signal)),
       sync: () => run(signal => native.library.sync(signal)), cancel: () => run(signal => native.library.cancel(signal)) };
   }, []);

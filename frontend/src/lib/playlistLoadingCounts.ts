@@ -1,7 +1,9 @@
 import type { LibraryState } from '../native/library.ts';
+import { isExternalMusicPlatform } from '../native/library.ts';
 
 const storageKey = 'musxi-playlist-loading-counts';
 export function canOpenPlaylist(state: LibraryState | null, id: string) {
+  if (state?.playlists?.some(list => list.id === id && isExternalMusicPlatform(list.platform))) return true;
   if (!state?.connected) return false;
   if (id === 'musxi:cloud-favorites') return !state.playlistsRefreshing;
   const platform = id.startsWith('netease:') ? 'netease' : id.startsWith('qq:') ? 'qq' : 'kugou';

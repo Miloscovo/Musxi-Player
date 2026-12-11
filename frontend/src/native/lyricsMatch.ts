@@ -1,6 +1,6 @@
 import { request, type CefTransport } from './transport.ts';
 import { NativeError } from './types.ts';
-import { parseLyrics, type Lyrics, type MusicPlatform } from './library.ts';
+import { parseLyrics, type Lyrics, type BuiltinMusicPlatform as MusicPlatform } from './library.ts';
 export interface MatchCandidate { key: string; name: string; artist: string; album: string; duration: number; platform: MusicPlatform }
 export interface MatchState {
   status: 'pending' | 'ready'; id: string; session: string; job: string;

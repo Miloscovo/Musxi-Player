@@ -2,11 +2,14 @@
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
 #include "../../third_party/json.hpp"
 #include "extension_registry.hpp"
 
 namespace musxi::cef_adapter {
+
+inline std::mutex extensionPreferencesMutex;
 
 inline void saveExtensionJson(const std::filesystem::path& path,const nlohmann::json& value) {
     auto temp=path;

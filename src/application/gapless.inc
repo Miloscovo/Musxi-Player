@@ -66,7 +66,8 @@ void cancelGapless() {
     gaplessAdopt();
     if(!gapless.token)return;
     if(gapless.prepared)gaplessRetired.push_back(gapless);
-    if(gapless.remote && gapless.started && gapless.data.is_null())gaplessCancelled.insert(gapless.token);
+    if(gapless.remote && gapless.started && gapless.data.is_null() && !externalTrack(gapless.requestedId))
+        gaplessCancelled.insert(gapless.token);
     if(gapless.remote && !gapless.path.empty() && gapless.path!=cloudTempPath)retiredAudioCaches.push_back(gapless.path);
     gapless={};
 }
@@ -118,7 +119,7 @@ void gaplessTick() {
         gapless.path=cloudTempPath;gapless.data={{"quality",currentQuality}};
     } else {
         gapless.remote=true;
-        if(cloudInitialized && !cloudConnected)gapless.failed=true;
+        if(cloudInitialized && !cloudConnected && !externalTrack(gapless.requestedId))gapless.failed=true;
     }
     gaplessPrepareOutput();
 }
@@ -128,7 +129,7 @@ void gaplessCloudReply(const std::string& op,const Json& result) {
     try {
         const auto data=result.value("data",Json::object());
         const bool active=gapless.token==token && gaplessValid(audioBackend().snapshot());
-        if(op=="audio_prepared" && result.value("ok",false) && data.value("status","")=="ready") {
+        if((op=="audio_prepared" || result.value("external",false)) && result.value("ok",false) && data.value("status","")=="ready") {
             const auto audio=data.at("data");const auto path=cloud::toWide(audio.at("path").get<std::string>());
             if(!active) {if(!path.empty())retiredAudioCaches.push_back(path);return;}
             if(path.empty() || !audio.at("track").is_object())throw std::runtime_error("Invalid prepared audio");
@@ -142,15 +143,21 @@ void gaplessCloudTick() {
         gaplessCloudToken=*gaplessCancelled.begin();gaplessCancelled.erase(gaplessCancelled.begin());
         cloudRequest({{"op","audio_cancel"},{"token",std::to_string(gaplessCloudToken)}});return;
     }
-    if(!gapless.token || !gapless.remote || gapless.failed || !gapless.data.is_null() || !cloudInitialized)return;
+    if(!gapless.token || !gapless.remote || gapless.failed || !gapless.data.is_null())return;
+    const bool external=externalTrack(gapless.requestedId);
+    if(!external && !cloudInitialized)return;
     gaplessCloudToken=gapless.token;
     if(!gapless.started) {
         gapless.started=true;
+        if(external){
+            requestMusicSource({{"op","audio_prepare"},{"id",gapless.requestedId},{"track",gapless.track}});
+            return;
+        }
         auto dir=gaplessCacheDir();
         cloudRequest({{"op","audio_prepare"},{"token",std::to_string(gapless.token)},{"id",gapless.requestedId},
             {"track",playbackTrack(gapless.track)},{"sources",gapless.track.value("sources",Json::array())},
             {"cacheDir",dir.u8string()},{"defaultQuality",defaultAudioQuality}});
-    } else if(GetTickCount64()>=gapless.pollAt) {
+    } else if(!external && GetTickCount64()>=gapless.pollAt) {
         gapless.pollAt=GetTickCount64()+500;
         cloudRequest({{"op","audio_prepared"},{"token",std::to_string(gapless.token)}});
     }
@@ -171,7 +178,7 @@ bool gaplessFallback() {
     if(playbackOrder=="repeat-one")return false;
     if(next.requestedId.rfind("local:",0)==0) {
         for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==next.requestedId){playLocal(i);return true;}
-    } else if(cloudConnected) {schedulePlayback({{"source","queue"},{"id",next.requestedId}});return true;}
+    } else if(cloudConnected || externalTrack(next.requestedId)) {schedulePlayback({{"source","queue"},{"id",next.requestedId}});return true;}
     return false;
 }
 bool playPreparedTrack(const Json& next) {

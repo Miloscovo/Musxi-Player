@@ -30,6 +30,18 @@ public:
     std::vector<musxi::AudioEvent> takeEvents() override {std::vector<musxi::AudioEvent> result;result.swap(events);return result;}
 };
 int main() try {
+    {
+        const std::string provider="ext:org.example.fixture:"+std::string(32,'a');
+        const auto row=Json{{"id",provider+":6162"},{"name","Fixture"},{"platformLabel","Fixture"}};
+        require(musicPlatformOf(row.at("id").get<std::string>())==provider,"external identity lost connection");
+        require(musicPlatformOf(provider+":6").empty(),"non-canonical external ID accepted");
+        const auto saved=playbackTrack(row);
+        require(saved.at("platform")==Json(provider) && saved.at("platforms")==Json::array({provider}),"external history identity");
+        Json history=Json::array();
+        prependRecentTrack(history,row);
+        prependRecentTrack(history,Json{{"id","old-id"},{"name","Fixture"}});
+        require(history.size()==2,"external track merged with same-name legacy track");
+    }
     require(!musxi::applicationHasQueuedTracks(),"Empty queue reported playable tracks");
     cloudQueue.push_back({{"id","taskbar-queue-check"}});
     require(musxi::applicationHasQueuedTracks(),"Queued track was not reported");

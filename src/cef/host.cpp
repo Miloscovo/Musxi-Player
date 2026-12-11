@@ -32,6 +32,8 @@
 #include "window_frame_rate.hpp"
 #include "dynamic_wallpaper.hpp"
 #include "extension_packages.hpp"
+#include "extension_registry.hpp"
+#include "music_source_runtime.hpp"
 #include "system_media.hpp"
 
 namespace {
@@ -621,13 +623,21 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     }
     musxi::cef_adapter::initWallpaper(wallpaperProfile,smoke);
     musxi::cef_adapter::initExtensionPackages(wallpaperProfile,directory);
+    musxi::cef_adapter::initExtensionRegistry(wallpaperProfile);
+    musxi::cef_adapter::initMusicSourceRuntime(wallpaperProfile);
     musxi::cef_adapter::initDynamicWallpaper(wallpaperProfile,directory/L"webwallgl-smoke",smoke);
     musxi::HostHooks hooks{ready,tick,canClose,!smoke && !preview && !updateFixture,testApp,updateFixture};
+    if(!smoke && !preview && !updateFixture){
+        hooks.musicSource=musxi::cef_adapter::musicSourceRequest;
+        hooks.takeMusicSourceInvalidations=musxi::cef_adapter::takeMusicSourceInvalidations;
+        hooks.stopMusicSources=musxi::cef_adapter::shutdownExtensionRegistry;
+    }
     musxi::setHostHooks(hooks);
     const int result=musxi::runApplication(instance);
     musxi::setHostHooks({});
     const bool ok=!createFailed && (!smoke || musxi::cef_adapter::smokePassed());
     CefShutdown();
+    musxi::cef_adapter::shutdownExtensionRegistry();
     if(smoke && std::filesystem::canonical(wallpaperProfile,ec)==wallpaperProfile && !ec)
         std::filesystem::remove_all(wallpaperProfile,ec);
     surface.clear();

@@ -5,13 +5,28 @@
 #include <shobjidl.h>
 #include <mutex>
 
+#ifndef MUSXI_MUSIC_SOURCE_PUBLIC_KEY
+#define MUSXI_MUSIC_SOURCE_PUBLIC_KEY ""
+#endif
+
 namespace musxi::cef_adapter {
 namespace {
 namespace fs=std::filesystem;
 using Json=nlohmann::json;
 fs::path root,app;
-std::mutex packageMutex;
+std::mutex packageMutex, wallpaperPackageMutex;
 bool needsCleanup=true;
+Json musicSources;
+constexpr size_t localPackageOutputLimit=4*1024*1024;
+Json publisherRequest(Json data) {
+    data["trustedPublishers"]=Json::array();
+    if constexpr (sizeof(MUSXI_WEBWALLGL_PUBLIC_KEY)>1)
+        data["trustedPublishers"].push_back({{"name","Miloscovo"},{"publicKey",MUSXI_WEBWALLGL_PUBLIC_KEY}});
+    data["musicPublishers"]=Json::array();
+    if constexpr (sizeof(MUSXI_MUSIC_SOURCE_PUBLIC_KEY)>1)
+        data["musicPublishers"].push_back({{"name","Configured music source publisher"},{"publicKey",MUSXI_MUSIC_SOURCE_PUBLIC_KEY}});
+    return data;
+}
 bool consumeProgress(std::string_view line,const WallpaperProgressCallback& publish) {
     const auto frame=Json::parse(line,nullptr,false);
     if(!frame.contains("progress"))return false;
@@ -35,14 +50,14 @@ bool consumeProgress(std::string_view line,const WallpaperProgressCallback& publ
     return true;
 }
 Json run(const Json& request,const fs::path& storage=root,ULONGLONG timeoutMs=20000,
-         const WallpaperProgressCallback& progress={}) {
+    const WallpaperProgressCallback& progress={},size_t outputLimit=512*1024) {
     const auto python=app/L"runtime/python/python.exe";
     const auto script=app/L"services/extension_packages.py";
     if(!fs::is_regular_file(python) || !fs::is_regular_file(script))throw std::runtime_error("missing_package_runtime");
     std::function<bool(std::string_view)> consumeLine;
     if(progress)consumeLine=[&](std::string_view line){return consumeProgress(line,progress);};
     Json reply=Json::parse(extensionChild(python,L"-I -B \""+script.wstring()+L"\" \""+storage.wstring()+L"\" "+fs::path(MUSXI_VERSION).wstring(),
-        app,request.dump(-1,' ',true)+"\n",nullptr,{},timeoutMs,consumeLine));
+        app,request.dump(-1,' ',true)+"\n",nullptr,{},timeoutMs,consumeLine,outputLimit));
     if(!reply.value("ok",false))throw std::runtime_error(reply.value("error",std::string("package_or_storage_error")));
     return reply.at("result");
 }
@@ -51,8 +66,21 @@ void initExtensionPackages(const std::filesystem::path& profile,const std::files
     root=profile/L"extension-packages";
     app=application;
 }
-std::string officialWallpaperPackage(const std::string& operation,const fs::path& source,const WallpaperProgressCallback& progress) {
+Json installedMusicSources(bool refresh) {
     std::lock_guard lock(packageMutex);
+    if(musicSources.is_null() || refresh) {
+        musicSources=nullptr;
+        if(!fs::exists(root/L"registry.json"))musicSources=Json::array();
+        else musicSources=run(publisherRequest({{"operation","musicSources"}}),root,20000,{},localPackageOutputLimit);
+    }
+    return musicSources;
+}
+Json musicSourceDescriptor(const std::string& id,const std::string& approval) {
+    std::lock_guard lock(packageMutex);
+    return run(publisherRequest({{"operation","musicSourceRuntime"},{"id",id},{"approval",approval}}));
+}
+std::string officialWallpaperPackage(const std::string& operation,const fs::path& source,const WallpaperProgressCallback& progress) {
+    std::lock_guard lock(wallpaperPackageMutex);
     const auto storage=root.parent_path()/L"webwallgl-package";
     if(operation=="select")return selectWebWallglPackage(storage,MUSXI_VERSION,MUSXI_WEBWALLGL_PUBLIC_KEY).dump();
     const ULONGLONG timeoutMs = operation == "download" ? 90000 : operation == "check" ? 30000 : 20000;
@@ -114,13 +142,16 @@ LibraryReply extensionPackageCommand(const std::string& command,const std::strin
         std::lock_guard lock(packageMutex);
         if(needsCleanup){run({{"operation","cleanup"}});needsCleanup=false;}
         data["operation"]=operation;
-        data["trustedPublishers"]=Json::array();
-        if constexpr (sizeof(MUSXI_WEBWALLGL_PUBLIC_KEY)>1)
-            data["trustedPublishers"].push_back({{"name","Miloscovo"},{"publicKey",MUSXI_WEBWALLGL_PUBLIC_KEY}});
-        return {0,{},run(data).dump()};
+        if(operation=="install" || operation=="rollback" || operation=="remove")musicSources=nullptr;
+        if(operation=="prepare")return {0,{},run(publisherRequest(std::move(data))).dump()};
+        data["includeMusicSources"]=true;
+        auto result=run(publisherRequest(std::move(data)),root,20000,{},localPackageOutputLimit);
+        musicSources=std::move(result.at("musicSources"));
+        return {0,{},result.at("packages").dump()};
     }catch(const std::exception& error){
         static const std::map<std::string,std::string> messages{
-            {"invalid_package","无效或不支持的扩展包"}, {"requires_newer_host","该扩展包需要更高版本的播放器"},
+            {"invalid_package","无效或不支持的扩展包"}, {"invalid_music_source","无效的外置音源声明"},
+            {"requires_newer_host","该扩展包需要更高版本的播放器"},
             {"digest_mismatch","扩展包文件校验失败"}, {"invalid_extension_id","无效或保留的扩展 ID"},
             {"version_conflict","同一版本已存在且内容不同"}, {"package_not_found","找不到扩展包或可回滚版本"},
             {"package_too_large","扩展包超过大小限制"}, {"package_limit","已达到扩展包数量上限"},

@@ -1,5 +1,5 @@
 import type { RefCallback } from 'react';
-import { platformNames, type Track } from '../native/library';
+import { isExternalMusicPlatform, musicPlatformName, type MusicPlatform, type Track } from '../native/library';
 import type { PlayerState } from '../native/types';
 import type { useLibrary } from '../composables/useLibrary';
 import { isCurrentSong } from '../lib/songPlayback';
@@ -10,6 +10,11 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } 
 import SongMenuActions from './SongMenuActions';
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+function shortPlatformName(platform: MusicPlatform | '', label?: string) {
+  if (platform === 'netease') return '网易云';
+  if (platform === 'qq') return 'QQ';
+  return platform && isExternalMusicPlatform(platform) ? musicPlatformName(platform, label) : '酷狗';
+}
 
 export default function LibraryTrackRow({ song, index, offset, measureElement, view, isLocal, library: lib,
   playback, onResume, signIn, menuSelected, menu, closeMenu }: {
@@ -32,17 +37,18 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
   const busy = pending || !!state?.busy;
   const playSource = view === 'recent' ? 'recent' : view === 'search' ? 'search' : isLocal ? 'local' : 'library';
   const songIsLocal = isLocal || (view === 'recent' && song.id.startsWith('local:'));
+  const external = isExternalMusicPlatform(song.platform);
   const current = isCurrentSong(song, playback, state?.now);
   const playing = current && !!playback?.playing;
-  const cannotPlay = pending || (!songIsLocal && !state?.connected && !signIn);
+  const cannotPlay = pending || (!songIsLocal && !external && !state?.connected && !signIn);
   const playSong = () => {
     if (cannotPlay) return;
-    if (signIn) { signIn(); return; }
+    if (signIn && !external) { signIn(); return; }
     if (current) { if (!playback?.playing && !playback?.pending) onResume?.(); }
     else void lib.play(playSource, song.id);
   };
   return <ContextMenu modal={false} onOpenChange={opened => {
-    if (opened && !songIsLocal && !signIn) void menu(song.id);
+    if (opened && !songIsLocal && (!signIn || external)) void menu(song.id);
     else closeMenu(song.id);
   }}>
     <ContextMenuTrigger asChild>
@@ -72,15 +78,16 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
         <strong className="track-name" role="cell">
           <span className="track-title">{song.name}</span>
           {view === 'recent' && (songIsLocal || !song.platforms?.length) && <span className="song-platforms">
-            <small className={`song-platform-tag ${song.platform || 'local'}`}>
-              {songIsLocal ? '本地' : song.platform === 'netease' ? '网易云' : song.platform === 'qq' ? 'QQ' : '酷狗'}
+            <small className={`song-platform-tag ${isExternalMusicPlatform(song.platform) ? '' : song.platform || 'local'}`}>
+              {songIsLocal ? '本地' : shortPlatformName(song.platform || '', song.platformLabel)}
             </small>
           </span>}
           {(view === 'search' || view === 'recent' || (view === 'library' && state?.playlistId === 'musxi:cloud-favorites')) && song.platforms ?
-            <span className="song-platforms">{song.platforms.map(platform => <small key={platform} className={`song-platform-tag ${platform}`}
-              title={`${platformNames[platform]}${view === 'search' ? '搜索结果' : view === 'recent' ? '歌曲来源' : '收藏歌曲'}`}>
-              {platform === 'netease' ? '网易云' : platform === 'kugou' ? '酷狗' : 'QQ'}
-            </small>)}</span> : view === 'search' && song.platform && <small className="song-platform">{platformNames[song.platform]}</small>}
+            <span className="song-platforms">{song.platforms.map(platform => <small key={platform}
+              className={`song-platform-tag ${isExternalMusicPlatform(platform) ? '' : platform}`}
+              title={`${musicPlatformName(platform, song.platformLabel)}${view === 'search' ? '搜索结果' : view === 'recent' ? '歌曲来源' : '收藏歌曲'}`}>
+              {shortPlatformName(platform, song.platformLabel)}
+            </small>)}</span> : view === 'search' && song.platform && <small className="song-platform">{musicPlatformName(song.platform, song.platformLabel)}</small>}
         </strong>
         <span className="track-artist" role="cell">{song.artist}</span>
         <span className="track-album" role="cell">{song.album || '—'}</span>

@@ -81,7 +81,31 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             const auto method=request.at("method").get<std::string>();
             const auto& params=request.at("params");
             Json result;
-            if(method=="info")result={{"pid",GetCurrentProcessId()},{"id",id}};
+            if(method=="search"){
+                if(params.at("query")=="stop")return 20;
+                if(params.at("query")=="broker" || params.at("query")=="denied"){
+                    write({{"jsonrpc","2.0"},{"id",++brokerId},{"method","http.request"},
+                        {"params",{{"requestId",id},{"operation",params.at("query")=="broker"?"catalog.read":"catalog.denied"}}}});
+                    const auto broker=read();
+                    if(broker.at("id")!=brokerId)return 23;
+                    if(!broker.contains("result")){
+                        write({{"jsonrpc","2.0"},{"id",id},{"error",{{"code",-32000},{"message","fixture request failed"}}}});
+                        continue;
+                    }
+                    result=broker.at("result");
+                    write({{"jsonrpc","2.0"},{"id",id},{"result",result}});
+                    continue;
+                }
+                result={{"items",Json::array({{{"id","tone/一"},{"name","Synthetic tone"},{"durationMs",1000}}})},{"total",1}};
+            }else if(method=="listCollections"){
+                result={{"items",Json::array({{{"id","collection"},{"name","Offline collection"}}})}};
+            }else if(method=="listTracks"){
+                if(params.at("collectionId")!="collection")return 21;
+                result={{"items",Json::array({{{"id","tone/一"},{"name","Synthetic tone"}}})}};
+            }else if(method=="resolveAudio"){
+                if(params.at("id")!="tone/一")return 22;
+                result={{"url","https://audio.example.test/tone.wav"}};
+            }else if(method=="info")result={{"pid",GetCurrentProcessId()},{"id",id}};
             else if(method=="large")result=std::string(256*1024,'a');
             else if(method=="isolation")result=isolation(params);
             else if(method=="crash")return 17;

@@ -113,7 +113,7 @@ bool pending(HANDLE pipe){
 struct Reply { Json value; bool remoteError=false; };
 
 Reply exchange(SandboxProcess& process,std::string& payload,uint64_t id,const ExtensionBroker* broker,
-    ExtensionClock::time_point deadline) {
+    ExtensionClock::time_point deadline,bool allowWrite,const std::atomic_bool& cancelled) {
     auto& child=*process.child;
     if(pending(child.output.value))protocol();
     send(child.input.value,payload);
@@ -126,14 +126,15 @@ Reply exchange(SandboxProcess& process,std::string& payload,uint64_t id,const Ex
                message["id"].get<uint64_t>()<=process.brokerId || !message.contains("params"))protocol();
             process.brokerId=message["id"].get<uint64_t>();
             const auto& params=message["params"];
-            if(!params.is_object() || params.size()!=2 || !params.contains("requestId") ||
+            if(!params.is_object() || (params.size()!=2 && (params.size()!=3 || !params.contains("arguments"))) || !params.contains("requestId") ||
                !params["requestId"].is_number_unsigned() || params["requestId"]!=id ||
                !params.contains("operation") || !params["operation"].is_string() ||
                params["operation"].get_ref<const std::string&>().size()>128)protocol();
             Json reply={{"jsonrpc","2.0"},{"id",process.brokerId}};
             try{
                 if(!broker)throw std::runtime_error("extension_http_denied");
-                reply["result"]=broker->request(params["operation"].get_ref<const std::string&>(),deadline);
+                reply["result"]=broker->request(params["operation"].get_ref<const std::string&>(),
+                    params.value("arguments",Json::object()),deadline,allowWrite,&cancelled);
             }catch(const std::exception&){
                 reply["error"]={{"code",-32001},{"message","extension_http_failed"}};
             }
@@ -170,6 +171,7 @@ struct ExtensionWorker::State {
     ExtensionClock::time_point deadline{},idle{};
     uint64_t nextId=0;
     bool active=false,expired=false,openCircuit=false;
+    std::atomic_bool stopped=false,starting=false;
     std::jthread monitor,io;
 
     State(fs::path path,std::span<const unsigned char> bytes,ExtensionWorkerOptions settings,
@@ -223,8 +225,8 @@ struct ExtensionWorker::State {
                         expired=true;
                         process->terminate(); // Close the only peer pipe ends and unblock pending stdin/stdout I/O.
                     }
-                    if(expired)CancelSynchronousIo(io.native_handle());
-                    wake.wait_until(lock,expired?now+25ms:deadline);
+                    if(expired || stopped)CancelSynchronousIo(io.native_handle());
+                    wake.wait_until(lock,expired || stopped?now+25ms:deadline);
                     continue;
                 }else{
                     if(process->exited())fail();
@@ -254,6 +256,7 @@ Json ExtensionWorker::request(std::string_view method,const Json& params,std::ch
         throw std::runtime_error("extension_worker_request");
     auto& s=*state_;
     std::unique_lock lock(s.mutex);
+    if(s.stopped)throw std::runtime_error("extension_worker_stopped");
     if(s.active)throw std::runtime_error("extension_worker_busy");
     if(s.process && s.process->exited())s.fail();
     if(s.openCircuit)throw std::runtime_error("extension_worker_circuit_open");
@@ -263,15 +266,18 @@ Json ExtensionWorker::request(std::string_view method,const Json& params,std::ch
     if(payload.size()>ExtensionRequestLimit)throw std::runtime_error("extension_worker_request_limit");
     try {
         if(!s.process){
+            s.starting=true;
             s.process=std::make_unique<SandboxProcess>();
             s.process->launch(s.profile,s.image);
+            s.starting=false;
         }
-    }catch(...){s.fail();throw;}
+    }catch(...){s.starting=false;s.fail();throw;}
     s.deadline=now+budget;
     if(ExtensionClock::now()>=s.deadline){s.fail();throw std::runtime_error("extension_worker_timeout");}
     auto& process=*s.process;
-    s.work=std::packaged_task<Reply()>([&process,policy=s.broker.get(),id,end=s.deadline,body=std::move(payload)]() mutable {
-        return exchange(process,body,id,policy,end);
+    s.work=std::packaged_task<Reply()>([&process,&cancelled=s.stopped,policy=s.broker.get(),id,end=s.deadline,body=std::move(payload),
+        allowWrite=method=="setFavorite" || method=="addToCollection"]() mutable {
+        return exchange(process,body,id,policy,end,allowWrite,cancelled);
     });
     auto result=s.work.get_future();
     s.active=true;
@@ -286,8 +292,10 @@ Json ExtensionWorker::request(std::string_view method,const Json& params,std::ch
         lock.lock();
         const bool timeout=s.expired || ExtensionClock::now()>=s.deadline;
         s.active=false;
-        s.fail();
+        if(s.stopped)s.process.reset();
+        else s.fail();
         s.wake.notify_one();
+        if(s.stopped)throw std::runtime_error("extension_worker_stopped");
         if(timeout)throw std::runtime_error("extension_worker_timeout");
         throw;
     }
@@ -295,6 +303,7 @@ Json ExtensionWorker::request(std::string_view method,const Json& params,std::ch
     s.active=false;
     s.idle=ExtensionClock::now();
     s.wake.notify_one();
+    if(s.stopped){s.process.reset();throw std::runtime_error("extension_worker_stopped");}
     if(s.expired || s.idle>=s.deadline){s.fail();throw std::runtime_error("extension_worker_timeout");}
     if(reply.remoteError)throw std::runtime_error("extension_worker_remote_error");
     return std::move(reply.value);
@@ -302,13 +311,34 @@ Json ExtensionWorker::request(std::string_view method,const Json& params,std::ch
 
 void ExtensionWorker::retry(){
     std::lock_guard lock(state_->mutex);
+    if(state_->stopped)throw std::runtime_error("extension_worker_stopped");
     if(state_->active)throw std::runtime_error("extension_worker_busy");
     state_->failures.clear();
     state_->openCircuit=false;
 }
 
+void ExtensionWorker::stop(){
+    auto& s=*state_;
+    std::lock_guard lock(s.mutex);
+    if(s.stopped)return;
+    s.stopped=true;
+    if(s.process && s.active)s.process->terminate();
+    else s.process.reset();
+    s.wake.notify_one();
+}
+
 bool ExtensionWorker::running() const {
     std::lock_guard lock(state_->mutex);
     return state_->process && !state_->process->exited();
+}
+bool ExtensionWorker::starting() const {return state_->starting;}
+bool ExtensionWorker::stopped() const {
+    return state_->stopped;
+}
+const std::atomic_bool& ExtensionWorker::cancellation() const {return state_->stopped;}
+
+bool ExtensionWorker::circuitOpen() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->openCircuit && !state_->stopped;
 }
 }

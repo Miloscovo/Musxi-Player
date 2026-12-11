@@ -44,6 +44,7 @@ public:
     FfmpegDecoder(const FfmpegDecoder&)=delete;
     FfmpegDecoder& operator=(const FfmpegDecoder&)=delete;
     void open(const std::wstring& localPath,PcmFormat output={});
+    void verifyExtensionAudio(const std::wstring& localPath);
     void close() noexcept;
     const DecodedAudioInfo& info() const;
     // Select endpoint PCM after opening, before the first read or seek.

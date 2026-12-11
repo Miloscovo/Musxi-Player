@@ -134,8 +134,7 @@ inline void launchExtensionProcess(ExtensionProcess& child,const std::filesystem
 inline std::string extensionChild(const std::filesystem::path& executable,std::wstring arguments,
     const std::filesystem::path& directory,const std::string& message,SECURITY_CAPABILITIES* sandbox=nullptr,
     const std::function<std::string(const std::string&)>& broker={},ULONGLONG hostTimeoutMs=20000,
-    const std::function<bool(std::string_view)>& consumeLine={}) {
-    constexpr size_t outputLimit=512*1024;
+    const std::function<bool(std::string_view)>& consumeLine={},size_t outputLimit=512*1024) {
     if(message.size()>4000)throw std::runtime_error("extension_child_io");
     ExtensionProcess child;
     launchExtensionProcess(child,executable,arguments,directory,sandbox);

@@ -23,11 +23,14 @@ private:
 
 class ExtensionCredentials {
 public:
-    explicit ExtensionCredentials(std::filesystem::path profile);
-    std::filesystem::path profile() const { return root_.parent_path(); }
+    explicit ExtensionCredentials(std::filesystem::path profile,const std::string& extensionId={});
+    std::filesystem::path profile() const { return profile_; }
     void store(const ExtensionScope&,std::span<const unsigned char>) const;
     ExtensionSecret load(const ExtensionScope&) const;
+    void erase(const ExtensionScope&) const;
+    void eraseExtension() const;
 private:
-    std::filesystem::path root_;
+    std::filesystem::path profile_,root_;
+    std::string extensionId_;
 };
 }

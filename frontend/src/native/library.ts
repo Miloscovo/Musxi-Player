@@ -1,8 +1,30 @@
 import { NativeError } from './types.ts';
 import { request, type CefTransport } from './transport.ts';
-export type MusicPlatform = 'kugou' | 'netease' | 'qq';
-export const platformNames: Record<MusicPlatform,string> = {kugou:'酷狗概念版',netease:'网易云音乐',qq:'QQ 音乐'};
-export interface Track { platform?: MusicPlatform | ''; platforms?:MusicPlatform[]; favorite?:boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
+export type BuiltinMusicPlatform = 'kugou' | 'netease' | 'qq';
+export type ExternalMusicPlatform = `ext:${string}:${string}`;
+export type MusicPlatform = BuiltinMusicPlatform | ExternalMusicPlatform;
+export const platformNames: Record<BuiltinMusicPlatform,string> = {kugou:'酷狗概念版',netease:'网易云音乐',qq:'QQ 音乐'};
+const externalPlatformPattern = /^ext:((?!musxi\.)[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})+):[0-9a-f]{32}$/;
+export function isExternalMusicPlatform(value: unknown): value is ExternalMusicPlatform {
+  const match = typeof value === 'string' && externalPlatformPattern.exec(value);
+  return !!match && match[0] === value && match[1].length <= 95;
+}
+function externalTrackPlatform(id: string): ExternalMusicPlatform | undefined {
+  const separator = id.lastIndexOf(':');
+  const platform = id.slice(0, separator), opaque = id.slice(separator+1);
+  if (isExternalMusicPlatform(platform) && opaque.length >= 2 && opaque.length <= 768
+    && opaque.length % 2 === 0 && !/[^0-9a-f]/.test(opaque)) return platform;
+}
+export function isBuiltinMusicPlatform(value: unknown): value is BuiltinMusicPlatform {
+  return typeof value === 'string' && Object.hasOwn(platformNames, value);
+}
+function isMusicPlatform(value: unknown): value is MusicPlatform {
+  return isBuiltinMusicPlatform(value) || isExternalMusicPlatform(value);
+}
+export function musicPlatformName(platform: MusicPlatform, label?: string) {
+  return isExternalMusicPlatform(platform) ? label || '外置音源' : platformNames[platform];
+}
+export interface Track { platform?: MusicPlatform | ''; platformLabel?: string; platforms?:MusicPlatform[]; favorite?:boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
 export type PlaybackOrder = 'sequential' | 'random' | 'repeat-one';
 export const audioQualities = ['128','320','flac','netease:hires','netease:jyeffect','kugou:high'] as const;
 export type AudioQuality = typeof audioQualities[number];
@@ -26,7 +48,7 @@ export function parsePlaybackSettings(value: unknown): PlaybackSettings {
 }
 export type LanPairingStatus = 'idle' | 'starting' | 'waiting' | 'verifying' | 'importing' | 'completed' | 'failed' | 'expired';
 export interface LanPairingResult {
-  platform: MusicPlatform;
+  platform: BuiltinMusicPlatform;
   ok: boolean;
   user?: string;
   error?: string;
@@ -34,7 +56,7 @@ export interface LanPairingResult {
 export interface LanPairingState {
   status: LanPairingStatus;
   mode?: 'multi' | 'single' | '';
-  platforms?: MusicPlatform[];
+  platforms?: BuiltinMusicPlatform[];
   qr?: string;
   code?: string;
   computerName?: string;
@@ -49,8 +71,8 @@ export interface LibraryState {
   playlistIncomplete?: boolean;
   favoritesCount?: number;
   recent?:Track[];
-  accounts?: {platform: MusicPlatform;name:string;connected:boolean;user:string;error:string;avatar?:string;verifying?:boolean;playlistsReady?:boolean;membership?:{name:string;expiresAt?:number}}[];
-  loginPlatform?: MusicPlatform;
+  accounts?: {platform: BuiltinMusicPlatform;name:string;connected:boolean;user:string;error:string;avatar?:string;verifying?:boolean;playlistsReady?:boolean;membership?:{name:string;expiresAt?:number}}[];
+  loginPlatform?: BuiltinMusicPlatform;
   pairing?: LanPairingState;
   connected: boolean; busy: boolean; user: string; status: string; notice: string; qr: string; avatar: string;
   playlists: Track[]; localPlaylists?: Track[]; tracks: Track[]; trackCount: number; playlistId: string; playlistName: string;
@@ -58,15 +80,16 @@ export interface LibraryState {
   playbackOrder?: PlaybackOrder;
   qualities?: { id: string; current: string; options: { id: AudioQuality; name: string }[] };
   search: Track[]; keywords: string; searchPage: number; searchMore: boolean; searchTotal: number;
-  now: { name: string; artist: string; cover: string; platform?: MusicPlatform | 'local' | ''; platforms?: MusicPlatform[]; liked?: boolean; canFavorite?: boolean };
-  menu: { id: string; liked: boolean; canFavorite: boolean; playlists: Track[]; providers?: { platform: MusicPlatform; liked: boolean; canFavorite: boolean; playlists: Track[] }[] };
+  now: { name: string; artist: string; cover: string; platform?: MusicPlatform | 'local' | ''; platformLabel?: string; platforms?: MusicPlatform[]; liked?: boolean; canFavorite?: boolean };
+  menu: { id: string; liked: boolean; canFavorite: boolean; playlists: Track[]; providers?: { platform: BuiltinMusicPlatform; liked: boolean; canFavorite: boolean; playlists: Track[] }[] };
   operation: { id: string; status: 'idle' | 'pending' | 'completed' | 'failed' | 'cancelled'; kind: string; error: string };
 }
 export type DiscoveryKind = 'songs' | 'playlists';
 export interface DiscoveryResult { status: 'pending' | 'completed' | 'failed'; rows: Track[] }
 export interface LibraryCommands {
-  'library.playDiscovery': {platform: MusicPlatform; id: string};
-  'library.search': { keywords: string; page: number };
+  'library.playDiscovery': {platform: BuiltinMusicPlatform; id: string};
+  'library.search': { keywords: string; page: number; extensionId?: string };
+  'library.sourceCollections': { extensionId: string };
   'library.open': { id: string };
   'library.play': { source: 'search' | 'library' | 'queue' | 'local' | 'recent'; id: string };
   'library.importLocal': Record<string, never>;
@@ -87,8 +110,8 @@ export interface LibraryCommands {
   'library.menu': { id: string };
   'library.favorite': { id: string; enabled: boolean; platform?: MusicPlatform };
   'library.add': { id: string; playlistId: string; platform?: MusicPlatform };
-  'library.login': {platform?:MusicPlatform}; 'library.logout': {platform?:MusicPlatform};
-  'library.pairStart': { mode: 'multi' } | { mode: 'single'; platform: MusicPlatform };
+  'library.login': {platform?:BuiltinMusicPlatform}; 'library.logout': {platform?:BuiltinMusicPlatform};
+  'library.pairStart': { mode: 'multi' } | { mode: 'single'; platform: BuiltinMusicPlatform };
   'library.pairStop': Record<string, never>;
   'library.sync': Record<string, never>; 'library.cancel': Record<string, never>;
 }
@@ -126,10 +149,23 @@ function validateRows(value: unknown): asserts value is Track[] {
     const r = object(row); fields(r, ['id', 'name', 'artist', 'cover'], 'string');
     if (r.album !== undefined) fields(r, ['album'], 'string');
     if (r.favorite !== undefined) fields(r, ['favorite'], 'boolean');
-    if(r.platform !== undefined && !['','kugou','netease','qq'].includes(r.platform as string))throw new NativeError(502,'Invalid music platform');
-    if(r.platforms !== undefined && (!Array.isArray(r.platforms) || r.platforms.length>3 || new Set(r.platforms).size!==r.platforms.length || r.platforms.some(p=>!['kugou','netease','qq'].includes(p))))throw new NativeError(502,'Invalid music platforms');
+    const id = r.id as string;
+    const external = externalTrackPlatform(id);
+    if ((id.startsWith('ext:') || isExternalMusicPlatform(r.platform)) && (!external || r.platform !== external))
+      throw new NativeError(502,'Invalid external track identity');
+    validateMusicPlatforms(r, external);
     fields(r, ['duration', 'count'], 'number'); fields(r, ['editable'], 'boolean');
   }
+}
+function validateMusicPlatforms(row: Record<string, unknown>, external?: ExternalMusicPlatform, local = false) {
+  if (row.platform !== undefined && row.platform !== '' && !(local && row.platform === 'local') && !isMusicPlatform(row.platform))
+    throw new NativeError(502,'Invalid music platform');
+  if (row.platformLabel !== undefined && (typeof row.platformLabel !== 'string' || row.platformLabel.length > 200))
+    throw new NativeError(502,'Invalid music platform label');
+  const allowed = external ? (platform: unknown) => platform === external : isBuiltinMusicPlatform;
+  if (row.platforms !== undefined && (!Array.isArray(row.platforms) || row.platforms.length > (external ? 1 : 3)
+    || new Set(row.platforms).size !== row.platforms.length || !row.platforms.every(allowed)))
+    throw new NativeError(502,'Invalid music platforms');
 }
 export function parseLibraryState(value: unknown): LibraryState {
   const v = object(value);
@@ -182,8 +218,7 @@ export function parseLibraryState(value: unknown): LibraryState {
     }
   }
   const now = object(v.now); fields(now, ['name', 'artist', 'cover'], 'string');
-  if(now.platform !== undefined && !['','local','kugou','netease','qq'].includes(now.platform as string))throw new NativeError(502,'Invalid playback platform');
-  if(now.platforms !== undefined && (!Array.isArray(now.platforms) || now.platforms.length>3 || new Set(now.platforms).size!==now.platforms.length || now.platforms.some(p=>!['kugou','netease','qq'].includes(p))))throw new NativeError(502,'Invalid playback platforms');
+  validateMusicPlatforms(now, isExternalMusicPlatform(now.platform) ? now.platform : undefined, true);
   if(now.liked !== undefined) fields(now, ['liked'], 'boolean');
   if(now.canFavorite !== undefined) fields(now, ['canFavorite'], 'boolean');
   const menu = object(v.menu); fields(menu, ['id'], 'string'); fields(menu, ['liked', 'canFavorite'], 'boolean'); validateRows(menu.playlists);
@@ -204,7 +239,9 @@ export function parseLyrics(value: unknown): Lyrics {
   const v = object(value); fields(v, ['id'], 'string');
   if (!['pending', 'ready'].includes(v.status as string)) throw new NativeError(502, 'Invalid lyrics status');
   if (!['search', 'library', 'queue', 'local', 'recent'].includes(v.source as string)) throw new NativeError(502, 'Invalid lyrics source');
-  if (!['', 'local', 'kugou', 'netease', 'qq'].includes(v.platform as string)) throw new NativeError(502, 'Invalid lyrics platform');
+  if (v.platform !== '' && v.platform !== 'local' && !isMusicPlatform(v.platform)) throw new NativeError(502, 'Invalid lyrics platform');
+  if (isExternalMusicPlatform(v.platform) && externalTrackPlatform(v.id as string) !== v.platform)
+    throw new NativeError(502, 'Invalid external lyrics identity');
   if (!['', 'lrc-file', 'embedded', 'online', 'cache', 'matched'].includes(v.origin as string)) throw new NativeError(502, 'Invalid lyrics origin');
   if (v.offsetMs !== undefined && (!Number.isInteger(v.offsetMs) || Math.abs(v.offsetMs as number)>600000)) throw new NativeError(502, 'Invalid lyrics offset');
   if (!['synced', 'plain', 'none'].includes(v.kind as string)) throw new NativeError(502, 'Invalid lyrics kind');
@@ -251,15 +288,17 @@ export function createLibraryClient(host: CefTransport) {
     },
     // Poll while status is 'pending'; discard replies whose id is no longer the current song.
     async lyrics(source: LyricsSource, id: string, signal?: AbortSignal, retryTranslation=false) { return parseLyrics(await request(host, 'library.lyrics', { source, id, ...(retryTranslation?{retryTranslation:true}:{}) }, { signal })); },
-    async discover(platform: MusicPlatform, kind: DiscoveryKind, token: string, signal?: AbortSignal): Promise<DiscoveryResult> {
+    async discover(platform: BuiltinMusicPlatform, kind: DiscoveryKind, token: string, signal?: AbortSignal): Promise<DiscoveryResult> {
       const value = object(await request(host, 'library.discover', {platform, kind, token}, {signal}));
       const {status, rows} = value;
       if (status !== 'pending' && status !== 'completed' && status !== 'failed') throw new NativeError(502, 'Invalid discovery status');
       validateRows(rows);
       return {status, rows};
     },
-    playDiscovery: (platform: MusicPlatform, id: string, signal?: AbortSignal) => dispatch('library.playDiscovery', {platform, id}, signal),
-    search: (keywords: string, page: number, signal?: AbortSignal) => dispatch('library.search', { keywords, page }, signal),
+    playDiscovery: (platform: BuiltinMusicPlatform, id: string, signal?: AbortSignal) => dispatch('library.playDiscovery', {platform, id}, signal),
+    search: (keywords: string, page: number, signal?: AbortSignal, extensionId?: string) =>
+      dispatch('library.search', { keywords, page, ...(extensionId ? { extensionId } : {}) }, signal),
+    sourceCollections: (extensionId: string, signal?: AbortSignal) => dispatch('library.sourceCollections', { extensionId }, signal),
     open: (id: string, signal?: AbortSignal) => dispatch('library.open', { id }, signal),
     play: (source: 'search' | 'library' | 'queue' | 'local' | 'recent', id: string, signal?: AbortSignal) => dispatch('library.play', { source, id }, signal),
     importLocal: (signal?: AbortSignal) => dispatch('library.importLocal', {}, signal),
@@ -280,9 +319,9 @@ export function createLibraryClient(host: CefTransport) {
     menu: (id: string, signal?: AbortSignal) => dispatch('library.menu', { id }, signal),
     favorite: (id: string, enabled: boolean, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.favorite', { id, enabled, ...(platform ? {platform} : {}) }, signal),
     add: (id: string, playlistId: string, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.add', { id, playlistId, ...(platform ? {platform} : {}) }, signal),
-    login: (signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.login', platform ? {platform} : {}, signal),
-    logout: (signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.logout', platform ? {platform} : {}, signal),
-    pairStart: (mode: 'multi' | 'single', platform?: MusicPlatform, signal?: AbortSignal) =>
+    login: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.login', platform ? {platform} : {}, signal),
+    logout: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.logout', platform ? {platform} : {}, signal),
+    pairStart: (mode: 'multi' | 'single', platform?: BuiltinMusicPlatform, signal?: AbortSignal) =>
       dispatch('library.pairStart', mode === 'single' && platform ? { mode: 'single', platform } : { mode: 'multi' }, signal),
     pairStop: (signal?: AbortSignal) => dispatch('library.pairStop', {}, signal),
     sync: (signal?: AbortSignal) => dispatch('library.sync', {}, signal),

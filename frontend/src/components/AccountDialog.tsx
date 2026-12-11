@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
-import { platformNames, safeImage, type MusicPlatform } from '../native/library';
+import { platformNames, safeImage, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import type { useLibrary } from '../composables/useLibrary';
 import neteaseIcon from '../assets/platforms/netease.jpg';
 import qqIcon from '../assets/platforms/qq.jpg';

@@ -23,6 +23,9 @@ RESERVED = re.compile(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", re.I)
 VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?", re.ASCII)
 LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
 PACKAGE_FIELDS = ("id", "name", "version", "permissions")
+MUSIC_REQUIRED = {"search", "listCollections", "listTracks", "resolveAudio"}
+MUSIC_OPTIONAL = {"auth", "favorites", "playlistWrite", "lyrics"}
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 class PackageError(Exception):
@@ -87,6 +90,59 @@ def strict_json(raw):
                       parse_constant=lambda _: require(False))
 
 
+def music_source(manifest):
+    # Draft points without an explicit runtime remain management-only.
+    points = [point for point in manifest["points"] if point["type"] == "MusicSourceProvider"
+              and point["version"] == 1 and "runtime" in point]
+    if not points:
+        return None
+    require(len(points) == 1, "invalid_music_source")
+    point = points[0]
+    require(point["runtime"] == "win32-x64" and point["entry"].lower().endswith(".exe"), "invalid_music_source")
+    capabilities = point.get("capabilities")
+    require(isinstance(capabilities, list) and all(isinstance(value, str) for value in capabilities),
+            "invalid_music_source")
+    names = set(capabilities)
+    require(len(names) == len(capabilities) and MUSIC_REQUIRED <= names <= MUSIC_REQUIRED | MUSIC_OPTIONAL,
+            "invalid_music_source")
+    network = point.get("network", {})
+    require(isinstance(network, dict) and network.keys() <= {"apiHosts", "audioHosts", "operations"}, "invalid_music_source")
+    hosts = {}
+    for kind in ("apiHosts", "audioHosts"):
+        allowed = network.get(kind, [])
+        require(isinstance(allowed, list) and len(allowed) <= 16 and all(
+            isinstance(host, str) and len(host) <= 253 and "." in host
+            and any(ch.isalpha() for ch in host.rsplit(".", 1)[1])
+            and all(DNS_LABEL.fullmatch(label) for label in host.split(".")) for host in allowed),
+            "invalid_music_source")
+        require(len(set(allowed)) == len(allowed), "invalid_music_source")
+        hosts[kind] = allowed
+    operations = network.get("operations", {})
+    require(isinstance(operations, dict) and len(operations) <= 16, "invalid_music_source")
+    for name, operation in operations.items():
+        require(LABEL.fullmatch(name) and isinstance(operation, dict) and operation.keys() <= {
+            "host", "path", "queryKeys", "bodyKeys", "responseFields", "authenticated"},
+            "invalid_music_source")
+        require(operation.get("host") in hosts["apiHosts"], "invalid_music_source")
+        path = operation.get("path")
+        require(isinstance(path, str) and len(path) <= 1024 and path.startswith("/")
+                and not path.startswith("//") and all(33 <= ord(ch) <= 126 and ch not in "?#\\" for ch in path),
+                "invalid_music_source")
+        for field in ("queryKeys", "bodyKeys", "responseFields"):
+            keys = operation.get(field, [])
+            require(isinstance(keys, list) and len(keys) <= 24 and all(
+                isinstance(key, str) and LABEL.fullmatch(key) for key in keys), "invalid_music_source")
+            require(len(set(keys)) == len(keys), "invalid_music_source")
+        require(not operation.get("bodyKeys") or names & {"favorites", "playlistWrite"}, "invalid_music_source")
+        require(type(operation.get("authenticated", False)) is bool
+                and (not operation.get("authenticated") or "auth" in names), "invalid_music_source")
+    auth_hosts = {operation["host"] for operation in operations.values() if operation.get("authenticated")}
+    require(len(auth_hosts) == int("auth" in names), "invalid_music_source")
+    if auth_hosts:
+        hosts["authHost"] = next(iter(auth_hosts))
+    return {"capabilities": capabilities, "operations": operations, **hosts}
+
+
 def manifest_data(raw, host_version):
     data = strict_json(raw)
     require(isinstance(data, dict) and type(data.get("schemaVersion")) is int and data["schemaVersion"] == 1)
@@ -118,6 +174,7 @@ def manifest_data(raw, host_version):
         entry = file_path(point.get("entry"))
         require(entry.lower() in declared and declared[entry.lower()]["path"] == entry)
     require(sum(item["size"] for item in files) <= MAX_TOTAL, "package_too_large")
+    music_source(data)
     return data, declared
 
 
@@ -202,10 +259,11 @@ def read_signature_input(path, limit):
 
 
 class Store:
-    def __init__(self, root, version, trusted_publishers=()):
+    def __init__(self, root, version, trusted_publishers=(), music_publishers=()):
         self.root = no_reparse(root)
         self.version = version
         self.trusted_publishers = trusted_publishers
+        self.music_publishers = music_publishers
         self.stage = no_reparse(root / "staging")
         self.versions = no_reparse(root / "versions")
         self.registry = no_reparse(root / "registry.json")
@@ -234,10 +292,11 @@ class Store:
                 if KEY.fullmatch(path.name) and path.name not in keep:
                     shutil.rmtree(no_reparse(path))
 
-    def summary(self, item, directory):
+    def summary(self, item, directory, publishers=None):
         summary = {key: item[key] for key in PACKAGE_FIELDS}
         unverified = summary | {"source": "unverified"}
-        if not self.trusted_publishers:
+        publishers = self.trusted_publishers if publishers is None else publishers
+        if not publishers:
             return unverified
         try:
             directory = no_reparse(directory)
@@ -249,7 +308,7 @@ class Store:
             require(isinstance(manifest, dict) and all(manifest.get(key) == value for key, value in summary.items()))
         except (OSError, ValueError, PackageError):
             return unverified
-        for publisher in self.trusted_publishers:
+        for publisher in publishers:
             try:
                 verify_signature(raw, signature, publisher["publicKey"])
             except (OSError, ValueError, PackageError):
@@ -261,6 +320,61 @@ class Store:
         return [{"package": self.summary(record["active"], self.versions / record["active"]["key"]),
                  "previous": (record.get("previous") or {}).get("version")}
                 for _, record in sorted(self.active.items())]
+
+    def music_sources(self):
+        result = []
+        for _, record in sorted(self.active.items()):
+            item = record["active"]
+            try:
+                directory = self.location(self.versions, item["key"])
+                raw = read_signature_input(directory / "manifest.json", 64 * 1024)
+                require(hashlib.sha256(raw).hexdigest() == item.get("digest"))
+                manifest, _ = manifest_data(raw, self.version)
+                require(all(manifest[key] == item[key] for key in PACKAGE_FIELDS))
+                source = music_source(manifest)
+                if source is None:
+                    continue
+                activation = record.get("activation", item["key"])
+                require(isinstance(activation, str) and KEY.fullmatch(activation))
+                signature_path = no_reparse(directory / "manifest.sig")
+                signature = read_signature_input(signature_path, 64) if signature_path.exists() else b""
+                summary = self.summary(item, directory, self.music_publishers)
+                identity = bytes.fromhex(activation + item["digest"]) + signature
+                identity += summary.get("publisher", "").encode("utf-8")
+                del source["operations"]
+                result.append(summary | source | {"approval": hashlib.sha256(identity).hexdigest()})
+            except (OSError, ValueError, TypeError, KeyError, PackageError):
+                continue
+        return result
+
+    def music_source_runtime(self, id_, approval):
+        id_ = package_id(id_)
+        descriptor = next((source for source in self.music_sources() if source["id"] == id_), None)
+        require(descriptor is not None and descriptor["approval"] == approval, "music_source_changed")
+        item = self.active[id_]["active"]
+        directory = self.location(self.versions, item["key"])
+        raw = read_signature_input(directory / "manifest.json", 64 * 1024)
+        require(hashlib.sha256(raw).hexdigest() == item["digest"], "digest_mismatch")
+        manifest, declared = manifest_data(raw, self.version)
+        point = next(p for p in manifest["points"] if p["type"] == "MusicSourceProvider"
+                     and p["version"] == 1 and "runtime" in p)
+        for record in declared.values():
+            path = directory
+            for part in record["path"].split("/"):
+                path = no_reparse(path / part)
+            with path.open("rb") as payload:
+                require(os.fstat(payload.fileno()).st_size == record["size"], "digest_mismatch")
+                digest = hashlib.sha256()
+                remaining = record["size"]
+                while remaining:
+                    block = payload.read(min(64 * 1024, remaining))
+                    require(bool(block), "digest_mismatch")
+                    digest.update(block)
+                    remaining -= len(block)
+                require(not payload.read(1) and digest.hexdigest() == record["sha256"], "digest_mismatch")
+        entry = point["entry"]
+        return descriptor | {"key": item["key"], "entry": entry, "sha256": declared[entry.lower()]["sha256"],
+                             "size": declared[entry.lower()]["size"], **music_source(manifest)}
 
     def prepare(self, source):
         self.stage.mkdir(parents=True, exist_ok=True)
@@ -285,7 +399,8 @@ class Store:
             raise
 
     def collect_versions(self):
-        referenced = {item["key"] for record in self.active.values() for item in record.values()}
+        referenced = {record[slot]["key"] for record in self.active.values()
+                      for slot in ("active", "previous") if slot in record}
         self.clean(self.versions, referenced)
 
     def install(self, ticket, repair=False):
@@ -319,6 +434,7 @@ class Store:
             require("previous" in record, "package_not_found")
             record["active"], record["previous"] = record["previous"], record["active"]
             require(self.location(self.versions, record["active"]["key"]).is_dir(), "package_not_found")
+            record["activation"] = uuid.uuid4().hex
         else:
             del self.active[id_]
         atomic_json(self.registry, self.active)
@@ -345,10 +461,14 @@ def main():
             def emit_progress(progress):
                 write_reply({"progress": progress})
         return command(Path(sys.argv[1]), sys.argv[2], request, emit_progress)
-    store = Store(Path(sys.argv[1]), sys.argv[2], request.get("trustedPublishers", []))
+    store = Store(Path(sys.argv[1]), sys.argv[2], request.get("trustedPublishers", []), request.get("musicPublishers", []))
     operation = request["operation"]
     if operation == "prepare":
         return store.prepare(Path(request["source"]))
+    if operation == "musicSources":
+        return store.music_sources()
+    if operation == "musicSourceRuntime":
+        return store.music_source_runtime(request["id"], request["approval"])
     if operation == "cleanup":
         store.clean(store.stage)
         store.collect_versions()
@@ -360,7 +480,10 @@ def main():
         store.change(operation, request["id"], request.get("keepData", True))
     else:
         require(operation == "list", "invalid_operation")
-    return store.snapshot()
+    packages = store.snapshot()
+    if request.get("includeMusicSources") is True:
+        return {"packages": packages, "musicSources": store.music_sources()}
+    return packages
 
 
 if __name__ == "__main__":

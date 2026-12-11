@@ -1,6 +1,7 @@
 #pragma once
 #include "extension_broker.hpp"
 #include <memory>
+#include <atomic>
 
 namespace musxi::cef_adapter {
 inline constexpr size_t ExtensionRequestLimit=64*1024;
@@ -23,7 +24,12 @@ public:
 
     nlohmann::json request(std::string_view method,const nlohmann::json& params,std::chrono::milliseconds budget);
     void retry();
+    void stop();
     bool running() const;
+    bool starting() const;
+    bool stopped() const;
+    const std::atomic_bool& cancellation() const;
+    bool circuitOpen() const;
 private:
     struct State;
     std::unique_ptr<State> state_;

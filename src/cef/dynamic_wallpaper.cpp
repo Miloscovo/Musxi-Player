@@ -97,6 +97,7 @@ Json wallpaperExtensionFields() {
 }
 void switchWallpaper(bool next,bool persist=false) {
     if(enabled==next && !preferencesFailed && !persist)return;
+    std::lock_guard preferencesLock(extensionPreferencesMutex);
     auto legacy=readProject(configPath);
     auto prefs=loadExtensionPreferences(extensionPath,configPath,legacy);
     if(prefs["enabled"].value(WallpaperExtensionId,false)!=next || !prefs["enabled"].contains(WallpaperExtensionId)) {
@@ -265,6 +266,7 @@ void initDynamicWallpaper(const fs::path& profile,const fs::path& assets,bool sm
                 packageStatus="error";
             }
         }
+        std::lock_guard preferencesLock(extensionPreferencesMutex);
         auto prefs=loadExtensionPreferences(extensionPath,configPath,saved);
         enabled=(testing || !installedVersion.empty()) && prefs["enabled"].value(WallpaperExtensionId,false);
     }

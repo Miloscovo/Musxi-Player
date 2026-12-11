@@ -3,7 +3,18 @@ const fs=require('node:fs/promises');
 const {cacheAudio,closeAudioDownloads,discardAudioCache}=require('./netease.cjs');
 const {providers, platforms: PLATFORMS}=require('./music-providers.cjs');
 const NAMES = Object.fromEntries(PLATFORMS.map(platform => [platform, providers[platform].name]));
-const platformOf = id => String(id).startsWith('netease:') ? 'netease' : String(id).startsWith('qq:') ? 'qq' : 'kugou';
+const externalTrack = /^(ext:((?!musxi\.)[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})+):[0-9a-f]{32}):(?:[0-9a-f]{2}){1,384}$/;
+function platformOf(id) {
+  const value = String(id);
+  if (value.startsWith('ext:')) {
+    const match = externalTrack.exec(value);
+    return match && match[0] === value && match[2].length <= 95 ? match[1] : '';
+  }
+  if (value.startsWith('local:')) return 'local';
+  const separator = value.indexOf(':');
+  const prefix = separator < 0 ? '' : value.slice(0, separator);
+  return PLATFORMS.includes(prefix) ? prefix : 'kugou';
+}
 function hasCredentials(platform, session) {
   if (platform === 'qq') return !!session?.credential && typeof session.credential === 'object' &&
     !Array.isArray(session.credential) && Object.keys(session.credential).length > 0;
@@ -299,6 +310,8 @@ class MultiPlatform {
   }
   async run(request,background=false) {
     const op=request.op;
+    if ([request.id, request.playlistId, request.track?.id].some(id => typeof id === 'string' && id.startsWith('ext:')))
+      throw Error('外置音源由宿主处理');
     if(typeof request.profileDir==='string' && request.profileDir)this.profileDir=request.profileDir;
     if(op==='discovery')return this.discovery(request);
     if(op==='startup') {this.cancelPlayback();return this.startStartup(request);}

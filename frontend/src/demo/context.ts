@@ -1,5 +1,5 @@
 import type { CefTransport } from '../native/transport.ts';
-import { platformNames, type Track, type PlaybackOrder, type AudioQuality, type MusicPlatform } from '../native/library.ts';
+import { isBuiltinMusicPlatform, platformNames, type Track, type PlaybackOrder, type AudioQuality, type BuiltinMusicPlatform as MusicPlatform } from '../native/library.ts';
 import { NativeError } from '../native/types.ts';
 import { createDemoLibrary, createDemoPlayer, demoPlaylistSongs, demoSongs } from './data.ts';
 import { createDemoLyricsMatch } from './lyricsMatch.ts';
@@ -102,7 +102,7 @@ export function createDemoTransport(): CefTransport {
     library.recent=[recent,...(library.recent || []).filter(row=>!matches(row))].slice(0,500);
     enqueue(song); library.queueCurrentId = song.id;
     player = { ...player, trackId: song.id, opened: true, playing: true, requestedPlaying: true, phase: 'playing', positionMs: 0, durationMs: song.duration };
-    library.now = { name: song.name, artist: song.artist, cover: song.cover, platform: song.id.startsWith('local:') ? 'local' : song.platform || 'kugou', platforms:song.platforms, liked: song.platform && song.platform!=='kugou' ? !!platformLikes.get(song.platform)?.has(song.id) : lists.get('demo-favorites')!.some(row => row.id === song.id), canFavorite: !song.id.startsWith('local:') };
+    library.now = { name: song.name, artist: song.artist, cover: song.cover, platform: song.id.startsWith('local:') ? 'local' : song.platform || 'kugou', platforms:song.platforms, liked: isBuiltinMusicPlatform(song.platform) && song.platform!=='kugou' ? !!platformLikes.get(song.platform)?.has(song.id) : lists.get('demo-favorites')!.some(row => row.id === song.id), canFavorite: !song.id.startsWith('local:') };
     library.qualities = { id: song.id, current: '128', options: [] };
     lastTick = Date.now(); emit('player.trackChanged');
   }
@@ -127,6 +127,8 @@ export function createDemoTransport(): CefTransport {
     if(command==='extensions.webwallgl.import')return null;
     if(command==='extensions.packages.list')return [];
     if(command==='extensions.packages.prepare')return null;
+    if(command==='extensions.retry')fail('找不到可重试的外置音源',404);
+    if(command==='extensions.musicSource.configure')return null;
     if(command==='extensions.setEnabled') {
       if(p.id!==wallpaperExtensionId || typeof p.enabled!=='boolean')fail('无效扩展操作或参数',400);
       setWallpaperEnabled(p.enabled);
@@ -222,7 +224,9 @@ export function createDemoTransport(): CefTransport {
         origin: lines.length ? 'lrc-file' : '', kind: lines.length ? 'synced' : 'none', lines }, p.retryTranslation === true);
     }
     switch (command) {
+      case 'library.sourceCollections': return fail('演示模式未安装外置音源', 404);
       case 'library.search': {
+        if (p.extensionId !== undefined) return fail('演示模式未安装外置音源', 404);
         const keyword = String(p.keywords).trim().toLocaleLowerCase();
         library.keywords = p.keywords; library.searchPage = p.page;
         const matches = songs.filter(song => !song.id.startsWith('local:') && keyword && [song.name, song.artist, song.album || ''].some(field => field.toLocaleLowerCase().includes(keyword)));

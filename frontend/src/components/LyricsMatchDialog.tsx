@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { native } from '../native/client';
-import { platformNames, type MusicPlatform } from '../native/library';
+import { platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import type { MatchState } from '../native/lyricsMatch';
 import { activeLyricLine } from '../composables/lyrics';
 import { useLyricsTranslation } from '../composables/lyricsTranslation';
