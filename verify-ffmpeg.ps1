@@ -4,9 +4,17 @@ param(
     [string]$RuntimeDirectory,
     [string]$PublicReleaseTag,
     [string]$PublicSourceRevision,
-    [switch]$SourceMaterials
+    [switch]$SourceMaterials,
+    [ValidateSet('Development','Validation','Distribution')][string]$Mode = 'Distribution'
 )
 $ErrorActionPreference = 'Stop'
+if ($Mode -ne 'Distribution') {
+    if ($SourceMaterials -or $PublicReleaseTag -or $PublicSourceRevision) {
+        throw 'Release evidence requires Distribution mode.'
+    }
+    & "$PSScriptRoot/scripts/check-development-sdk.ps1" -FfmpegRoot $FfmpegRoot -CefRoot $CefRoot -RuntimeDirectory $RuntimeDirectory -Mode $Mode
+    return
+}
 $manifest = Get-Content -LiteralPath "$PSScriptRoot/licenses/FFmpeg-build.json" -Raw | ConvertFrom-Json
 function Assert-Hash([string]$Path, [string]$Expected) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing FFmpeg material: $Path" }

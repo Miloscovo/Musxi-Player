@@ -15,6 +15,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Check native SDK policies without vendor binaries
+        shell: pwsh
+        run: ./tests/sdk-modes.ps1
+
       - name: Configure CMake
         run: cmake -S . -B build -A x64 -DMUSXI_ENABLE_CEF=OFF -DMUSXI_ENABLE_FFMPEG=OFF
 

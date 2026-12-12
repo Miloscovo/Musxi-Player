@@ -27,14 +27,14 @@ SetupLogging=yes
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "..\build\cef-msvc\src\cef\Release\MusxiPlayerWeb.exe"; DestDir: "{app}"; DestName: "MusxiPlayerTest.exe"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\MusxiPlayerWeb.dll"; DestDir: "{app}"; DestName: "MusxiPlayerTest.dll"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion; Excludes: "MusxiPlayerWeb.dll,d3dcompiler_47.dll"
-Source: "..\build\cef-msvc\src\cef\Release\*.pak"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\icudtl.dat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\v8_context_snapshot.bin"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\vk_swiftshader_icd.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\cef-msvc\src\cef\Release\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs
+Source: "..\build\cef-distribution\src\cef\Release\MusxiPlayerWeb.exe"; DestDir: "{app}"; DestName: "MusxiPlayerTest.exe"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\MusxiPlayerWeb.dll"; DestDir: "{app}"; DestName: "MusxiPlayerTest.dll"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion; Excludes: "MusxiPlayerWeb.dll,d3dcompiler_47.dll"
+Source: "..\build\cef-distribution\src\cef\Release\*.pak"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\icudtl.dat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\v8_context_snapshot.bin"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\vk_swiftshader_icd.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\cef-distribution\src\cef\Release\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs
 Source: "..\frontend\dist\*"; DestDir: "{app}\ui-vue"; Flags: ignoreversion recursesubdirs
 Source: "..\build\cef-license.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\ffmpeg-license.txt"; DestDir: "{app}"; DestName: "LICENSE-FFmpeg.txt"; Flags: ignoreversion

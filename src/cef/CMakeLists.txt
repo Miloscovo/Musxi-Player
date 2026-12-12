@@ -2,7 +2,7 @@
 if(NOT MSVC)
   message(FATAL_ERROR "CEF requires an MSVC-compatible toolchain. Native C++17 builds still support MinGW.")
 endif()
-set(CEF_ROOT "" CACHE PATH "Unpacked current Windows CEF binary distribution")
+set(CEF_ROOT "$ENV{CEF_ROOT}" CACHE PATH "Unpacked current Windows CEF binary distribution")
 if(NOT EXISTS "${CEF_ROOT}/cmake/FindCEF.cmake")
   message(FATAL_ERROR "Set CEF_ROOT to a current Windows CEF SDK; no SDK is downloaded or downgraded automatically.")
 endif()
@@ -17,10 +17,10 @@ find_package(CEF REQUIRED)
 # Keep the wrapper, bridge and host consistent with the C++17 application.
 list(REMOVE_ITEM CEF_COMPILER_DEFINES _HAS_EXCEPTIONS=0)
 execute_process(COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
-  -File "${PROJECT_SOURCE_DIR}/verify-ffmpeg.ps1" -FfmpegRoot "${FFMPEG_ROOT}" -CefRoot "${CEF_ROOT}"
+  -File "${PROJECT_SOURCE_DIR}/verify-ffmpeg.ps1" -FfmpegRoot "${FFMPEG_ROOT}" -CefRoot "${CEF_ROOT}" -Mode "${MUSXI_SDK_MODE}"
   RESULT_VARIABLE cef_ffmpeg_audit_result)
 if(NOT cef_ffmpeg_audit_result EQUAL 0)
-  message(FATAL_ERROR "CEF embedded FFmpeg distribution evidence check failed.")
+  message(FATAL_ERROR "CEF SDK check failed (${MUSXI_SDK_MODE}).")
 endif()
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" "${CMAKE_CURRENT_BINARY_DIR}/libcef_dll_wrapper")
 set_target_properties(libcef_dll_wrapper PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)

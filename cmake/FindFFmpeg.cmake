@@ -1,18 +1,21 @@
 # Explicit SDK only: never mix PATH/MSYS headers with an unrelated DLL set.
-set(FFMPEG_ROOT "" CACHE PATH "Unpacked Windows x64 FFmpeg shared SDK")
+set(FFMPEG_ROOT "$ENV{FFMPEG_ROOT}" CACHE PATH "Unpacked Windows x64 FFmpeg shared SDK")
 find_program(MUSXI_POWERSHELL NAMES pwsh powershell REQUIRED)
 execute_process(COMMAND "${MUSXI_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
-  -File "${PROJECT_SOURCE_DIR}/verify-ffmpeg.ps1" -FfmpegRoot "${FFMPEG_ROOT}"
+  -File "${PROJECT_SOURCE_DIR}/verify-ffmpeg.ps1" -FfmpegRoot "${FFMPEG_ROOT}" -Mode "${MUSXI_SDK_MODE}"
   RESULT_VARIABLE ffmpeg_audit_result)
 if(NOT ffmpeg_audit_result EQUAL 0)
-  message(FATAL_ERROR "FFmpeg distribution evidence check failed; update the audit before building a new SDK.")
+  message(FATAL_ERROR "FFmpeg SDK check failed (${MUSXI_SDK_MODE}). See docs/ffmpeg-development.md.")
 endif()
 if(NOT IS_DIRECTORY "${FFMPEG_ROOT}/include")
   message(FATAL_ERROR "Set FFMPEG_ROOT to a shared FFmpeg SDK (see setup-ffmpeg.ps1).")
 endif()
-file(READ "${FFMPEG_ROOT}/include/libavutil/ffversion.h" ffmpeg_version_header)
-string(REGEX MATCH "FFMPEG_VERSION \"([^\"]+)\"" _ "${ffmpeg_version_header}")
-set(FFmpeg_VERSION "${CMAKE_MATCH_1}")
+set(FFmpeg_VERSION "unknown")
+if(EXISTS "${FFMPEG_ROOT}/include/libavutil/ffversion.h")
+  file(READ "${FFMPEG_ROOT}/include/libavutil/ffversion.h" ffmpeg_version_header)
+  string(REGEX MATCH "FFMPEG_VERSION \"([^\"]+)\"" _ "${ffmpeg_version_header}")
+  set(FFmpeg_VERSION "${CMAKE_MATCH_1}")
+endif()
 set(FFmpeg_RUNTIME_FILES "")
 foreach(component avformat avcodec avutil swresample)
   set(library "${FFMPEG_ROOT}/lib/${component}.lib")

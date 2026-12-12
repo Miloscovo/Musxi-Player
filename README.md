@@ -35,12 +35,11 @@ React 是默认界面，C++ 持有真实播放状态和云端媒体库状态。A
 准备 SDK 和服务依赖：
 
 1. 手动下载并解压 CEF Windows x64 Standard Binary Distribution。当前验证版本为 CEF `152.0.6+g708dc14` / Chromium `152.0.7977.83`，版本及来源见 [CEF 构建审计](licenses/CEF-Windows-Build-Audit.md)。下方假设解压目录为 `build/deps/cef-sdk`，该目录内应直接包含 `cmake/FindCEF.cmake`；也可把 `$cefRoot` 改为自己的 SDK 目录。构建脚本不会自动下载 CEF。
-2. 当前播放 SDK 已改为固定源码自行构建的 LGPL-2.1-or-later 共享库，目录约定为 `build/deps/ffmpeg-musxi-a5923073-msvc`。准备与当前清单匹配的 `MusxiPlayer-FFmpeg-SDK-musxi-local-2.zip`，首次运行 `./setup-ffmpeg.ps1 -SdkArchive <SDK ZIP 路径>`，之后可直接运行 `./setup-ffmpeg.ps1` 校验。该 ZIP 已在本地生成，当前尚未公开发布。也可使用 `build-ffmpeg.ps1` 从源码重建，完整说明见 [发行核查记录](licenses/Release-Readiness.md)；不同工具链或路径的重建结果需要重新记录发行哈希，不能假定逐字节相同。
+2. 自备 Windows x64 FFmpeg 共享开发包，可使用第三方 SDK 或按[源码构建指南](docs/ffmpeg-development.md)自行编译。项目不提供预编译 SDK。开发模式无需匹配发行清单的二进制哈希。下例使用默认目录，也可以指定自己的路径。
 3. 运行 `./setup-cloud.ps1 -Package` 准备本机服务依赖，并把服务文件放入 `build/services`、Node.js 运行时放入 `build/runtime`。
 
 ```powershell
 $cefRoot = (Resolve-Path './build/deps/cef-sdk').Path
-./setup-ffmpeg.ps1
 $ffmpegRoot = (Resolve-Path './build/deps/ffmpeg-musxi-a5923073-msvc').Path
 ./setup-cloud.ps1 -Package
 
@@ -48,7 +47,7 @@ $ffmpegRoot = (Resolve-Path './build/deps/ffmpeg-musxi-a5923073-msvc').Path
 ./build/cef-msvc/src/cef/Release/MusxiPlayerWeb.exe
 ```
 
-`build.ps1` 会安装前端依赖、构建 React 页面和原生目标。运行测试时额外指定 `-Test -FixtureTool <带 libmp3lame/libvorbis/libopus 编码器的 ffmpeg.exe>`；该 CLI 只生成测试样本，不随应用分发，当前精简 SDK 不包含编码 CLI。CEF 构建会把已准备的 `build/services`、`build/runtime` 和界面资源部署到程序目录。
+`build.ps1` 会安装前端依赖、构建 React 页面和原生目标。默认使用 Development 模式。已有依赖可用 `-Offline` 离线构建，`-Mode Validation` 报告与发行清单的差异。运行测试时额外指定 `-Test -FixtureTool <带 libmp3lame/libvorbis/libopus 编码器的 ffmpeg.exe>`；该 CLI 只生成测试样本，不随应用分发，当前精简 SDK 不包含编码 CLI。CEF 构建会把已准备的 `build/services`、`build/runtime` 和界面资源部署到程序目录。
 
 PR 检查包含 QQ Python 桥接和扩展包测试。发布打包通过 `package.ps1` 自动运行 Windows 原生及 CEF 测试，构建或测试失败会中止打包。
 
