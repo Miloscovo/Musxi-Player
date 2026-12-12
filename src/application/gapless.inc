@@ -35,21 +35,16 @@ void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     cloudTempPath=local?L"":next.path;
     currentPlaybackTrack=next.track;
     audioTrackId=next.track.value("id","");
-    if(next.requestedId!=audioTrackId) {
-        for(auto& row:cloudQueue)if(row.value("id","")==next.requestedId)row=next.track;
-        std::set<std::string> ids;
-        cloudQueue.erase(std::remove_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return !ids.insert(row.value("id","")).second;}),cloudQueue.end());
-    }
-    cloudCurrent=-1;
-    for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==audioTrackId){cloudCurrent=i;break;}
+    if(next.requestedId!=audioTrackId)playbackQueue.resolve(next.requestedId,next.track);
+    playbackQueue.select(playbackQueue.find(audioTrackId));
     localActive=local;localCurrent=-1;
     if(local)for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==audioTrackId){localCurrent=i;break;}
     currentQuality=local?"":next.data.value("quality",currentQuality);
     libraryNowMenu=libraryMenu=Json::object();libraryQualities=Json::object();libraryMenuRequested=false;
     libraryQualityChange=libraryPlatformChange=false;
-    ++cloudGeneration;++libraryOperationId;libraryPlayGeneration=cloudGeneration;libraryPlayTrackId=audioTrackId;
+    ++cloudGeneration;++libraryOperationId;libraryPlayGeneration=cloudGeneration;playbackIntent.retarget(audioTrackId);
     libraryOperationKind="audio";libraryOperationStatus=pending?"pending":"completed";libraryOperationError.clear();
-    libraryNextPlay=nullptr;cloudAutoNext=false;cancelUnplayableSkip();
+    playbackIntent.cancelPending();cloudAutoNext=false;cancelUnplayableSkip();
     libraryPlayPaused=!audioBackend().snapshot().requestedPlaying;
     cloudNowTitle=cloud::toWide(next.track.value("name",""));cloudNowArtist=cloud::toWide(next.track.value("artist",""));
     cloudNowCover=next.track.value("cover","");

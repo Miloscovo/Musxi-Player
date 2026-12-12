@@ -2,12 +2,12 @@
 constexpr UINT ImportLocalFolder=WM_APP+47;
 bool localView=false,localActive=false,localLoaded=false,localImportPending=false;
 int localCurrent=-1;
-Json localTracks=Json::array();
-Json localFolders=Json::array();
+musxi::LibraryCatalog localCatalog;
+const auto& localTracks=localCatalog.tracks();
+const auto& localFolders=localCatalog.folders();
 size_t localIdHighWater=0;
 std::string localFolderId;
-std::future<Json> localScan;
-std::atomic_bool localCancelled{false};
+musxi::ScanTask localScan;
 bool savePlaybackHistory(const fs::path& file);
 bool localFormat(const fs::path& path) {
     auto extension=path.extension().wstring();CharLowerBuffW(extension.data(),static_cast<DWORD>(extension.size()));
@@ -42,23 +42,25 @@ void loadLocalCatalog(const fs::path& file) {
                 throw std::runtime_error("Invalid local track ID");
             (void)std::stoull(id.substr(6));
         }
-        localTracks=saved.at("tracks");
-        for(auto& row:localTracks)row["name"]=fs::u8path(row.at("path").get<std::string>()).filename().u8string();
-        localFolders=saved.value("folders",Json::array());
-        if(!localFolders.is_array())throw std::runtime_error("Invalid folders");
-        for(const auto& folder:localFolders)
+        auto rows=std::move(saved.at("tracks"));
+        for(auto& row:rows)row["name"]=fs::u8path(row.at("path").get<std::string>()).filename().u8string();
+        auto folders=saved.value("folders",Json::array());
+        if(!folders.is_array())throw std::runtime_error("Invalid folders");
+        for(const auto& folder:folders)
             if(!folder.at("id").is_string() || !folder.at("path").is_string() || !folder.at("name").is_string())throw std::runtime_error("Invalid folder");
         // Older catalogs did not record import roots; retain songs under their containing folders.
-        if(saved.value("version",0)==1)for(auto& row:localTracks) {
+        if(saved.value("version",0)==1)for(auto& row:rows) {
             const auto folder=fs::u8path(row.at("path").get<std::string>()).parent_path();
-            auto found=std::find_if(localFolders.begin(),localFolders.end(),[&](const Json& item){return localPathKey(fs::u8path(item.at("path").get<std::string>()))==localPathKey(folder);});
-            if(found==localFolders.end()) {
-                localFolders.push_back({{"id","local-folder:"+std::to_string(localFolders.size()+1)},{"path",folder.u8string()},{"name",folder.filename().u8string()}});
-                found=std::prev(localFolders.end());
+            auto found=std::find_if(folders.begin(),folders.end(),[&](const Json& item){return localPathKey(fs::u8path(item.at("path").get<std::string>()))==localPathKey(folder);});
+            if(found==folders.end()) {
+                folders.push_back({{"id","local-folder:"+std::to_string(folders.size()+1)},{"path",folder.u8string()},{"name",folder.filename().u8string()}});
+                found=std::prev(folders.end());
             }
             row["folders"]=Json::array({found->at("id")});
         }
-        localIdHighWater=localIdMaximum(localTracks,localFolders,std::max(localIdHighWater,saved.value("idHighWater",size_t{})));
+        const auto highWater=localIdMaximum(rows,folders,std::max(localIdHighWater,saved.value("idHighWater",size_t{})));
+        localCatalog.replace(std::move(rows),std::move(folders));
+        localIdHighWater=highWater;
     } catch(...) {notice(L"本地音乐记录读取失败，请重新导入文件夹");}
 }
 bool saveLocalCatalog(const Json& rows,const fs::path& file,const Json& folders=Json::array(),size_t highWater=0) {
@@ -86,14 +88,14 @@ Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::arr
     size_t added=0,skipped=0,removed=0;std::error_code error;
     fs::recursive_directory_iterator it(folder,rescan?fs::directory_options::none:fs::directory_options::skip_permission_denied,error),end;
     if(error)throw std::runtime_error("无法读取所选文件夹");
-    while(it!=end && !localCancelled.load()) {
+    while(it!=end && !localScan.cancelled.load()) {
         const auto entry=*it;
         if(entry.is_symlink(error))it.disable_recursion_pending();
         if(!error && entry.is_regular_file(error) && !error && localFormat(entry.path())) {
             const auto key=localPathKey(entry.path());
             foundPaths.insert(key);
             if(!seen.count(key))try {
-                musxi::FfmpegDecoder decoder(&localCancelled);decoder.open(entry.path().wstring());
+                musxi::FfmpegDecoder decoder(&localScan.cancelled);decoder.open(entry.path().wstring());
                 existing.push_back({{"id","local:"+nextId()},{"path",entry.path().u8string()},{"folders",Json::array({folderId})},
                     {"name",entry.path().filename().u8string()},{"artist","未知歌手"},{"album",""},{"cover",""},
                     {"duration",std::max<std::int64_t>(0,decoder.info().durationMs)},{"count",0},{"editable",false}});
@@ -110,7 +112,7 @@ Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::arr
         if(error){if(rescan)throw std::runtime_error("无法读取文件夹内容");++skipped;error.clear();}
     }
     if(rescan) {
-        if(localCancelled.load())throw std::runtime_error("扫描已取消");
+        if(localScan.cancelled.load())throw std::runtime_error("扫描已取消");
         for(auto& row:existing)if(!foundPaths.count(localPathKey(fs::u8path(row.at("path").get<std::string>())))) {
             auto& memberships=row["folders"];
             if(!memberships.is_array())continue;
@@ -124,17 +126,17 @@ Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::arr
 }
 void startLocalScan(const fs::path& folder) {
     if(localScan.valid())throw std::runtime_error("正在导入音乐，请稍后再试");
-    loadLocalCatalog(cloud::dataDir()/L"local-music.json");localCancelled=false;
-    localScan=std::async(std::launch::async,[folder,rows=localTracks,folders=localFolders,number=localIdHighWater]{return scanLocalFolder(folder,rows,folders,number);});
+    loadLocalCatalog(cloud::dataDir()/L"local-music.json");
+    localScan.start([folder,rows=localTracks,folders=localFolders,number=localIdHighWater]() mutable {return scanLocalFolder(folder,std::move(rows),std::move(folders),number);});
 }
 void startLocalRescan(const std::string& id) {
-    loadLocalCatalog(cloud::dataDir()/L"local-music.json");localCancelled=false;
+    loadLocalCatalog(cloud::dataDir()/L"local-music.json");
     Json selected=Json::array();for(const auto& folder:localFolders)if(id=="musxi:local" || folder.at("id")==id)selected.push_back(folder);
     if(id!="musxi:local" && selected.empty())throw std::runtime_error("本地文件夹不存在");
-    localScan=std::async(std::launch::async,[selected,rows=localTracks,folders=localFolders,number=localIdHighWater]() mutable {
+    localScan.start([selected,rows=localTracks,folders=localFolders,number=localIdHighWater]() mutable {
         size_t added=0,removed=0,skipped=0;
         for(const auto& folder:selected) {
-            auto result=scanLocalFolder(fs::u8path(folder.at("path").get<std::string>()),rows,folders,number,true);
+            auto result=scanLocalFolder(fs::u8path(folder.at("path").get<std::string>()),std::move(rows),folders,number,true);
             rows=std::move(result["tracks"]);number=result.at("idHighWater").get<size_t>();
             added+=result.value("added",size_t{});removed+=result.value("removed",size_t{});skipped+=result.value("skipped",size_t{});
         }
@@ -163,10 +165,10 @@ void chooseLocalFolder() {
     if(FAILED(result) && result!=HRESULT_FROM_WIN32(ERROR_CANCELLED))notice(L"无法导入音乐文件夹，请检查文件夹权限后重试");
 }
 void localTick() {
-    if(!localScan.valid() || localScan.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+    if(!localScan.ready())return;
     try {
-        auto result=localScan.get();auto rows=result.at("tracks");
-        auto folders=result.at("folders");
+        auto result=localScan.take();auto rows=std::move(result.at("tracks"));
+        auto folders=std::move(result.at("folders"));
         const auto highWater=result.at("idHighWater").get<size_t>();
         const bool saved=saveLocalCatalog(rows,cloud::dataDir()/L"local-music.json",folders,highWater);
         if(result.value("rescan",false) && !saved)throw std::runtime_error("保存失败");
@@ -174,14 +176,10 @@ void localTick() {
         if(result.value("rescan",false)) {
             std::set<std::string> retained;for(const auto& row:rows)retained.insert(row.at("id").get<std::string>());
             std::set<std::string> removed;for(const auto& row:localTracks)if(!retained.count(row.at("id").get<std::string>()))removed.insert(row.at("id").get<std::string>());
-            for(int index=(int)cloudQueue.size()-1;index>=0;--index) {
-                const auto id=cloudQueue[index].value("id","");
-                if(removed.count(id)) {cloudQueue.erase(cloudQueue.begin()+index);if(index<=cloudCurrent)--cloudCurrent;}
-            }
+            playbackQueue.removeMatching([&](const std::string& id){return removed.count(id);});
             if(removed.count(unplayableTrackId))cancelUnplayableSkip();
         }
-        localTracks=std::move(rows);
-        localFolders=std::move(folders);
+        localCatalog.replace(std::move(rows),std::move(folders));
         if(result.value("rescan",false)) {
             localCurrent=-1;for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==audioTrackId)localCurrent=i;
             savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
@@ -195,30 +193,17 @@ bool inLocalFolder(const Json& row,const std::string& id) {
     const auto folders=row.value("folders",Json::array());
     return std::find(folders.begin(),folders.end(),id)!=folders.end();
 }
-Json localPlaylistRows() {
-    auto result=Json::array();
-    for(const auto& folder:localFolders) {
-        const auto id=folder.at("id").get<std::string>();size_t count=0;
-        for(const auto& row:localTracks)if(inLocalFolder(row,id))++count;
-        result.push_back({{"id",id},{"name",folder.at("name")},{"artist",""},{"cover",""},{"duration",0},{"count",count},{"editable",false}});
-    }
-    return result;
-}
-Json localVisibleTracks() {
-    if(localFolderId.empty())return localTracks;
-    auto result=Json::array();for(const auto& row:localTracks)if(inLocalFolder(row,localFolderId))result.push_back(row);return result;
-}
 void playLocal(int index,bool resetFailures=true) {
     if(index<0 || index>=static_cast<int>(localTracks.size()))return;
     if(!closeAudio()){notice(L"无法释放上一首歌曲，请重试");return;}
-    ++cloudGeneration;++libraryOperationId;libraryNextPlay=nullptr;cloudAutoNext=false;cloudCurrent=-1;
+    ++cloudGeneration;++libraryOperationId;playbackIntent.cancelPending();cloudAutoNext=false;playbackQueue.select(-1);
     if(resetFailures)cancelUnplayableSkip();else unplayableSkipAt=0;
     libraryQualityChange=false;currentQuality.clear();
-    for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==localTracks[index].value("id","")){cloudCurrent=i;break;}
+    playbackQueue.select(playbackQueue.find(localTracks[index].value("id","")));
     localActive=true;localCurrent=index;const auto& row=localTracks[index];
     currentPlaybackTrack=row;
     libraryPlayPaused=false;libraryOperationKind="audio";libraryOperationStatus="pending";libraryOperationError.clear();
-    libraryPlayGeneration=cloudGeneration;libraryPlayTrackId=row.at("id").get<std::string>();
+    libraryPlayGeneration=cloudGeneration;playbackIntent.retarget(row.at("id").get<std::string>());
     cloudNowTitle=cloud::toWide(row.value("name",""));cloudNowArtist=cloud::toWide(row.value("artist",""));cloudNowCover.clear();
     if(!loadAndPlayAudio(fs::u8path(row.at("path").get<std::string>()).wstring(),libraryPlayTrackId)) {
         libraryOperationStatus="failed";libraryOperationError="无法打开本地歌曲，文件可能已移动或删除";

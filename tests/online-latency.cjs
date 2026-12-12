@@ -149,15 +149,55 @@ async function startupComparison() {
   return {conditions:'Synthetic 3-platform startup, 5 trials. Init 30/40/250ms, lists 25ms, KuGou covers 120ms, VIP 80ms, favorites 100ms, avatar/membership 40ms. Service timings; no accounts or public network.',
     previousServiceChain:summarize(previous),previousKnownUiDelayMs:800,cachedFirstSnapshot:summarize(cached),firstPlatformInteractive:summarize(first),allPlatformsInteractive:summarize(all),backgroundComplete:summarize(background)};
 }
+async function libraryContention(op) {
+  const inline=[],jobs=[];
+  for(let trial=0;trial<5;trial++)for(const mode of [inline,jobs]) {
+    const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(request){
+      if(request.op==='audio') {
+        await delay(25);
+        return {url:'fixture',track:{id:request.id}};
+      }
+      assert.equal(request.op,op);
+      await delay(250);
+      return op==='search'?{tracks:[],total:0,hasMore:false}:{playlists:[]};
+    }}]));
+    const manager=new MultiPlatform(adapters);
+    manager.accounts.kugou={connected:true};
+    try {
+      const first=manager.run({op,keywords:'fixture',page:1,...(mode===jobs?{libraryToken:'1'}:{})});
+      await delay(20);
+      const clicked=performance.now();
+      await first; // The bridge accepts the next line only after this reply.
+      await manager.run({op:'audio_start',id:'chosen',token:'C',cacheDir:'fixture'});
+      let audio;
+      do {
+        await delay(5);
+        audio=await manager.run({op:'audio_result',token:'C'});
+      } while(audio.status==='pending' && performance.now()-clicked<2000);
+      mode.push(performance.now()-clicked);
+      assert.equal(audio.data.track.id,'chosen');
+      if(mode===jobs) {
+        await manager.libraryJob.promise;
+        assert.equal((await manager.run({op:'library_result',libraryToken:'1'})).status,'ready');
+      }
+    } finally {await manager.close();}
+  }
+  return {inlineMs:inline,jobMs:jobs,inline:summarize(inline),job:summarize(jobs)};
+}
+
 (async()=>{
   if(process.argv[2]==='--startup') {
-    const results=await startupComparison();await fs.writeFile(path.join(__dirname,'../build/startup-playlists-results.json'),JSON.stringify(results,null,2));
+    const results=await startupComparison();await fs.writeFile(process.argv[3] || path.join(__dirname,'../build/startup-playlists-results.json'),JSON.stringify(results,null,2));
     console.log(JSON.stringify(results,null,2));return;
   }
   const results={conditions:'Synthetic 900-song playlists, 25ms per upstream request; audio 1MiB loopback, 64KiB/25ms; 5 trials. Service readiness only, not public-network latency or physical sound.',playlists:{}};
   for(const platform of ['netease','kugou','qq'])results.playlists[platform]=await playlists(platform);
   results.audio=await audio();
   results.playbackSwitch=await playbackSwitch();
+  results.libraryContention={
+    conditions:'Five pairs per operation. Synthetic 250 ms library work, play at 20 ms, 25 ms audio lookup, 5 ms polling. Service result only.',
+    search:await libraryContention('search'),sync:await libraryContention('sync')
+  };
   const output=path.resolve(process.argv[2] || path.join(__dirname,'../build/online-latency-results.json'));
   await fs.writeFile(output,JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));
 })().catch(error=>{console.error(error);process.exitCode=1;});

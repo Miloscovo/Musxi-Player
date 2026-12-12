@@ -1,0 +1,76 @@
+// Optional Release benchmark using the existing library-interface fixture.
+#include <chrono>
+
+static int benchmarkLibrary() {
+    cloud::testProfile=true;
+    (void)playerService();
+    const auto dir=fs::temp_directory_path()/("musxi-library-"+std::to_string(GetCurrentProcessId()));
+    require(fs::create_directory(dir),"benchmark directory already exists");
+    const auto file=dir/"catalog.json";
+    Json report=Json::array();
+    for(int count:{10000,50000,100000}) {
+        Json result={{"tracks",count}};
+        Json rows=Json::array();
+        const Json folders=Json::array({{{"id","local-folder:1"},{"name","Fixture"},{"path","fixture"}}});
+        for(int i=1;i<=count;++i) {
+            const auto name=std::to_string(i)+".flac";
+            rows.push_back({{"id","local:"+std::to_string(i)},{"name",name},
+                {"path","fixture/"+name},{"artist","Artist"},{"album","Album"},{"duration",180000},
+                {"folders",Json::array({"local-folder:1"})},{"cover",""},{"count",0},{"editable",false}});
+        }
+        auto measure=[&](const char* key,int iterations,auto action) {
+            using Clock=std::chrono::steady_clock;
+            for(int i=-1;i<iterations;++i) {
+                const auto start=Clock::now();
+                action();
+                const double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+                if(i>=0)result[key].push_back(ms);
+            }
+        };
+        localCatalog.replace(std::move(rows),folders);
+        measure("saveMs",5,[&]{require(saveLocalCatalog(localTracks,file,folders),"save failed");});
+        result["catalogBytes"]=fs::file_size(file);
+        const auto last="local:"+std::to_string(count);
+        measure("loadMs",5,[&]{
+            localLoaded=false;
+            localIdHighWater=0;
+            loadLocalCatalog(file);
+            require(localTracks.size()==size_t(count) && localFolders==folders && localIdHighWater==size_t(count) &&
+                localTracks.back().at("id")==last,"catalog round trip failed");
+        });
+        localView=true;
+        const auto params=Json{{"page",count/50}}.dump();
+        std::string snapshot;
+        const auto readPage=[&]{
+            auto reply=musxi::applicationLibrary("library.getState",params);
+            require(reply.code==0,"page read failed");
+            snapshot=std::move(reply.json);
+        };
+        measure("lastPageMs",20,readPage);
+        result["pageBytes"]=snapshot.size();
+        const auto page=Json::parse(snapshot);
+        require(page.at("localPlaylists").at(0).at("count")==count &&
+            page.at("trackCount")==count && page.at("tracks").size()==50 &&
+            page.at("tracks").back().at("id")==last && snapshot.find("fixture/")==std::string::npos,
+            "page boundary or redaction failed");
+        localCatalog.replace(localTracks);
+        measure("withoutFolderCountsMs",20,readPage);
+        require(Json::parse(snapshot).at("tracks")==page.at("tracks"),"control page changed");
+        localView=false;
+        accountState.setConnected(true);
+        cloudTracks=Json::array();
+        for(int i=1;i<=count;++i)cloudTracks.push_back({{"id",std::to_string(i)},{"name","Track"}});
+        const auto play=Json{{"source","library"},{"id",std::to_string(count)}}.dump();
+        measure("acceptLastPlayMs",20,[&]{
+            const auto generation=cloudGeneration;
+            const auto reply=musxi::applicationLibrary("library.play",play);
+            require(reply.code==0 && cloudGeneration>generation && libraryNextPlay.at("id")==std::to_string(count),
+                "selection not scheduled");
+        });
+        report.push_back(std::move(result));
+    }
+    fs::remove(file);
+    fs::remove(dir);
+    std::cout<<report.dump()<<'\n';
+    return 0;
+}

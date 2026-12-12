@@ -203,10 +203,11 @@ foreach(asset services runtime)
               "${CMAKE_SOURCE_DIR}/build/${asset}" "${CEF_TARGET_OUT_DIR}/${asset}")
   endif()
 endforeach()
-# Refresh Python-only edits and restore the current sources after bulk service staging.
+# Keep the library task protocol and extension helpers current after bulk staging.
 foreach(target cef_ui_assets cef_host)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/services"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/services/extension_packages.py"
-      "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py" "${CEF_TARGET_OUT_DIR}/services")
+      "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py"
+      "${CMAKE_SOURCE_DIR}/services/multi-platform.cjs" "${CEF_TARGET_OUT_DIR}/services")
 endforeach()

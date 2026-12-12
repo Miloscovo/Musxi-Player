@@ -146,8 +146,8 @@ bool restorePlaybackHistory(const fs::path& file) {
                 localIndex=i;path=fs::u8path(localTracks[i].at("path").get<std::string>());break;
             }
         }
-        recentTracks=std::move(recent);cloudQueue=std::move(queue);playbackOrder=mode;currentQuality=quality;currentPlaybackTrack=current;
-        cloudCurrent=-1;audioBackend().setVolume(volume);
+        recentTracks=std::move(recent);playbackQueue.replace(std::move(queue));playbackOrder=mode;currentQuality=quality;currentPlaybackTrack=current;
+        playbackQueue.select(-1);audioBackend().setVolume(volume);
         if(current.is_null())return true;
         cloudNowTitle=cloud::toWide(current.value("name",""));cloudNowArtist=cloud::toWide(current.value("artist",""));cloudNowCover=current.value("cover","");
         if(current.value("id","").rfind("ext:",0)==0)return true;
@@ -155,8 +155,8 @@ bool restorePlaybackHistory(const fs::path& file) {
         localActive=localIndex>=0;localCurrent=localIndex;
         audioTrackId=current.at("id").get<std::string>();
         if(!localActive)retainedPlaybackCache=cloudTempPath=path.wstring();
-        for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].at("id")==current.at("id")){cloudCurrent=i;break;}
-        libraryPlayTrackId=audioTrackId;libraryPlayGeneration=++cloudGeneration;libraryPlayPaused=true;
+        playbackQueue.select(playbackQueue.find(current.at("id").get<std::string>()));
+        playbackIntent.retarget(audioTrackId);libraryPlayGeneration=++cloudGeneration;libraryPlayPaused=true;
         libraryOperationKind="audio";libraryOperationStatus="pending";libraryOperationError.clear();
         const auto loaded=audioBackend().load(path.wstring());
         if(loaded)audioBackend().seek(static_cast<std::uint32_t>(position));

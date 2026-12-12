@@ -53,8 +53,8 @@ int main(int argc,char** argv) {
         closeAudio();
         // Exercise cloud download completion, with no login or network request.
         const auto cache=folder/"application-cache.wav";fs::copy_file(folder/"source.wav",cache,fs::copy_options::overwrite_existing);
-        cloudQueue=Json::array({{{"id","cloud-test"},{"name","Fixture"}}});
-        libraryPlayTrackId="cloud-test";libraryPlayGeneration=requestGeneration=++cloudGeneration;
+        playbackQueue.replace(Json::array({{{"id","cloud-test"},{"name","Fixture"}}}));
+        playbackIntent.retarget("cloud-test");libraryPlayGeneration=requestGeneration=++cloudGeneration;
         libraryOperationKind=cloudOperation="audio";libraryOperationStatus="pending";
         std::promise<Json> downloaded;cloudFuture=downloaded.get_future();
         downloaded.set_value({{"ok",true},{"data",{{"path",utf8(cache.wstring())},{"track",{{"id","cloud-test"},{"name","Fixture"},{"artist","Test"},{"cover",""}}}}}});
@@ -67,11 +67,11 @@ int main(int argc,char** argv) {
         closeAudio();const auto deadline=GetTickCount64()+2000;
         while(fs::exists(cache) && GetTickCount64()<deadline){pollAudio();Sleep(5);}
         require(!fs::exists(cache),"released cloud cache was not collected");
-        cloudCurrent=-1;cloudQueue=Json::array();libraryOperationStatus="idle";
+        playbackQueue.select(-1);playbackQueue.replace(Json::array());libraryOperationStatus="idle";
         const auto brokenCache=folder/"application-broken-cache.wav";
         {std::ofstream broken(brokenCache,std::ios::binary);broken<<"not audio";}
-        cloudQueue=Json::array({{{"id","cloud-broken"},{"name","Broken fixture"}}});
-        libraryPlayTrackId="cloud-broken";libraryPlayGeneration=requestGeneration=++cloudGeneration;
+        playbackQueue.replace(Json::array({{{"id","cloud-broken"},{"name","Broken fixture"}}}));
+        playbackIntent.retarget("cloud-broken");libraryPlayGeneration=requestGeneration=++cloudGeneration;
         libraryOperationKind=cloudOperation="audio";libraryOperationStatus="pending";
         std::promise<Json> failedDownload;cloudFuture=failedDownload.get_future();
         failedDownload.set_value({{"ok",true},{"data",{{"path",utf8(brokenCache.wstring())},
@@ -87,7 +87,7 @@ int main(int argc,char** argv) {
         const auto releaseDeadline=GetTickCount64()+2000;
         while(fs::exists(brokenCache) && GetTickCount64()<releaseDeadline){pollAudio();Sleep(5);}
         require(!fs::exists(brokenCache),"failed cloud cache was not released");
-        cloudCurrent=-1;cloudQueue=Json::array();libraryOperationStatus="idle";
+        playbackQueue.select(-1);playbackQueue.replace(Json::array());libraryOperationStatus="idle";
         const auto missing=folder/"missing.wav";fs::remove(missing);
         loadAndPlayAudio(missing.wstring(),"missing");
         const auto failedUntil=GetTickCount64()+2000;
@@ -105,12 +105,12 @@ int main(int argc,char** argv) {
         musxi::applicationPlayerCommand(musxi::PlayerCommand::Pause);
         musxi::applicationPlayerCommand(musxi::PlayerCommand::Seek,200);
         waitState([](auto s){return !s.pending && !s.playing && s.positionMs>=190;});
-        cloudConnected=true;localActive=false;
+        accountState.setConnected(true);localActive=false;
         require(musxi::applicationLibrary("library.setQuality","{\"id\":\"stale\",\"quality\":\"320\"}").code==409,"stale quality selection accepted");
         require(musxi::applicationLibrary("library.setQuality","{\"id\":\"recovered\",\"quality\":\"invalid\"}").code==400,"invalid quality accepted");
         require(musxi::applicationLibrary("library.setQuality","{\"id\":\"recovered\",\"quality\":\"320\"}").code==409,"unconfirmed quality accepted");
         const auto qualityCache=folder/"quality-cache.wav";fs::copy_file(folder/"source.wav",qualityCache,fs::copy_options::overwrite_existing);
-        libraryQualityChange=true;libraryPlayPaused=true;libraryPlayTrackId="recovered";
+        libraryQualityChange=true;libraryPlayPaused=true;playbackIntent.retarget("recovered");
         libraryPlayGeneration=requestGeneration=++cloudGeneration;libraryOperationStatus="pending";libraryOperationKind=cloudOperation="audio";
         std::promise<Json> qualityDownload;cloudFuture=qualityDownload.get_future();
         pollAudio();require(libraryOperationStatus=="pending","quality download falsely marked complete before its response");
@@ -119,16 +119,16 @@ int main(int argc,char** argv) {
         cloudTick();
         waitState([](auto s){return !s.pending && !s.playing && s.positionMs>=190 && s.positionMs<=220 && libraryOperationStatus=="completed";});
         require(currentQuality=="320" && audioTrackId=="recovered","quality switch lost song identity or quality");
-        cloudConnected=true;localView=false;cloudPlaylistId="queue-playlist";
+        accountState.setConnected(true);localView=false;cloudPlaylistId="queue-playlist";
         cloudTracks=Json::array({{{"id","playlist-first"},{"name","First"}},{{"id","playlist-second"},{"name","Second"}}});
-        cloudQueue=Json::array({cloudTracks[1]});libraryNextPlay=nullptr;
+        playbackQueue.replace(Json::array({cloudTracks[1]}));playbackIntent.cancelPending();
         require(musxi::applicationLibrary("library.playPlaylist","{\"id\":\"queue-playlist\"}").code==0,"cloud play-all rejected");
         require(cloudQueue.size()==2 && cloudQueue[0]["id"]=="playlist-second" && cloudQueue[1]["id"]=="playlist-first" && libraryNextPlay["id"]=="playlist-first" && libraryNextPlay["source"]=="queue","cloud play-all did not preserve/deduplicate the queue or schedule its first song");
-        libraryNextPlay=nullptr;
+        playbackIntent.cancelPending();
         // Real EOF -> corrupt downloaded audio -> immediate next, without a user command.
         closeAudio();cancelUnplayableSkip();libraryQualityChange=libraryPlatformChange=libraryPlayPaused=false;
-        cloudConnected=true;localActive=false;playbackOrder="sequential";cloudCurrent=-1;
-        cloudQueue=Json::array({{{"id","auto-start"},{"name","Start"}},{{"id","auto-broken"},{"name","Broken"}},{{"id","auto-good"},{"name","Good"}}});
+        accountState.setConnected(true);localActive=false;playbackOrder="sequential";playbackQueue.select(-1);
+        playbackQueue.replace(Json::array({{{"id","auto-start"},{"name","Start"}},{{"id","auto-broken"},{"name","Broken"}},{{"id","auto-good"},{"name","Good"}}}));
         std::vector<std::string> autoRequests;
         cloudRequestOverride=[&](const Json& request) {
             const auto id=request.value("id","");autoRequests.push_back(id);
@@ -154,9 +154,9 @@ int main(int argc,char** argv) {
         int repeatRequests=0;
         cloudRequestOverride=[&](const Json&){++repeatRequests;return Json{{"ok",false},{"error","Unexpected repeat download"}};};
         for(const auto& file:repeatFiles) {
-            closeAudio();playbackOrder="repeat-one";cloudCurrent=0;
+            closeAudio();playbackOrder="repeat-one";playbackQueue.select(0);
             currentPlaybackTrack={{"id","repeat-test"},{"name","Repeat fixture"}};
-            cloudQueue=Json::array({currentPlaybackTrack});libraryPlayTrackId="repeat-test";
+            playbackQueue.replace(Json::array({currentPlaybackTrack}));playbackIntent.retarget("repeat-test");
             libraryPlayGeneration=++cloudGeneration;libraryOperationStatus="completed";
             require(bool(loadAndPlayAudio(file.wstring(),"repeat-test")),"repeat fixture load rejected");
             s=waitState([](auto state){return state.playing && !state.pending;});
@@ -178,9 +178,9 @@ int main(int argc,char** argv) {
         require(repeatRequests==0,"single repeat unexpectedly requested another download");
         cloudRequestOverride=nullptr;closeAudio();
         const auto originalLocalTracks=localTracks;
-        localTracks=Json::array({{{"id","local:gapless-a"},{"name","A"},{"path",(folder/"gapless.wav").u8string()}},
-            {{"id","local:gapless-b"},{"name","B"},{"path",(folder/"gapless-mono.wav").u8string()}}});
-        cloudQueue=localTracks;playbackOrder="sequential";playLocal(0);
+        localCatalog.replace(Json::array({{{"id","local:gapless-a"},{"name","A"},{"path",(folder/"gapless.wav").u8string()}},
+            {{"id","local:gapless-b"},{"name","B"},{"path",(folder/"gapless-mono.wav").u8string()}}}));
+        playbackQueue.replace(localTracks);playbackOrder="sequential";playLocal(0);
         waitState([](auto state){return state.playing && !state.pending;});
         const auto continuousGeneration=audioBackend().snapshot().generation;
         waitState([](auto state){return state.trackId=="local:gapless-b" && state.playing;});
@@ -191,7 +191,7 @@ int main(int argc,char** argv) {
             waitState([&](auto state){return state.playing && audioBackend().snapshot().transitionToken!=token;});
             require(audioTrackId=="local:gapless-b" && audioBackend().snapshot().generation==continuousGeneration,"Application seamless loop changed source generation");
         }
-        closeAudio();localTracks=originalLocalTracks;cloudQueue=Json::array();
+        closeAudio();localCatalog.replace(originalLocalTracks);playbackQueue.replace(Json::array());
         std::cout<<"PASS real Application continuous queue and repeated gapless loop\n";
         const auto profile=folder/("history-check-"+std::to_string(GetCurrentProcessId()));
         fs::create_directories(profile/"cloud-cache");
@@ -202,7 +202,7 @@ int main(int argc,char** argv) {
         waitState([](auto s){return s.playing;});audioBackend().pause();audioBackend().seek(400);
         waitState([](auto s){return !s.pending && !s.playing && s.positionMs==400;});
         audioBackend().resume();waitState([](auto s){return s.playing && s.positionMs>410;});
-        cloudQueue=Json::array({currentPlaybackTrack});currentQuality="flac";playbackOrder="random";
+        playbackQueue.replace(Json::array({currentPlaybackTrack}));currentQuality="flac";playbackOrder="random";
         const auto history=profile/"playback-history.json";
         {std::ofstream marker(retained.wstring()+L".download");marker<<fs::file_size(retained);}
         require(savePlaybackHistory(history),"partial history save failed");
@@ -214,7 +214,7 @@ int main(int argc,char** argv) {
         const auto savedPosition=savedHistory.at("positionMs").get<std::uint32_t>();
         closeAudio();audioBackendStorage().reset();collectAudioCaches(true);
         require(fs::exists(retained),"shutdown deleted persisted online audio");
-        cloudQueue=Json::array();currentPlaybackTrack=nullptr;currentQuality.clear();
+        playbackQueue.replace(Json::array());currentPlaybackTrack=nullptr;currentQuality.clear();
         require(restorePlaybackHistory(history),"online history restore failed");
         s=waitState([&](auto s){return !s.pending && s.positionMs==savedPosition;});
         require(s.trackId=="saved" && !s.playing && !s.requestedPlaying && currentQuality=="flac" && playbackOrder=="random" && cloudQueue.size()==1,"online restart lost identity/quality/queue/pause");

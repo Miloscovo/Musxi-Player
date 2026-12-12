@@ -46,6 +46,33 @@ jobs:
       - name: Run tests
         run: npm.cmd test
 
+  service-scenarios:
+    needs: cloud-adapter
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/package-lock.json
+      - run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+        working-directory: services
+      - name: Exercise synthetic startup and playback contention
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force build/scenarios
+          node tests/online-latency.cjs --startup build/scenarios/startup.json
+          node tests/online-latency.cjs build/scenarios/online.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: service-scenarios
+          path: build/scenarios/*.json
+          if-no-files-found: error
+          retention-days: 14
+
   python-adapters:
     runs-on: windows-latest
     steps:

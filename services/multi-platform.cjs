@@ -36,7 +36,7 @@ function mergeTracks(tracks,groups=new Map()) {
 }
 class MultiPlatform {
   constructor(adapters) { this.adapters=adapters; this.active='kugou'; this.sessions={}; this.accounts={}; this.playlists={}; this.favoriteKeys={}; this.searchKeywords=''; this.searchGroups=new Map(); this.readCache=new Map();this.readEpoch=0;this.discoveryJobs=new Map();this.playbackTasks=new Set(); }
-  async close() {for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.cancelPlayback();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await Promise.allSettled([...this.playbackTasks,pending?.promise,this.loading?.promise,this.startupJob?.promise]);await closeAudioDownloads(); }
+  async close() {this.libraryJob?.controller.abort();for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.cancelPlayback();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await Promise.allSettled([...this.playbackTasks,this.libraryJob?.promise,pending?.promise,this.loading?.promise,this.startupJob?.promise]);await closeAudioDownloads(); }
   discovery(request) {
     const {platform,kind,token}=request;
     if(!PLATFORMS.includes(platform) || !['songs','playlists'].includes(kind) ||
@@ -308,11 +308,40 @@ class MultiPlatform {
     }
     return result;
   }
+  startLibraryJob({libraryToken:token,...request}) {
+    if(typeof token!=='string' || !/^[0-9]{1,20}$/.test(token))throw Error('无效曲库任务标识');
+    if(this.libraryJob)throw Error('曲库任务尚未结束');
+    const job={token,controller:new AbortController(),status:'pending'};
+    this.libraryJob=job;
+    const timer=setTimeout(()=>{
+      job.status='failed';job.error='曲库请求超时，请重试';
+      job.controller.abort();
+    },120000).unref();
+    const execute=async()=>{
+      if(request.op==='sync' && this.startupJob?.pending)await this.startupJob.promise;
+      job.controller.signal.throwIfAborted();
+      return this.run({...request,signal:job.controller.signal});
+    };
+    job.promise=execute().then(data=>{
+      if(!job.controller.signal.aborted){job.data=data;job.status='ready';}
+    },()=>{
+      if(!job.controller.signal.aborted){job.status='failed';job.error='曲库请求失败，请检查网络和登录状态';}
+    }).finally(()=>clearTimeout(timer));
+    return {libraryToken:token,status:'pending',audioJobs:true};
+  }
+  libraryResult(token) {
+    const job=this.libraryJob;
+    if(!job || job.token!==token)throw Error('曲库任务已失效');
+    if(job.status!=='pending')this.libraryJob=null;
+    return {libraryToken:token,status:job.status,data:job.data,error:job.error};
+  }
   async run(request,background=false) {
     const op=request.op;
     if ([request.id, request.playlistId, request.track?.id].some(id => typeof id === 'string' && id.startsWith('ext:')))
       throw Error('外置音源由宿主处理');
     if(typeof request.profileDir==='string' && request.profileDir)this.profileDir=request.profileDir;
+    if(op==='library_result')return this.libraryResult(request.libraryToken);
+    if(['search','sync','avatar'].includes(op) && request.libraryToken!==undefined)return this.startLibraryJob(request);
     if(op==='discovery')return this.discovery(request);
     if(op==='startup') {this.cancelPlayback();return this.startStartup(request);}
     if(op==='startup_state')return this.startupState(request.revision);
@@ -425,11 +454,12 @@ class MultiPlatform {
         if(op==='sync') {
           this.accounts[platform].playlistsReady=true;
           if(scoped)this.accounts[platform].error='';
-          try {favoriteTracks.set(platform,await this.readFavorites(platform));}
+          try {favoriteTracks.set(platform,await this.readFavorites(platform,request.signal));}
           catch {favoriteWarnings.push(`${NAMES[platform]}收藏数量读取失败，已保留原有数量`);}
         }
         return result;
       }));
+      request.signal?.throwIfAborted();
       const fulfilled=results.filter(r=>r.status==='fulfilled').map(r=>r.value);
       const warnings=targets.filter((p,i)=>results[i].status==='rejected').map(p=>`${NAMES[p]}请求失败，已保留原有数据`);
       if(scoped) targets.forEach((platform,i)=>{if(results[i].status==='rejected')this.accounts[platform].error=`${NAMES[platform]}歌单暂未同步，请稍后刷新`;});
@@ -451,14 +481,18 @@ class MultiPlatform {
         await Promise.all([(async()=>{
           // QQ's child accepts one command at a time; read its stored avatar URL before membership.
           if(platform==='qq')try {await avatar;} catch { /* Still check membership. */ }
+          if(request.signal?.aborted)return;
           try {
-            const membership=await this.adapters[platform].run({op:'membership',profileDir:this.profileDir});
+            const membership=await this.adapters[platform].run({op:'membership',profileDir:this.profileDir,signal:request.signal});
+            if(request.signal?.aborted)return;
             account.membership=typeof membership.name==='string'?membership:{name:'会员状态暂不可用'};
-          } catch {account.membership={name:'会员状态暂不可用'};}
+          } catch {if(!request.signal?.aborted)account.membership={name:'会员状态暂不可用'};}
         })(),(async()=>{
           try {
             const result=await avatar;
+            if(request.signal?.aborted)return;
             const image=result.url ? (await this.adapters.kugou.run({op:'covers',urls:[result.url]})).images?.[0]?.image : result.image;
+            if(request.signal?.aborted)return;
             account.avatar=typeof image==='string' && /^data:image\/(jpeg|png|webp);base64,/.test(image)?image:'';
           } catch { /* Avatar failures must not invalidate a signed-in account. */ }
         })()]);

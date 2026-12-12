@@ -25,6 +25,71 @@ test('built-in provider IDs map to the intended adapters with independent instan
   assert.throws(()=>createAdapter('constructor'),/未知音乐平台/);
 });
 
+for(const op of ['search','sync'])test(op+' yields the bridge to the last selection and completes once',async t=>{
+  const {manager,adapters}=fixture();
+  t.after(()=>manager.close());
+  manager.accounts.kugou={connected:true};
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const original=adapters.kugou.run;
+  adapters.kugou.run=async request=>{
+    if(request.op===op)await gate;
+    if(request.op==='audio')return {url:'fixture',track:{id:request.id}};
+    return original(request);
+  };
+  const poll=libraryToken=>manager.run({op:'library_result',libraryToken});
+  try {
+    const ack=await manager.run({op,keywords:'needle',page:1,libraryToken:'11'});
+    assert.equal(ack.status,'pending');
+    await assert.rejects(poll('10'));
+    await assert.rejects(manager.run({op,libraryToken:'12'}));
+    for(const id of ['a','b','c'])await manager.run({op:'audio_start',token:id,id,cacheDir:'fixture'});
+    await Promise.all([...manager.playbackTasks]);
+    assert.equal((await manager.run({op:'audio_result',token:'a'})).status,'cancelled');
+    assert.equal((await manager.run({op:'audio_result',token:'c'})).data.track.id,'c');
+    assert.equal((await poll('11')).status,'pending');
+  } finally {release();}
+  await manager.libraryJob.promise;
+  const result=await poll('11');
+  assert.equal(result.status,'ready');
+  assert.ok(result.data[op==='sync'?'playlists':'tracks'].length);
+  await assert.rejects(poll('11'));
+});
+
+test('manual sync during startup keeps the verified owner and refreshes its snapshot',async t=>{
+  const {manager,adapters}=fixture();
+  t.after(()=>manager.close());
+  let refreshes=0;
+  adapters.netease.run=async request=>{
+    if(request.op==='init')return {connected:true,profile:{id:'owner'}};
+    if(request.op==='sync')return {playlists:[{id:'netease:'+ ++refreshes}]};
+    return {};
+  };
+  await manager.run({op:'startup',session:{platform:'multi',accounts:{netease:{cookie:'fixture',profile:{id:'owner'}}}}});
+  await manager.run({op:'sync',libraryToken:'7'});
+  await manager.libraryJob.promise;
+  const result=await manager.run({op:'library_result',libraryToken:'7'});
+  assert.equal(result.data.connected,true);
+  assert.equal(result.data.verifiedAccounts.netease,'owner');
+  assert.equal(result.data.playlistSnapshots.netease.playlists[0].id,'netease:2');
+});
+
+test('closing cancels outstanding library work and suppresses private errors',async()=>{
+  const {manager,adapters}=fixture();
+  for(const adapter of Object.values(adapters))adapter.run=async()=>{throw Error('private');};
+  await manager.run({op:'search',libraryToken:'1'});
+  await manager.libraryJob.promise;
+  const failed=await manager.run({op:'library_result',libraryToken:'1'});
+  assert.equal(failed.status,'failed');
+  assert.doesNotMatch(failed.error,/private/);
+  adapters.kugou.run=({signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('closed'))));
+  await manager.run({op:'search',libraryToken:'2'});
+  const job=manager.libraryJob;
+  await manager.close();
+  assert.equal(job.controller.signal.aborted,true);
+  assert.equal(job.data,undefined);
+});
+
 function fixture(){const calls=[];const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(r){calls.push([platform,r]);if(r.op==='init')return {connected:!!r.session,profile:{name:platform},session:r.session};if(r.op==='sync')return {playlists:[{id:platform==='kugou'?'1':platform+':1'}]};if(r.op==='search')return {tracks:[{id:platform+':song',name:platform,artist:'Artist',album:'Album'}],total:1,hasMore:false};if(r.op==='vip_auto')return {session:{cookie:{token:'private'}},outcome:'skipped'};return {status:'connected',profile:{name:platform},session:{platform}};}}]));return {calls,adapters,manager:new MultiPlatform(adapters)};}
 
 test('external identities never resolve through a built-in adapter or account',async()=>{

@@ -9,7 +9,7 @@ int main() {
         {std::ofstream out(audio);out<<"synthetic audio";}
         {std::ofstream out(root/L"Filename Live.lrc");out<<"[00:01]Original sidecar";}
         identity=musxi::lyrics::fileIdentity(audio);
-        localTracks=Json::array({{{"id","local:991"},{"path",audio.u8string()},{"duration",185000}}});
+        localCatalog.replace(Json::array({{{"id","local:991"},{"path",audio.u8string()},{"duration",185000}}}));
         audioTrackId="local:991";
         const auto finish=[&](Json value) {
             const auto until=GetTickCount64()+5000;
@@ -50,7 +50,7 @@ int main() {
         lyricsCancelled=false;lyrics=readLocalLyrics(audio,"local","local:991");
         require(lyrics["translation"]=="available" && lyrics["lines"][0]["timeMs"]==2500 && lyrics["lines"][0]["translation"]=="IPC 夹具","Kugou preview translation did not persist with offset");
         // Restore using a new session, including a changed catalog ID for the same file.
-        cancelMatch();localTracks[0]["id"]="local:992";
+        cancelMatch();auto updated=localTracks;updated[0]["id"]="local:992";localCatalog.replace(std::move(updated));
         auto begin=requestMatch({{"action","begin"},{"id","local:992"}});
         while(begin["status"]=="pending") {Sleep(5);begin=requestMatch({{"action","poll"},{"id","local:992"},{"session",begin["session"]},{"job",begin["job"]}});}
         require(begin["preview"]["offsetMs"]==1500,"catalog ID change lost binding");

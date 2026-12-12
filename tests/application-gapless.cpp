@@ -29,8 +29,8 @@ int main() try {
     cloud::testProfile=true;
     auto backend=std::make_unique<GaplessAudio>();auto* output=backend.get();audioBackendStorage()=std::move(backend);
     const Json a={{"id","local:a"},{"name","A"},{"path","a.wav"}},b={{"id","local:b"},{"name","B"},{"path","b.wav"}};
-    localTracks=cloudQueue=Json::array({a,b});currentPlaybackTrack=a;audioTrackId="local:a";localActive=true;
-    cloudCurrent=0;cloudGeneration=libraryPlayGeneration=10;libraryPlayTrackId=audioTrackId;libraryOperationStatus="completed";
+    playbackQueue.replace(Json::array({a,b}));localCatalog.replace(cloudQueue);currentPlaybackTrack=a;audioTrackId="local:a";localActive=true;
+    playbackQueue.select(0);cloudGeneration=libraryPlayGeneration=10;playbackIntent.retarget(audioTrackId);libraryOperationStatus="completed";
     output->current=L"a.wav";output->state.opened=output->state.playing=output->state.requestedPlaying=true;output->state.phase="playing";output->state.generation=1;
     pollAudio();require(gapless.prepared && output->next==L"b.wav","local successor not prepared");
     require(audioTrackId=="local:a" && currentPlaybackTrack==a,"prepared metadata appeared before boundary");
@@ -41,13 +41,13 @@ int main() try {
     const auto loop=gapless.token;output->transition();pollAudio();
     require(audioTrackId=="local:b" && gapless.token!=loop && output->loads==0,"loop did not prepare another uninterrupted pass");
     cancelGapless();playbackOrder="sequential";pollAudio();
-    const auto old=gapless.token;cloudQueue=Json::array({b});pollAudio();
+    const auto old=gapless.token;playbackQueue.replace(Json::array({b}));pollAudio();
     require(gapless.token!=old && output->cancels>0,"queue edit retained an obsolete preparation");
     seekMilliseconds(100);require(!gapless.token,"seek retained a prepared successor");
 
-    cancelGapless();playbackOrder="random";cloudConnected=cloudInitialized=true;localActive=false;
+    cancelGapless();playbackOrder="random";accountState.setConnected(cloudInitialized=true);localActive=false;
     const Json remote={{"id","netease:1"},{"name","One"}},second={{"id","netease:2"},{"name","Two"}},third={{"id","netease:3"},{"name","Three"}};
-    currentPlaybackTrack=remote;audioTrackId=libraryPlayTrackId="netease:1";cloudQueue=Json::array({remote,second,third});cloudCurrent=0;
+    currentPlaybackTrack=remote;audioTrackId="netease:1";playbackIntent.retarget(audioTrackId);playbackQueue.replace(Json::array({remote,second,third}));playbackQueue.select(0);
     output->state.generation++;output->state.transitionToken=0;output->state.playing=true;
     const fs::path inaccessible=LR"(\\?\GLOBALROOT\Device\Null)";
     std::error_code cacheError;(void)fs::exists(inaccessible,cacheError);
@@ -57,9 +57,9 @@ int main() try {
     pollAudio();const auto candidate=gapless.requestedId;gapless.failed=true;
     require(candidate!="netease:1","random candidate repeated current song");
     require(gaplessFallback() && libraryNextPlay["id"]==candidate,"fallback redrew a random successor");
-    libraryNextPlay=nullptr;cancelGapless();gaplessCancelled.clear();
+    playbackIntent.cancelPending();cancelGapless();gaplessCancelled.clear();
     libraryOperationStatus="completed";libraryOperationKind="audio";libraryPlayGeneration=cloudGeneration;
-    currentPlaybackTrack=remote;audioTrackId=libraryPlayTrackId="netease:1";cloudQueue=Json::array({remote,second});cloudCurrent=0;playbackOrder="sequential";
+    currentPlaybackTrack=remote;audioTrackId="netease:1";playbackIntent.retarget(audioTrackId);playbackQueue.replace(Json::array({remote,second}));playbackQueue.select(0);playbackOrder="sequential";
     const auto directory=fs::temp_directory_path()/L"musxi-application-gapless";
     fs::create_directories(directory);const auto file=directory/L"ready.wav";
     {std::ofstream stream(file);stream<<"fixture";}
@@ -82,29 +82,29 @@ int main() try {
     output->transition();pollAudio();
     require(audioTrackId=="netease:20" && cloudQueue[1]["id"]=="netease:20" && currentQuality=="netease:hires" && cloudTempPath==file.wstring(),"remote boundary lost resolved identity, quality or cache ownership");
     require(output->loads==0,"remote transition reloaded output");
-    cancelGapless();cloudRequestOverride={};cloudQueue=Json::array();cloudTempPath.clear();output->current.clear();collectAudioCaches();
-    currentPlaybackTrack=a;audioTrackId=libraryPlayTrackId="local:a";localActive=true;cloudQueue=Json::array({a,b});cloudCurrent=0;
+    cancelGapless();cloudRequestOverride={};playbackQueue.replace(Json::array());cloudTempPath.clear();output->current.clear();collectAudioCaches();
+    currentPlaybackTrack=a;audioTrackId="local:a";playbackIntent.retarget(audioTrackId);localActive=true;playbackQueue.replace(Json::array({a,b}));playbackQueue.select(0);
     libraryPlayGeneration=cloudGeneration;output->current=L"a.wav";output->state.generation++;output->state.transitionToken=0;
     pollAudio();const auto cancelledBoundary=gapless.token;cancelGapless();
     // Cancellation is asynchronous: the hardware may already have crossed the boundary.
     output->current=L"b.wav";output->state.transitionToken=cancelledBoundary;pollAudio();
     require(audioTrackId=="local:b" && localCurrent==1,"late clock boundary after cancel left stale metadata");
-    cancelGapless();currentPlaybackTrack=remote;audioTrackId=libraryPlayTrackId="netease:1";localActive=false;
-    cloudQueue=Json::array({remote,second});cloudCurrent=0;output->state.generation++;output->state.transitionToken=0;
+    cancelGapless();currentPlaybackTrack=remote;audioTrackId="netease:1";playbackIntent.retarget(audioTrackId);localActive=false;
+    playbackQueue.replace(Json::array({remote,second}));playbackQueue.select(0);output->state.generation++;output->state.transitionToken=0;
     pollAudio();gaplessCloudToken=gapless.token;gapless.started=true;
     cancelGapless();
     const auto stale=directory/L"stale.wav";{std::ofstream stream(stale);stream<<"late reply";}
     gaplessCloudReply("audio_prepared",{{"ok",true},{"data",{{"status","ready"},{"data",{{"path",stale.u8string()},{"track",second}}}}}});
     require(audioTrackId=="netease:1" && !gapless.token,"late cloud reply replaced current song");
     collectAudioCaches();require(!fs::exists(stale),"late cloud cache was not collected");
-    currentPlaybackTrack=a;audioTrackId=libraryPlayTrackId="local:a";localActive=true;cloudQueue=Json::array({a,b});cloudCurrent=0;
+    currentPlaybackTrack=a;audioTrackId="local:a";playbackIntent.retarget(audioTrackId);localActive=true;playbackQueue.replace(Json::array({a,b}));playbackQueue.select(0);
     output->current=L"a.wav";output->state.generation++;output->state.transitionToken=0;
     pollAudio();const auto obsolete=gapless.token;cancelGapless();
     output->state.generation++;output->state.transitionToken=obsolete;pollAudio();
     require(audioTrackId=="local:a","old generation boundary replaced the newer source metadata");
     cancelGapless();
-    currentPlaybackTrack=remote;audioTrackId=libraryPlayTrackId="netease:1";localActive=false;
-    cloudQueue=Json::array({remote,second});cloudCurrent=0;output->state.generation++;output->state.transitionToken=0;
+    currentPlaybackTrack=remote;audioTrackId="netease:1";playbackIntent.retarget(audioTrackId);localActive=false;
+    playbackQueue.replace(Json::array({remote,second}));playbackQueue.select(0);output->state.generation++;output->state.transitionToken=0;
     pollAudio();gapless.path=file.wstring();gapless.data={{"quality","flac"}};gapless.track=second;
     const auto loadsBeforeManual=output->loads;
     schedulePlayback({{"source","queue"},{"id","netease:2"}});
@@ -112,16 +112,68 @@ int main() try {
         "manual next-song click downloaded an already prepared source again");
     require(currentQuality=="flac" && cloudTempPath==file.wstring(),"manual preparation reuse lost quality/cache ownership");
     closeAudio();collectAudioCaches();
-    cloudQueue=Json::array();gaplessCancelled.clear();
+    playbackQueue.replace(Json::array());gaplessCancelled.clear();
     fs::create_directories(gaplessCacheDir());
     const auto unfinished=gaplessCacheDir()/L"interrupted.mp3";
     {std::ofstream stream(unfinished);stream<<"partial download";}
     collectStoppedPreparations();require(!fs::exists(unfinished),"stopped service left an unclaimed partial cache");
+    // Hold a library job, accept three direct choices and let only C reach the backend.
+    for(const std::string operation:{"search","sync"}) {
+        const auto loads=output->loads;
+        startupRevision=3;
+        cloudTracks=Json::array({remote,second,third});
+        playbackQueue.clear();playbackOrder="sequential";
+        std::string token,selected;
+        bool release=false;
+        cloudRequestOverride=[&](const Json& request)->Json {
+            const auto op=request.at("op").get<std::string>();
+            if(op==operation) {
+                token=request.at("libraryToken").get<std::string>();
+                return {{"ok",true},{"data",{{"libraryToken",token},{"status","pending"},{"audioJobs",true}}}};
+            }
+            if(op=="audio_start") {
+                selected=request.at("id").get<std::string>();
+                return {{"ok",true},{"data",{{"token",request.at("token")},{"status","pending"}}}};
+            }
+            if(op=="audio_result")return {{"ok",true},{"data",{{"token",request.at("token")},{"status","ready"},
+                {"data",{{"track",third},{"path",file.u8string()}}}}}};
+            if(op=="library_result") {
+                require(request.at("libraryToken")==token,"library poll lost its identity");
+                if(!release)return {{"ok",true},{"data",{{"libraryToken",token},{"status","pending"}}}};
+                Json data={{"keywords","done"},{"tracks",Json::array({remote})},{"playlists",Json::array({second})}};
+                return {{"ok",true},{"data",{{"libraryToken",token},{"status","ready"},{"data",data}}}};
+            }
+            require(op=="avatar","unexpected job");
+            return {{"ok",true},{"data",Json::object()}};
+        };
+        const auto invoke=[](const std::string& method,const Json& params) {
+            return musxi::applicationLibrary(method,params.dump()).code;
+        };
+        require(!invoke("library."+operation,operation=="sync"?Json::object():Json{{"keywords","test"},{"page",1}}),"library job rejected");
+        cloudTick();
+        require(cloudConnected && libraryJob.active() && !cloudBusy(),"job held the transport");
+        require(!invoke("library.queueNext",{{"source","library"},{"id","netease:2"}}),"queue next rejected");
+        require(!invoke("library.play",{{"source","library"},{"id","netease:1"}}),"first choice rejected");
+        require(!invoke("library.play",{{"source","library"},{"id","netease:2"}}),"second choice rejected");
+        require(!invoke("library.play",{{"source","library"},{"id","netease:3"}}),"last choice rejected");
+        for(int n=0;n<8 && !opened;++n)cloudTick();
+        require(selected=="netease:3" && output->loads==loads+1 && audioTrackId==selected && libraryJob.active(),
+            "last song did not start ahead of background work");
+        require(cloudQueue==Json::array({second,third}),"explicit queue entry displaced");
+        const auto status=cloudStatus;
+        release=true;
+        if(!cloudBusy())cloudRequest(libraryJob.poll());
+        cloudTick();cloudTick();
+        require(!libraryBusy() && audioTrackId==selected && cloudStatus==status && libraryOperationStatus=="completed",
+            "background completion changed playback");
+        require(operation=="sync"?cloudPlaylists==Json::array({second}):searchQuery=="done","background result lost");
+        closeAudio();playbackQueue.clear();cloudRequestOverride=nullptr;cloudAudioJobsSupported=false;startupRevision=-1;
+    }
     const std::string platform="ext:org.example.synthetic:00000000000000000000000000000000";
     const auto externalId=platform+":61";
     const auto externalFile=directory/L"external.audio";
     {std::ofstream stream(externalFile);stream<<"host-owned fixture";}
-    cloudConnected=cloudInitialized=false;
+    accountState.setConnected(cloudInitialized=false);
     hostHooks.musicSource=+[](const std::string& params)->musxi::LibraryReply {
         const auto request=Json::parse(params);
         const auto op=request.at("op").get<std::string>();

@@ -29,7 +29,11 @@ public:
     }
     std::vector<musxi::AudioEvent> takeEvents() override {std::vector<musxi::AudioEvent> result;result.swap(events);return result;}
 };
-int main() try {
+#include "library-benchmark.hpp"
+
+int main(int argc,char** argv) try {
+    if(argc==2 && std::string(argv[1])=="--benchmark")return benchmarkLibrary();
+    require(argc==1,"unexpected library-interface arguments");
     {
         const std::string provider="ext:org.example.fixture:"+std::string(32,'a');
         const auto row=Json{{"id",provider+":6162"},{"name","Fixture"},{"platformLabel","Fixture"}};
@@ -43,9 +47,9 @@ int main() try {
         require(history.size()==2,"external track merged with same-name legacy track");
     }
     require(!musxi::applicationHasQueuedTracks(),"Empty queue reported playable tracks");
-    cloudQueue.push_back({{"id","taskbar-queue-check"}});
+    playbackQueue.enqueue({{"id","taskbar-queue-check"}});
     require(musxi::applicationHasQueuedTracks(),"Queued track was not reported");
-    cloudQueue.clear();
+    playbackQueue.clear();
     const auto productionData=cloud::dataDir();
     cloud::testProfile=true;
     require(cloud::dataDir()!=productionData && cloud::dataDir().filename()==L"MusxiPlayer-Test","test profile shares production storage");
@@ -95,19 +99,19 @@ int main() try {
         cloudTick();
         require(dispatched["op"]=="qr" && dispatched["platform"]=="netease","queued login did not request a QR code");
         (void)cloudFuture.get();cloudInitialized=wasInitialized;
-        cloudAccounts=Json::array({{{"platform","netease"},{"connected",true}}});
+        accountState.update(Json::array({{{"platform","netease"},{"connected",true}}}),cloudConnected);
         const Json queued={{"id","netease:queued"}},selected={{"id","netease:selected"}},other={{"id","netease:other"}};
         discoveryRows["netease:songs"]=Json::array({queued,selected,other});
-        cloudQueue=Json::array({queued,{{"id","existing"}}});
+        playbackQueue.replace(Json::array({queued,{{"id","existing"}}}));
         const auto playRecommendation=[&]{return invoke("library.playDiscovery",{{"platform","netease"},{"id",selected["id"]}});};
         require(playRecommendation().code==0 && libraryNextPlay["id"]==selected["id"],"recommendation did not schedule selected song");
         require(cloudQueue==Json::array({queued,{{"id","existing"}},selected}),"recommendation changed the existing queue or added other songs");
         require(playRecommendation().code==0 && cloudQueue.size()==3,"replaying a recommendation duplicated the queue entry");
         require(invoke("library.cancel").code==0,"could not clear recommendation test intent");
-        cloudQueue.clear();
+        playbackQueue.clear();
         discoveryRows.clear();discoveryResponses.clear();
         cloudRequestOverride={};libraryOperationStatus="idle";
-        cloudConnect(guest);cloudAccounts.clear();cloud::testProfile=false;
+        cloudConnect(guest);accountState.update(Json::array(),false);cloud::testProfile=false;
     }
     {
         musxi::PlaylistSnapshots snapshots;
@@ -135,9 +139,9 @@ int main() try {
         require(snapshots.load(file,session).empty(),"corrupt cache did not fail closed");
         fs::remove(file);fs::remove(folder);
         const auto previousAccounts=cloudAccounts;const bool wasConnected=cloudConnected;
-        cloudConnected=true;cloudAccounts=Json::array({{{"platform","netease"},{"connected",true},{"playlistsReady",true}},{{"platform","qq"},{"connected",false},{"playlistsReady",false}}});
+        accountState.update(Json::array({{{"platform","netease"},{"connected",true},{"playlistsReady",true}},{{"platform","qq"},{"connected",false},{"playlistsReady",false}}}),true);
         require(musxi::playlistAccountReady("netease:list") && !musxi::playlistAccountReady("qq:cached"),"native cache interaction guard ignored platform readiness");
-        cloudAccounts=previousAccounts;cloudConnected=wasConnected;
+        accountState.update(previousAccounts,wasConnected);
     }
     require(invoke("library.getPlaybackSettings",{{"extra",true}}).code==400,"extra playback settings parameters accepted");
     require(invoke("library.setPlaybackSettings",{{"defaultQuality","invalid"},{"outputDevice",""}}).code==400,"invalid default quality accepted");
@@ -159,6 +163,31 @@ int main() try {
     fs::remove(settingsFile);defaultAudioQuality="128";preferredOutputDevice.clear();
     cloudTracks=Json::array();
     for(int i=0;i<63;++i) cloudTracks.push_back({{"id",std::to_string(i)},{"name","song"},{"token","PRIVATE"},{"path","PRIVATE"}});
+    {
+        localView=true;localFolderId="local-folder:2";
+        auto rows=Json::array();
+        for(int i=0;i<101;++i) {
+            auto folders=Json::array({"local-folder:1"});
+            if(i%2==0)folders.push_back(localFolderId);
+            rows.push_back({{"id","local:"+std::to_string(i)},{"folders",folders},{"path","PRIVATE"}});
+        }
+        localCatalog.replace(std::move(rows),Json::array({{{"id",localFolderId},{"name","Nested"}}}));
+        const auto first=Json::parse(invoke("library.getState").json);
+        require(first.at("tracks").size()==50 && first.at("tracks").at(49).at("id")=="local:98",
+            "folder matches must retain their original order across pages");
+        const auto page=invoke("library.getState",{{"page",2}});
+        const auto data=Json::parse(page.json);
+        require(page.code==0 && data.at("trackCount")==51 && data.at("tracks").size()==1 &&
+            data.at("tracks")[0].at("id")=="local:100" && !data.at("tracks")[0].contains("folders") &&
+            data.at("localPlaylists")[0].at("count")==51 && page.json.find("PRIVATE")==std::string::npos,
+            "folder pagination, membership count or path redaction changed");
+        const auto beyond=Json::parse(invoke("library.getState",{{"page",3}}).json);
+        require(beyond.at("tracks")==Json::array() && beyond.at("trackCount")==51,"out-of-range page lost total");
+        localFolderId.clear();
+        const auto all=Json::parse(invoke("library.getState",{{"page",3}}).json);
+        require(all.at("trackCount")==101 && all.at("tracks")==data.at("tracks"),"all-local tail differs from folder tail");
+        localCatalog.replace(Json::array());localFolderId.clear();localView=false;
+    }
     cloudTracks[50]["album"]="Sample Album";
     cloudPlaylists=Json::array({{{"id","p"},{"name","playlist"},{"cookie","PRIVATE"},{"favorite",true}}});
     auto snapshot=invoke("library.getState",{{"page",2}});
@@ -185,7 +214,7 @@ int main() try {
     require(invoke("library.sync").code==409,"unauthenticated sync accepted");
     require(invoke("library.play",{{"source","library"},{"id","0"}}).code==409,"unauthenticated play accepted");
     require(invoke("library.image",{{"url","https://example.com/private"}}).code==403,"arbitrary image fetch accepted");
-    cloudConnected=true;
+    accountState.setConnected(true);
     require(invoke("library.play",{{"source","library"},{"id","missing"}}).code==404,"unknown track accepted");
     auto first=invoke("library.play",{{"source","library"},{"id","0"}});
     require(first.code==0 && libraryOperationStatus=="pending" && !opened,"play acceptance claimed playback success");
@@ -193,6 +222,24 @@ int main() try {
     auto second=invoke("library.play",{{"source","library"},{"id","1"}});
     require(second.code==0 && first.json!=second.json && cloudGeneration>generation && libraryNextPlay["id"]=="1","latest selection did not supersede");
     require(invoke("library.cancel").code==0 && libraryNextPlay.is_null() && libraryOperationStatus=="cancelled","play cancellation");
+    {
+        const auto previousOperation=cloudOperation;
+        const auto previousQueue=cloudQueue;
+        std::promise<Json> sync;
+        cloudOperation="sync";
+        cloudFuture=sync.get_future();
+        for(const auto* id:{"1","2","0"}) {
+            require(invoke("library.play",{{"source","library"},{"id",id}}).code==0,
+                "pending sync blocked direct play");
+            require(libraryNextPlay.at("id")==id && cloudBusy() && cloudOperation=="sync",
+                "direct play lost the latest selection or displaced sync");
+        }
+        require(cloudQueue==previousQueue,"pending selections rewrote the queue");
+        sync.set_value(Json::object());
+        (void)cloudFuture.get();
+        cloudOperation=previousOperation;
+        require(invoke("library.cancel").code==0,"pending selection cleanup failed");
+    }
     {
         const auto previousQueue=cloudQueue;
         const auto previousStatus=cloudStatus;
@@ -225,7 +272,7 @@ int main() try {
         require(dispatch["op"]=="audio_job_cancel","cancel did not release the pending service job");
         (void)cloudFuture.get();
         cloudAudioJobsSupported=false;
-        cloudRequestOverride=nullptr;cloudQueue=previousQueue;cloudStatus=previousStatus;
+        cloudRequestOverride=nullptr;playbackQueue.replace(previousQueue);cloudStatus=previousStatus;
     }
     cloudTracks[0]["cover"]="https://example.com/known";
     require(invoke("library.image",{{"url","https://example.com/known"}}).code==0 && webWantedCovers.size()==1,"known cover was not queued");
@@ -266,7 +313,7 @@ int main() try {
         require(invoke("library.open",{{"id","qq:cached"}}).code==409,"unverified cached playlist was interactive");
         cloudFuture.get();cloudRequestOverride=nullptr;
         startupPending=playlistsRefreshing=playlistLoading=false;favoritesCountKnown=true;startupRevision=-1;
-        cloudAccounts=beforeAccounts;cloudPlaylists=beforeLists;cloudTracks=beforeTracks;cloudPlaylistId=beforeId;cloudInitialized=beforeInitialized;
+        accountState.update(beforeAccounts,cloudConnected);cloudPlaylists=beforeLists;cloudTracks=beforeTracks;cloudPlaylistId=beforeId;cloudInitialized=beforeInitialized;
     }
     complete("search",{{"ok",true},{"data",{{"tracks",Json::array()},{"keywords","needle"},{"page",2},{"total",0},{"hasMore",false}}}});
     require(libraryOperationStatus=="completed" && searchQuery=="needle" && searchPage==2,"search completion not applied");
@@ -281,7 +328,7 @@ int main() try {
     require(libraryOperationStatus=="failed","malformed response reported success");
     {
         const auto previousTracks=cloudTracks,previousQueue=cloudQueue;const auto previousId=cloudPlaylistId;
-        cloudConnected=true;playlistLoadToken="fixture";playlistLoading=true;playlistPollAt=GetTickCount64()+60000;
+        accountState.setConnected(true);playlistLoadToken="fixture";playlistLoading=true;playlistPollAt=GetTickCount64()+60000;
         cloudPlaylistId="list";cloudTracks=Json::array();
         auto progress=Json{{"token","fixture"},{"status","pending"},{"playlist",{{"id","list"},{"name","Fixture"}}},
             {"tracks",Json::array({{{"id","partial"},{"name","First"}}})}};
@@ -303,7 +350,7 @@ int main() try {
         complete("tracks_progress",{{"ok",true},{"data",progress}});
         require(!playlistLoading && playlistIncomplete,"malformed progress left the playlist loading forever");
         playlistIncomplete=false;playlistLoadToken.clear();
-        cloudTracks=previousTracks;cloudQueue=previousQueue;cloudPlaylistId=previousId;
+        cloudTracks=previousTracks;playbackQueue.replace(previousQueue);cloudPlaylistId=previousId;
         std::promise<Json> polling;cloudFuture=polling.get_future();cloudOperation="tracks_progress";
         require(invoke("library.open",{{"id","p"}}).code==0 && libraryNextOpen.value("id","")=="p","progress polling rejected the next playlist selection");
         require(invoke("library.open",{{"id","missing"}}).code==404,"queued playlist selection bypassed validation");
@@ -327,9 +374,9 @@ int main() try {
     {
         const auto cache=fs::temp_directory_path()/L"musxi-retry-download.mp3";
         {std::ofstream failed(cache.wstring()+L".failed");failed<<"download failed";}
-        audioTrackId=libraryPlayTrackId="retry";cloudTempPath=cache.wstring();
+        audioTrackId="retry";playbackIntent.retarget(audioTrackId);cloudTempPath=cache.wstring();
         switched->state.phase="failed";libraryOperationStatus="failed";libraryOperationKind="audio";
-        cloudQueue=Json::array({{{"id","retry"}}});
+        playbackQueue.replace(Json::array({{{"id","retry"}}}));
         require(bool(setPlaying(true)) && libraryNextPlay.value("id","")=="retry" && libraryOperationStatus=="pending",
             "retry reopened the failed partial file instead of requesting audio again");
         invoke("library.cancel");cloudTempPath.clear();fs::remove(cache.wstring()+L".failed");
@@ -339,7 +386,7 @@ int main() try {
         opened=true;audioTrackId="original";cloudTempPath=L"original-cache";currentQuality="320";
         currentPlaybackTrack={{"id","original"},{"name","Song"},{"artist","Artist"},{"album","Album"}};
         currentPlaybackTrack["sources"]=Json::array({currentPlaybackTrack});
-        cloudQueue=Json::array({currentPlaybackTrack});libraryPlayTrackId="original";
+        playbackQueue.replace(Json::array({currentPlaybackTrack}));playbackIntent.retarget("original");
         libraryPlayPaused=true;libraryQualityChange=libraryPlatformChange=true;libraryPlayGeneration=requestGeneration=cloudGeneration;
     };
     const auto audioReply=Json{{"ok",true},{"data",{{"path","new-cache"},{"quality","128"},{"requestedId","original"},{"track",{{"id","qq:song"},{"name","Song"},{"artist","Artist"},{"album","Album"},{"platform","qq"}}}}}};
@@ -362,8 +409,8 @@ int main() try {
                 Json{{"ok",true},{"data",{{"path","next-cache"},{"track",{{"id",request.value("id","")},{"name","Next"}}}}}};
         };
         platformRollback={};libraryQualityChange=libraryPlatformChange=libraryPlayPaused=false;cancelUnplayableSkip();
-        cloudQueue=Json::array({{{"id","played"}},{{"id","locked"}},{{"id","free"}}});
-        cloudCurrent=0;libraryPlayTrackId="played";libraryOperationKind="audio";libraryOperationStatus="completed";
+        playbackQueue.replace(Json::array({{{"id","played"}},{{"id","locked"}},{{"id","free"}}}));
+        playbackQueue.select(0);playbackIntent.retarget("played");libraryOperationKind="audio";libraryOperationStatus="completed";
         const auto order=playbackOrder;playbackOrder="sequential";
         skip(1);cloudTick();cloudTick();
         require(requested==std::vector<std::string>{"locked"},"auto-advance did not request the next song");
@@ -374,9 +421,9 @@ int main() try {
         if(cloudFuture.valid())cloudFuture.get();
         const auto failAgain=[&] {
             if(cloudFuture.valid())cloudFuture.get();
-            cancelUnplayableSkip();requested.clear();libraryNextPlay=nullptr;
-            cloudQueue=Json::array({{{"id","played"}},{{"id","locked"}},{{"id","free"}}});
-            cloudCurrent=0;playbackOrder="sequential";libraryPlayPaused=false;
+            cancelUnplayableSkip();requested.clear();playbackIntent.cancelPending();
+            playbackQueue.replace(Json::array({{{"id","played"}},{{"id","locked"}},{{"id","free"}}}));
+            playbackQueue.select(0);playbackOrder="sequential";libraryPlayPaused=false;
             libraryOperationStatus="completed";libraryOperationKind="audio";
             cloudPlay(1,true);cloudTick();require(unplayableSkipAt!=0,"failed song did not schedule skip");
         };
@@ -394,7 +441,7 @@ int main() try {
         failAgain();invoke("library.queueRemove",{{"id","locked"}});
         require(!unplayableSkipAt,"removing failed song retained automatic skip");
         failAgain();invoke("library.queueClear");require(!unplayableSkipAt,"queue clear retained automatic skip");
-        requested.clear();cloudQueue=Json::array({{{"id","a"}},{{"id","b"}},{{"id","c"}}});
+        requested.clear();playbackQueue.replace(Json::array({{{"id","a"}},{{"id","b"}},{{"id","c"}}}));
         playbackOrder="random";unplayableTrackId="b";unplayableTracks={"a","b"};
         for(int n=0;n<20;++n)require(nextUnplayedQueueIndex()==2,"random skip retried a failed song");
         cancelUnplayableSkip();
@@ -412,16 +459,17 @@ int main() try {
         std::vector<std::string> requested;
         const auto seedQueue=[&](const std::vector<std::string>& ids,const std::set<std::string>& broken) {
             if(cloudFuture.valid())cloudFuture.get();
-            closeAudio();cancelUnplayableSkip();libraryNextPlay=nullptr;platformRollback={};
+            closeAudio();cancelUnplayableSkip();playbackIntent.cancelPending();platformRollback={};
             libraryQualityChange=libraryPlatformChange=libraryPlayPaused=false;
-            playbackOrder="sequential";cloudConnected=true;localActive=false;cloudQueue=Json::array();localTracks=Json::array();
+            playbackOrder="sequential";accountState.setConnected(true);localActive=false;playbackQueue.replace(Json::array());auto locals=Json::array();
             requested.clear();switched->brokenPaths.clear();switched->rejectedPaths.clear();switched->failNext=false;
             for(const auto& id:ids) {
                 Json row={{"id",id},{"name",id},{"artist","Test"},{"album","Test"},{"path","skip-fixture-"+id}};
-                cloudQueue.push_back(row);if(id.rfind("local:",0)==0)localTracks.push_back(row);
+                playbackQueue.enqueue(row);if(id.rfind("local:",0)==0)locals.push_back(row);
                 if(broken.count(id))switched->brokenPaths.insert(cloud::toWide(row["path"].get<std::string>()));
             }
-            cloudCurrent=0;audioTrackId=libraryPlayTrackId=ids.front();currentPlaybackTrack=cloudQueue[0];
+            localCatalog.replace(std::move(locals));
+            playbackQueue.select(0);audioTrackId=ids.front();playbackIntent.retarget(audioTrackId);currentPlaybackTrack=cloudQueue[0];
             libraryPlayGeneration=++cloudGeneration;libraryOperationKind="audio";libraryOperationStatus="completed";
             recentRecordedGeneration=cloudGeneration;recentTracks=Json::array();
             switched->state.opened=switched->state.playing=switched->state.requestedPlaying=true;switched->state.phase="playing";
@@ -439,6 +487,24 @@ int main() try {
             finish();pump();pump();
             require(switched->state.phase=="failed" && unplayableSkipAt && unplayableSkipAt<=GetTickCount64(),"decode failure did not schedule immediate skip");
         };
+        seedQueue({"played","a","b","c"},{});
+        require(!invoke("library.skip",{{"delta",1}}).code,"skip A rejected");
+        cloudTick();
+        require(!invoke("library.skip",{{"delta",1}}).code && !invoke("library.skip",{{"delta",1}}).code,"rapid skip rejected");
+        cloudTick();
+        require(audioTrackId=="played" && requested==std::vector<std::string>({"a","c"}),"late A displaced playback or B was dispatched");
+        pump();
+        require(audioTrackId=="c" && libraryOperationStatus=="completed","rapid skip did not reach C");
+
+        seedQueue({"played","target"},{});
+        cloudRequestOverride=[](const Json&){
+            return Json{{"ok",true},{"data",{{"path","skip-fixture-wrong"},{"track",{{"id","wrong"}}}}}};
+        };
+        require(!invoke("library.skip",{{"delta",1}}).code,"wrong-track fixture rejected");
+        cloudTick();cloudTick();
+        require(audioTrackId=="played" && libraryOperationStatus=="cancelled" && unplayableTrackId=="target",
+            "wrong identity bypassed the normal unplayable-track policy");
+
         seedQueue({"played","bad1","bad2","good"},{"bad1","bad2"});
         finish();
         require(libraryPlayTrackId=="bad1" && libraryOperationStatus=="pending" && !libraryNextPlay.is_null(),"Ended did not initialize the same request as manual Next");
@@ -459,7 +525,7 @@ int main() try {
 
         seedQueue({"local:played","local:bad1","local:bad2"},{"local:played","local:bad1","local:bad2"});
         const auto localOperationStart=libraryOperationId;
-        cloudConnected=false;localActive=true;finish();for(int i=0;i<15;++i)pump();
+        accountState.setConnected(false);localActive=true;finish();for(int i=0;i<15;++i)pump();
         require(unplayableTracks.empty() && !unplayableSkipAt && !switched->state.playing &&
             libraryOperationId==localOperationStart+3,"offline local failures did not stop after one pass");
         seedQueue({"played","local:bad","good"},{"local:bad"});
@@ -516,8 +582,8 @@ int main() try {
         require(switched->state.playing,"download failure prematurely interrupted the old song");
         for(int i=0;i<8;++i){if(unplayableSkipAt)unplayableSkipAt=1;pump();}
         require(requested.size()==2 && !switched->state.playing && !unplayableSkipAt,"all unavailable downloads left old playback running");
-        cloudRequestOverride=nullptr;switched->brokenPaths.clear();switched->rejectedPaths.clear();localTracks=Json::array();
-        cancelUnplayableSkip();libraryNextPlay=nullptr;closeAudio();
+        cloudRequestOverride=nullptr;switched->brokenPaths.clear();switched->rejectedPaths.clear();localCatalog.replace(Json::array());
+        cancelUnplayableSkip();playbackIntent.cancelPending();closeAudio();
     }
     cloud::testProfile=true;
     Json aggregate={{"playlist",{{"id","musxi:cloud-favorites"},{"name","云端收藏整合"}}},{"playlists",Json::array({{{"id","qq:liked"},{"editable",true}}})}};
@@ -622,9 +688,9 @@ int main() try {
     {std::ofstream lrc(lyricsFolder/L"歌曲.lrc",std::ios::binary);lrc<<"\xEF\xBB\xBF[00:01.00]\xE4\xBD\xA0\xE5\xA5\xBD\n[00:00.50]First";}
     {std::ofstream gbk(lyricsFolder/L"旧歌.lrc",std::ios::binary);gbk<<"[00:02.00]\xC4\xE3\xBA\xC3";}
     {std::ofstream audio(lyricsFolder/L"旧歌.mp3",std::ios::binary);audio<<"not audio";}
-    localTracks=Json::array({{{"id","local:1"},{"path",(lyricsFolder/L"歌曲.mp3").u8string()},{"name","歌曲.mp3"}},
+    localCatalog.replace(Json::array({{{"id","local:1"},{"path",(lyricsFolder/L"歌曲.mp3").u8string()},{"name","歌曲.mp3"}},
         {{"id","local:2"},{"path",(lyricsFolder/L"旧歌.mp3").u8string()},{"name","旧歌.mp3"}},
-        {{"id","local:3"},{"path",(lyricsFolder/L"没有歌词.mp3").u8string()},{"name","没有歌词.mp3"}}});
+        {{"id","local:3"},{"path",(lyricsFolder/L"没有歌词.mp3").u8string()},{"name","没有歌词.mp3"}}}));
     require(invoke("library.lyrics",{{"source","local"},{"id","local:9"}}).code==404,"lyrics accepted unknown local song");
     const auto pollLyrics=[&](const char* id) {
         const auto until=GetTickCount64()+5000;
@@ -651,7 +717,7 @@ int main() try {
     require(cached["id"]=="local:1","cached lyrics lost");
     auto nextSong=pollLyrics("local:2");
     require(nextSong["lines"][0]["timeMs"]==2000,"stale lyrics after switching songs");
-    stopLyrics();fs::remove_all(lyricsFolder);localTracks=Json::array();
+    stopLyrics();fs::remove_all(lyricsFolder);localCatalog.replace(Json::array());
     }
     std::cout<<"PASS library boundary, pagination, operation lifecycle and redaction\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

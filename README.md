@@ -2,6 +2,8 @@
 
 一款以 C++ 为核心、React 为界面的支持第三方的音乐播放器。
 
+[参与开发](CONTRIBUTING.md) · [架构路线](docs/architecture-roadmap.md) · [FFmpeg SDK 构建与验证](docs/ffmpeg-development.md)
+
 ## 已实现
 
 - 手机扫码登录、同步收藏歌曲和歌单，显示用户头像、歌曲及歌单封面
@@ -15,6 +17,8 @@
 - 可完全收起的侧栏、shadcn/ui 控件和统一的主题悬停效果
 
 ## 架构与构建
+
+[架构决策与开发规范](docs/architecture.md) · [实施路线与验收清单](docs/architecture-roadmap.md) · [Phase 0 性能基线与复测](docs/architecture-baseline.md)
 
 ```text
 React + TypeScript + Vite

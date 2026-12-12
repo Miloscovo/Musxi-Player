@@ -238,7 +238,7 @@ std::int64_t lyricsNow() {
 }
 const Json* findLyricsTrack(const std::string& id) {
     if(currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==id)return &currentPlaybackTrack;
-    for(const auto* list:{&cloudQueue,&recentTracks,&searchTracks,&cloudTracks})for(const auto& row:*list) {
+    for(const auto* list:std::initializer_list<const Json*>{&cloudQueue,&recentTracks,&searchTracks,&cloudTracks})for(const auto& row:*list) {
         if(row.value("id","")==id)return &row;
         if(row.contains("sources"))for(const auto& candidate:row["sources"])if(candidate.value("id","")==id)return &candidate;
     }

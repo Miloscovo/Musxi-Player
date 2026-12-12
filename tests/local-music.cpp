@@ -52,14 +52,14 @@ int main(int argc,char** argv) {
         fs::remove(folder/L"new.wav");fs::copy_file(fs::path(argv[1])/L"source.dsf",nested/L"另一首歌.DSF");
         const auto catalog=folder/L"local-music.json";
         requireLocal(saveLocalCatalog(overlap["tracks"],catalog,overlap["folders"]),"catalog save failed");
-        localLoaded=false;localTracks=Json::array();loadLocalCatalog(catalog);
+        localLoaded=false;localCatalog.replace(Json::array());loadLocalCatalog(catalog);
         requireLocal(localTracks==overlap["tracks"] && localFolders==overlap["folders"],"catalog did not survive reload");
         auto olderTracks=localTracks;
         for(auto& row:olderTracks)row["name"]=fs::u8path(row["path"].get<std::string>()).stem().u8string();
         requireLocal(saveLocalCatalog(olderTracks,catalog,localFolders),"older catalog save failed");
         localLoaded=false;loadLocalCatalog(catalog);
         requireLocal(localTracks==overlap["tracks"],"older catalog filenames did not regain extensions");
-        localView=true;cloudConnected=false;
+        localView=true;accountState.setConnected(false);
         auto snapshot=musxi::applicationLibrary("library.getState","{\"page\":1}");
         requireLocal(snapshot.code==0,"local catalog requires login");
         auto dto=Json::parse(snapshot.json);
@@ -71,12 +71,20 @@ int main(int argc,char** argv) {
         fs::copy_file(fs::path(argv[1])/L"source.wav",nested/L"rescan.wav");
         requireLocal(musxi::applicationLibrary("library.rescanLocal",Json{{"id",nestedId}}.dump()).code==0,"folder rescan rejected");
         requireLocal(localScan.valid(),"folder rescan did not start asynchronously");
+        setVolumeNative(10);
+        const auto firstId=localTracks[0].at("id").get<std::string>();
+        for(int index:{0,1,0}) {
+            const auto params=Json{{"source","local"},{"id",localTracks[index].at("id")}};
+            requireLocal(!musxi::applicationLibrary("library.play",params.dump()).code,"rescan blocked playback");
+        }
         while(localScan.valid()){localTick();Sleep(1);}
-        requireLocal(localTracks.size()==3 && localPlaylistRows()[1]["count"]==2,"rescan did not publish added track");
+        requireLocal(audioTrackId==firstId && libraryPlayTrackId==firstId,"scan commit displaced latest selection");
+        closeAudio();playbackQueue.clear();
+        requireLocal(localTracks.size()==3 && localCatalog.playlists()[1]["count"]==2,"rescan did not publish added track");
         fs::remove(nested/L"rescan.wav");
         requireLocal(musxi::applicationLibrary("library.rescanLocal","{\"id\":\"musxi:local\"}").code==0,"all-folder rescan rejected");
         while(localScan.valid()){localTick();Sleep(1);}
-        requireLocal(localTracks.size()==2 && localPlaylistRows()[1]["count"]==1,"all-folder rescan did not remove missing track");
+        requireLocal(localTracks.size()==2 && localCatalog.playlists()[1]["count"]==1,"all-folder rescan did not remove missing track");
         requireLocal(musxi::applicationLibrary("library.open",Json{{"id",nestedId}}.dump()).code==0,"local folder open failed");
         dto=Json::parse(musxi::applicationLibrary("library.getState","{}").json);
         requireLocal(dto["trackCount"]==1 && dto["playlistName"]==nested.filename().u8string(),"folder tracks were not filtered");
@@ -116,7 +124,7 @@ int main(int argc,char** argv) {
         requireLocal(musxi::applicationLibrary("library.playPlaylist","{\"id\":\"musxi:local\"}").code==0 && cloudQueue.size()==3 && localCurrent==0,"play-all did not preserve/deduplicate the queue or start from the first song");
         requireLocal(musxi::applicationLibrary("library.playPlaylist","{\"id\":\"stale-playlist\"}").code==409 && cloudQueue.size()==3,"stale playlist play changed the queue");
         requireLocal(musxi::applicationLibrary("library.open",Json{{"id",nestedId}}.dump()).code==0,"folder reopen failed");
-        const auto folderFirst=localVisibleTracks()[0].value("id","");
+        const auto folderFirst=localCatalog.view(localFolderId)[0].value("id","");
         requireLocal(musxi::applicationLibrary("library.playPlaylist",Json{{"id",nestedId}}.dump()).code==0 && cloudQueue.size()==3 && audioTrackId==folderFirst,"folder play-all did not honor the selected folder");
         requireLocal(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"invalid\"}").code==400,"invalid playback order accepted");
         requireLocal(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"repeat-one\"}").code==0,"repeat mode rejected");
@@ -124,7 +132,7 @@ int main(int argc,char** argv) {
         advancePlayback();
         requireLocal(audioTrackId==repeatedId && opened,"repeat mode switched songs");
         requireLocal(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"random\"}").code==0,"random mode rejected");
-        cloudCurrent=0;
+        playbackQueue.select(0);
         for(int attempt=0;attempt<20;++attempt)requireLocal(nextQueueIndex(1)>0 && nextQueueIndex(1)<static_cast<int>(cloudQueue.size()),"shuffle repeated current song or left queue bounds");
         requireLocal(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"sequential\"}").code==0 && nextQueueIndex(1)==1,"sequential order not restored");
         const auto orderState=Json::parse(musxi::applicationLibrary("library.getState","{}").json);
@@ -134,10 +142,10 @@ int main(int argc,char** argv) {
         const auto seekDeadline=GetTickCount64()+8000;
         while(audioBackend().snapshot().pending && GetTickCount64()<seekDeadline){pollAudio();Sleep(5);}
         const auto restoredId=audioTrackId;
-        cloudQueue=Json::array({localTracks[0],localTracks[1]});playbackOrder="repeat-one";
+        playbackQueue.replace(Json::array({localTracks[0],localTracks[1]}));playbackOrder="repeat-one";
         const auto history=folder/L"playback-history.json";
         requireLocal(savePlaybackHistory(history),"playback history save failed");
-        closeAudio();audioBackendStorage().reset();cloudQueue=Json::array();playbackOrder="sequential";currentPlaybackTrack=nullptr;
+        closeAudio();audioBackendStorage().reset();playbackQueue.replace(Json::array());playbackOrder="sequential";currentPlaybackTrack=nullptr;
         requireLocal(restorePlaybackHistory(history),"playback history reload failed");
         const auto restoreDeadline=GetTickCount64()+8000;
         while(audioBackend().snapshot().pending && GetTickCount64()<restoreDeadline){pollAudio();Sleep(5);}
@@ -145,7 +153,7 @@ int main(int argc,char** argv) {
         requireLocal(restored.opened && !restored.pending && !restored.playing && !restored.requestedPlaying && restored.positionMs==400 && audioTrackId==restoredId,"restart lost paused seek/current song");
         requireLocal(cloudQueue.size()==2 && playbackOrder=="repeat-one","restart lost queue/order");
         requireLocal(!cloudQueue[0].contains("path"),"history leaked local paths into queue metadata");
-        cloudQueue=Json::array();requireLocal(savePlaybackHistory(history),"empty queue history save failed");
+        playbackQueue.replace(Json::array());requireLocal(savePlaybackHistory(history),"empty queue history save failed");
         closeAudio();audioBackendStorage().reset();requireLocal(restorePlaybackHistory(history),"removed current song restore failed");
         requireLocal(cloudQueue.empty() && audioTrackId==restoredId,"empty queue lost independently playing song");
         {std::ofstream bad(history);bad<<"{broken";}
@@ -157,19 +165,19 @@ int main(int argc,char** argv) {
         requireLocal(removeTrack({{"id",restoredId},{"playlistId",42}}).code==400,"track removal accepted invalid scope");
         requireLocal(removeTrack({{"id","local:missing"},{"playlistId","musxi:local"}}).code==404,"track removal accepted missing song");
         const auto sharedIndex=static_cast<size_t>(std::distance(localTracks.begin(),std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.at("id")==restoredId;})));
-        cloudQueue=localTracks;cloudCurrent=(int)sharedIndex;localView=true;localFolderId=rootId;
+        playbackQueue.replace(localTracks);playbackQueue.select((int)sharedIndex);localView=true;localFolderId=rootId;
         const auto trackGeneration=audioBackend().snapshot().generation;
         requireLocal(removeTrack({{"id",restoredId},{"playlistId",rootId}}).code==0,"scoped track removal failed");
         requireLocal(localTracks.size()==2 && !inLocalFolder(localTracks[sharedIndex],rootId) && inLocalFolder(localTracks[sharedIndex],nestedId) && cloudQueue.size()==2,"scoped removal lost shared song or queue entry");
-        requireLocal(localVisibleTracks().size()==1 && localPlaylistRows()[0]["count"]==1 && localPlaylistRows()[1]["count"]==1,"scoped removal did not refresh folder counts");
+        requireLocal(localCatalog.view(localFolderId).size()==1 && localCatalog.playlists()[0]["count"]==1 && localCatalog.playlists()[1]["count"]==1,"scoped removal did not refresh folder counts");
         requireLocal(removeTrack({{"id",restoredId},{"playlistId",rootId}}).code==404,"scoped removal accepted a song outside that playlist");
         localFolderId=nestedId;
         requireLocal(removeTrack({{"id",restoredId},{"playlistId","musxi:local"}}).code==0,"all-local track removal failed");
-        requireLocal(localTracks.size()==1 && localFolders.size()==2 && localVisibleTracks().empty() && localPlaylistRows()[1]["count"]==0 && cloudQueue.size()==1,"all-local removal retained a song or removed its empty folder");
+        requireLocal(localTracks.size()==1 && localFolders.size()==2 && localCatalog.view(localFolderId).size()==0 && localCatalog.playlists()[1]["count"]==0 && cloudQueue.size()==1,"all-local removal retained a song or removed its empty folder");
         requireLocal(opened && audioTrackId==restoredId && localActive && audioBackend().snapshot().generation==trackGeneration,"track removal interrupted current playback");
         localLoaded=false;loadLocalCatalog(cloud::dataDir()/L"local-music.json");
         requireLocal(localTracks.size()==1 && fs::exists(nested/L"另一首歌.DSF"),"track removal did not persist or deleted the music file");
-        localTracks=trackRows;localFolders=trackFolders;
+        localCatalog.replace(trackRows,trackFolders);
         requireLocal(saveLocalCatalog(localTracks,cloud::dataDir()/L"local-music.json",localFolders),"test catalog restore failed");
         const auto removeFolder=[](const Json& params){return musxi::applicationLibrary("library.removeLocalFolder",params.dump());};
         const auto parentId=localFolders[0].at("id").get<std::string>();
@@ -183,7 +191,7 @@ int main(int argc,char** argv) {
         std::error_code removeError;fs::remove(nativeCatalog,removeError);fs::create_directory(nativeCatalog);
         requireLocal(removeFolder({{"id",parentId}}).code==503 && localTracks==oldTracks && localFolders==oldFolders,"failed save changed the local catalog");
         fs::remove(nativeCatalog);
-        cloudQueue=localTracks;cloudCurrent=1;localFolderId=parentId;localView=true;
+        playbackQueue.replace(localTracks);playbackQueue.select(1);localFolderId=parentId;localView=true;
         const auto removalGeneration=audioBackend().snapshot().generation;
         requireLocal(removeFolder({{"id",parentId}}).code==0,"parent import removal failed");
         requireLocal(localFolders.size()==1 && localTracks.size()==1 && inLocalFolder(localTracks[0],nestedId),"shared nested song was removed");

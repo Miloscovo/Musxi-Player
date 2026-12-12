@@ -36,7 +36,7 @@ int main() {
         require(lyricsResult.is_null(),"cancelled result delivered");
         // The actual playing record wins over a merged list row with stale metadata.
         currentPlaybackTrack={{"id","qq:actual"},{"name","Actual"}};
-        cloudQueue=Json::array({{{"id","qq:actual"},{"name","Old"}}});
+        playbackQueue.replace(Json::array({{{"id","qq:actual"},{"name","Old"}}}));
         require(findLyricsTrack("qq:actual")->at("name")=="Actual","lyrics used stale list record");
         auto malformed=lyricsEntry({{"outcome","found"},{"format","lrc"},{"text","[00:01]Original"},{"translationState",23}},std::nullopt);
         require(malformed.text=="[00:01]Original" && malformed.translationState==musxi::lyrics::Translation::Unknown,"malformed translation rejected original");
@@ -173,7 +173,7 @@ int main() {
             return Json{{"text","[00:01.00]IPC fixture\n[00:02.00]Second line"},{"offsetMs",500},{"platform","netease"},
                 {"track",{{"id",recording},{"name","Chosen"}}}};
         };
-        localTracks=Json::array({{{"id","local:5"},{"path",audio.u8string()}}});audioTrackId="local:5";
+        localCatalog.replace(Json::array({{{"id","local:5"},{"path",audio.u8string()}}}));audioTrackId="local:5";
         const auto local=[&](const std::function<bool(const Json&)>& done) {
             Json value;const auto until=GetTickCount64()+8000;
             do {Sleep(10);value=requestLyrics("local","local:5");} while(!done(value) && GetTickCount64()<until);
