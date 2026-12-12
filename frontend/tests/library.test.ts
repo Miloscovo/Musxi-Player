@@ -203,3 +203,161 @@ test('lan pairing state validates status, mode, platforms, and results',()=>{
   assert.throws(()=>parseLibraryState({...snapshot,pairing:{...pairing,platforms:['spotify']}}),{code:502});
   assert.throws(()=>parseLibraryState({...snapshot,pairing:{...pairing,results:[{platform:'qq',ok:'yes'}]}}),{code:502});
 });
+
+const pagedRows = (count: number, suffix = ''): Track[] => Array.from({ length: count }, (_, id) => ({
+  id: String(id), name: `Track ${id}${suffix}`, artist: '', cover: '', duration: 0, count: 0, editable: false
+}));
+const pagedState = (rows: Track[], page: number, revision: number, unchangedPrefix: number,
+  operationId = 'operation', session = 'session') => parseLibraryState({
+    ...snapshot, playlistId: 'large', trackCount: rows.length, tracks: rows.slice((page - 1) * 50, page * 50),
+    operation: { id: operationId, status: 'completed', kind: 'song_update', error: '' },
+    trackSnapshot: { session, revision, unchangedPrefix }
+  });
+
+test('finishing a 24-page playlist with identical content only needs the state read', async () => {
+  const rows = pagedRows(1200);
+  const cache = new PlaylistPages();
+  const reads: number[] = [];
+  const read = async (page: number) => { reads.push(page); return pagedState(rows, page, 1, 0, 'operation-1'); };
+  const loaded = await cache.update({ ...pagedState(rows, 24, 1, 0, 'operation-1'), playlistLoading: true }, 24, read);
+  assert.deepEqual(reads, Array.from({ length: 23 }, (_, index) => index + 1));
+  assert.deepEqual(loaded?.state.tracks.map(track => track.id), rows.map(track => track.id));
+
+  reads.length = 0;
+  const operationChanged = await cache.update({ ...pagedState(rows, 24, 1, 0, 'operation-2'), playlistLoading: false }, 24, read);
+  assert.deepEqual(reads, []);
+  assert.equal(operationChanged?.state.tracks, loaded?.state.tracks);
+  assert.equal(operationChanged?.state.playlistLoading, false);
+});
+
+test('same-size replacement refreshes earlier pages even if the operation is unchanged', async () => {
+  const rows = pagedRows(101);
+  const cache = new PlaylistPages();
+  const reads: number[] = [];
+  await cache.update(pagedState(rows, 3, 1, 0), 3, async page => pagedState(rows, page, 1, 0));
+  rows[0] = { ...rows[0], name: 'Replaced first track' };
+  reads.length = 0;
+  const replaced = await cache.update(pagedState(rows, 3, 2, 0), 3, async page => {
+    reads.push(page);
+    return pagedState(rows, page, 2, 0);
+  });
+  assert.deepEqual(reads, [1, 2]);
+  assert.deepEqual(replaced?.state.tracks, rows);
+});
+
+test('next revision reuses complete pages for append and truncate', async () => {
+  const rows = pagedRows(1200);
+  const cache = new PlaylistPages();
+  const reads: number[] = [];
+  const read = async (page: number, revision: number, unchangedPrefix: number) => {
+    reads.push(page);
+    return pagedState(rows, page, revision, unchangedPrefix);
+  };
+  await cache.update(pagedState(rows, 24, 1, 0), 24, page => read(page, 1, 0));
+
+  rows.push(...pagedRows(10, ' appended').map(row => ({ ...row, id: `appended-${row.id}` })));
+  reads.length = 0;
+  const appended = await cache.update(pagedState(rows, 25, 2, 1200), 25, page => read(page, 2, 1200));
+  assert.deepEqual(reads, []);
+  assert.deepEqual(appended?.state.tracks, rows);
+
+  rows.splice(1175);
+  reads.length = 0;
+  const truncated = await cache.update(pagedState(rows, 25, 3, 1175), 25, page => read(page, 3, 1175));
+  assert.deepEqual(reads, [24]);
+  assert.equal(truncated?.page, 24);
+  assert.deepEqual(truncated?.state.tracks, rows);
+  rows.splice(1000);
+  reads.length = 0;
+  const exact = await cache.update(pagedState(rows, 24, 4, 1000), 24, page => read(page, 4, 1000));
+  assert.deepEqual(reads, []);
+  assert.equal(exact?.page, 20);
+  assert.deepEqual(exact?.state.tracks, rows);
+});
+
+test('crossed revisions or sessions abort without committing partial pages', async () => {
+  const rows = pagedRows(150);
+  const cache = new PlaylistPages();
+  await cache.update(pagedState(rows, 3, 1, 0, 'operation', 'session-a'), 3,
+    async page => pagedState(rows, page, 1, 0, 'operation', 'session-a'));
+
+  const revisionReads: number[] = [];
+  assert.equal(await cache.update(pagedState(rows, 3, 3, 150, 'operation', 'session-a'), 3, async page => {
+    revisionReads.push(page);
+    return pagedState(rows, page, page === 2 ? 2 : 3, 150, 'operation', 'session-a');
+  }), null);
+  assert.deepEqual(revisionReads, [1, 2]);
+
+  revisionReads.length = 0;
+  const retried = await cache.update(pagedState(rows, 3, 3, 150, 'operation', 'session-a'), 3, async page => {
+    revisionReads.push(page);
+    return pagedState(rows, page, 3, 150, 'operation', 'session-a');
+  });
+  assert.deepEqual(revisionReads, [1, 2]);
+  assert.deepEqual(retried?.state.tracks, rows);
+
+  const sessionReads: number[] = [];
+  assert.equal(await cache.update(pagedState(rows, 3, 3, 150, 'operation', 'session-b'), 3, async page => {
+    sessionReads.push(page);
+    return pagedState(rows, page, 3, 150, 'operation', page === 2 ? 'session-a' : 'session-b');
+  }), null);
+  assert.deepEqual(sessionReads, [1, 2]);
+
+  sessionReads.length = 0;
+  const switched = await cache.update(pagedState(rows, 3, 3, 150, 'operation', 'session-b'), 3, async page => {
+    sessionReads.push(page);
+    return pagedState(rows, page, 3, 150, 'operation', 'session-b');
+  });
+  assert.deepEqual(sessionReads, [1, 2]);
+  assert.deepEqual(switched?.state.tracks, rows);
+});
+
+test('lightweight page requests are opt-in, version-bound and only retry stale snapshots', async () => {
+  const rows = pagedRows(51);
+  const versioned = pagedState(rows, 1, 3, 0);
+  const legacy = parseLibraryState(snapshot);
+  const calls: unknown[] = [];
+  let response: unknown = legacy;
+  let failure = 0;
+  const client = createNativeClient({ cefQuery(query) {
+    calls.push(JSON.parse(query.request));
+    if (failure) query.onFailure(failure, 'fixture');
+    else query.onSuccess(JSON.stringify({ version: 1, result: response }));
+    return 1;
+  }, cefQueryCancel() {} });
+  assert.deepEqual(await client.library.getTrackPage(legacy, 1), legacy);
+  const page = { playlistId: 'large', page: 2, trackSnapshot: versioned.trackSnapshot, tracks: rows.slice(50) };
+  response = page;
+  assert.deepEqual(await client.library.getTrackPage(versioned, 2), page);
+  assert.deepEqual(calls, [
+    { version: 1, command: 'library.getState', params: { page: 1 } },
+    { version: 1, command: 'library.getTrackPage', params: { page: 2, playlistId: 'large', session: 'session', revision: 3 } }
+  ]);
+  for (const invalid of [{ page: 1 }, { playlistId: 'other' }, { tracks: [] },
+    { trackSnapshot: { ...versioned.trackSnapshot, revision: 4 } }]) {
+    response = { ...page, ...invalid };
+    await assert.rejects(client.library.getTrackPage(versioned, 2), { code: 502 });
+  }
+  failure = 409;
+  assert.equal(await client.library.getTrackPage(versioned, 2), null);
+  failure = 503;
+  await assert.rejects(client.library.getTrackPage(versioned, 2), { code: 503 });
+  assert.equal(calls.length, 8);
+  for (const invalid of [{ revision: -1 }, { session: '' }, { unchangedPrefix: 52 }]) {
+    assert.throws(() => parseLibraryState({ ...versioned, trackSnapshot: { ...versioned.trackSnapshot, ...invalid } }), { code: 502 });
+  }
+});
+
+test('a late page cannot overwrite a newer committed snapshot', async () => {
+  const cache = new PlaylistPages();
+  const rows = pagedRows(51);
+  let resolveLate!: (value: ReturnType<typeof pagedState>) => void;
+  const late = new Promise<ReturnType<typeof pagedState>>(resolve => { resolveLate = resolve; });
+  const old = cache.update(pagedState(rows, 2, 1, 0), 2, () => late);
+  const fresh = pagedRows(51, ' fresh');
+  await cache.update(pagedState(fresh, 2, 2, 0), 2, async page => pagedState(fresh, page, 2, 0));
+  resolveLate(pagedState(rows, 1, 1, 0));
+  assert.equal(await old, null);
+  const stable = await cache.update(pagedState(fresh, 2, 2, 0), 2, async () => assert.fail('unexpected read'));
+  assert.deepEqual(stable?.state.tracks, fresh);
+});

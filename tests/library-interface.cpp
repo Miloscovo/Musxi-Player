@@ -154,6 +154,26 @@ int main() try {
     auto state=Json::parse(snapshot.json);
     require(state["playlists"][0]["favorite"]==true,"favorite playlist flag missing from public rows");
     require(state["tracks"].size()==13 && state["trackCount"]==63,"library pagination");
+    const auto pageRequest=[](const Json& state,int page) {
+        const auto& version=state.at("trackSnapshot");
+        return Json{{"playlistId",state.at("playlistId")},{"session",version.at("session")},{"revision",version.at("revision")},{"page",page}};
+    };
+    {
+        auto request=pageRequest(state,2);
+        const auto page=Json::parse(invoke("library.getTrackPage",request).json);
+        require(page.size()==4 && page.at("page")==2 && page.at("tracks")==state.at("tracks") &&
+            page.at("trackSnapshot")==state.at("trackSnapshot") && page.at("playlistId")==state.at("playlistId"),"lightweight page differs from snapshot");
+        for(const auto invalid:{Json(0),Json(1.5),Json(100001),Json(4294967297ULL)}) {
+            request["page"]=invalid;
+            require(invoke("library.getTrackPage",request).code==400,"invalid track page accepted");
+        }
+        request=pageRequest(state,1);request["session"]="other";
+        require(invoke("library.getTrackPage",request).code==409,"stale session accepted");
+        request=pageRequest(state,1);request["playlistId"]="other";
+        require(invoke("library.getTrackPage",request).code==409,"wrong playlist accepted");
+        request=pageRequest(state,1);request.erase("revision");
+        require(invoke("library.getTrackPage",request).code==400,"missing revision accepted");
+    }
     require(state["tracks"][0]["album"]=="Sample Album" && state["tracks"][1]["album"]=="","album title missing from public rows");
     searchTracks=Json::array();
     for(int i=0;i<120;++i)searchTracks.push_back({{"id",std::to_string(i)},{"name","search song"},{"platforms",Json::array({"netease","qq"})},{"sources",Json::array({{{"id","qq:source"},{"token","PRIVATE"}}})}});
@@ -276,6 +296,20 @@ int main() try {
         complete("tracks_progress",{{"ok",true},{"data",progress}});
         const auto partial=Json::parse(invoke("library.getState").json);
         require(partial["trackCount"]==1 && partial["playlistLoading"]==true,"partial playlist was not usable");
+        progress["revision"]=2;
+        complete("tracks_progress",{{"ok",true},{"data",progress}});
+        require(Json::parse(invoke("library.getState").json).at("trackSnapshot")==partial.at("trackSnapshot"),"identical tracks invalidated cached pages");
+        progress["tracks"].push_back({{"id","extra"},{"name","Second"}});
+        complete("tracks_progress",{{"ok",true},{"data",progress}});
+        const auto appended=Json::parse(invoke("library.getState").json);
+        require(appended["trackSnapshot"]["unchangedPrefix"]==1 && invoke("library.getTrackPage",pageRequest(partial,1)).code==409,"append did not invalidate old revision");
+        progress["tracks"][0]["name"]="Replaced";
+        complete("tracks_progress",{{"ok",true},{"data",progress}});
+        const auto replaced=Json::parse(invoke("library.getState").json);
+        require(replaced["trackSnapshot"]["unchangedPrefix"]==0 && invoke("library.getTrackPage",pageRequest(appended,1)).code==409,"metadata-only edit retained old revision");
+        progress["tracks"].erase(1);
+        complete("tracks_progress",{{"ok",true},{"data",progress}});
+        require(Json::parse(invoke("library.getState").json)["trackSnapshot"]["unchangedPrefix"]==1,"truncation discarded common prefix");
         require(invoke("library.playPlaylist",{{"id","list"}}).code==409,"partial list was queued as a complete playlist");
         require(invoke("library.play",{{"source","library"},{"id","partial"}}).code==0,"loaded song could not play during refresh");
         cloudTracks=Json::array();bool requested=false;
@@ -532,8 +566,10 @@ int main() try {
     require(cloudQueue==favoriteQueue && switched->state.generation==favoriteGeneration && switched->state.playing==favoritePlaying,"favorite edit changed playback or queue");
     cloudRequestOverride=nullptr;closeAudio();
     complete("tracks",{{"ok",true},{"data",aggregate}});
+    const auto beforeLogout=pageRequest(Json::parse(invoke("library.getState").json),1);
     complete("logout",{{"ok",true},{"data",{{"platform","netease"},{"playlists",Json::array()},{"profile",{{"name","QQ"}}}}}});
     require(cloudPlaylistId.empty() && cloudTracks.empty(),"logout retained departed provider favorites");
+    require(invoke("library.getTrackPage",beforeLogout).code==409,"logged-out playlist pages remained readable");
     recentTracks=Json::array();recentRecordedGeneration=0;playbackSaveAt=GetTickCount64()+5000;
     seed();libraryQualityChange=false;switched->state.playing=switched->state.requestedPlaying=true;
     ++cloudGeneration;pollAudio();require(recentTracks.empty(),"old audio recorded while new request pending");

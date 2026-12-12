@@ -102,6 +102,33 @@ Json currentPlaybackTrack=nullptr;
 std::wstring retainedPlaybackCache;
 ULONGLONG playbackSaveAt=0;
 Json cloudPlaylists=Json::array(),cloudTracks=Json::array(),cloudQueue=Json::array(),searchTracks=Json::array();
+// The service revision belongs to one loading job. These revisions describe the
+// committed lists, including edits that arrive outside that job.
+struct TrackRevision {
+    std::uint64_t revision=0;
+    size_t unchangedPrefix=0;
+    void changed(size_t prefix=0) {
+        ++revision;
+        unchangedPrefix=prefix;
+    }
+};
+TrackRevision cloudTrackRevision,localTrackRevision;
+std::uint64_t cloudTrackSession=0;
+void resetCloudPlaylist(std::string id={}) {
+    ++cloudTrackSession;
+    cloudTrackRevision={};
+    cloudPlaylistId=std::move(id);
+    cloudTracks=Json::array();
+    cloudPlaylistName.clear();
+}
+void updateCloudTracks(const Json& rows) {
+    if(!rows.is_array())throw std::runtime_error("Invalid playlist tracks");
+    size_t prefix=0;
+    while(prefix<cloudTracks.size() && prefix<rows.size() && cloudTracks[prefix]==rows[prefix])++prefix;
+    if(prefix==cloudTracks.size() && prefix==rows.size())return;
+    cloudTracks=rows;
+    cloudTrackRevision.changed(prefix);
+}
 Json discoveryResponses=Json::object(), discoveryRows=Json::object();
 std::string discoveryRequestKey,discoveryRequestToken;
 std::uint64_t playlistLoadSequence=0;
@@ -133,6 +160,7 @@ void clearCloudAudioJob() {
 }
 void cloudConnectionLost() {
     cloudBridge.stop();clearCloudAudioJob();cloudAudioJobsSupported=false;
+    ++cloudTrackSession;
     cloudInitialized=false;cloudConnected=false;startupPending=playlistsRefreshing=false;
 }
 void notice(const std::wstring& value){toast=value;toastUntil=GetTickCount64()+6000;}
@@ -584,6 +612,7 @@ bool hasCloudCredentials(const Json& session) {
 }
 void cloudConnect(const Json& session) {
     if(cloudBusy()) return;
+    ++cloudTrackSession;
     const bool connecting=hasCloudCredentials(session);
     if(connecting)cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
     else {playlistSnapshots.clear();cloudPlaylists=Json::array();}
@@ -771,7 +800,7 @@ void cloudTick() {
                 const auto platform=data.value("platform","");
                 const auto belongs=[&](const std::string& id) {return platform=="netease"?id.rfind("netease:",0)==0:platform=="qq"?id.rfind("qq:",0)==0:id.rfind("netease:",0)!=0 && id.rfind("qq:",0)!=0 && id.rfind("local:",0)!=0;};
                 if(opened && belongs(audioTrackId))closeAudio();
-                if(cloudPlaylistId=="musxi:cloud-favorites" || belongs(cloudPlaylistId)) {cloudPlaylistId.clear();cloudTracks=Json::array();}
+                if(cloudPlaylistId=="musxi:cloud-favorites" || belongs(cloudPlaylistId))resetCloudPlaylist();
                 cloudQueue.erase(std::remove_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return belongs(row.value("id",""));}),cloudQueue.end());
                 cloudCurrent=-1;for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==audioTrackId)cloudCurrent=i;
                 if(belongs(audioTrackId))libraryNowMenu=Json::object();
@@ -784,6 +813,7 @@ void cloudTick() {
                 auto state=data.value("status","");cloudNextPoll=GetTickCount64()+2000;
                 if(state=="connected") {
                     cloudPolling=false;cloudConnected=true;clearQr();
+                    resetCloudPlaylist();
                     cloudUser=cloudText(data["profile"],"name");cloudConnect(data.contains("session")?data["session"]:cloud::readSession());
                 } else if(state=="expired") {cloudPolling=false;clearQr();cloudStatus=L"二维码已过期，请点击扫码登录重新生成。";}
                 else cloudStatus=state=="confirm"?L"已扫描，请在手机上确认登录。":L"等待扫码，请使用所选平台的手机应用。";
@@ -816,7 +846,7 @@ void cloudTick() {
                 pairingState.status=names.empty() || !sessionSaved?"failed":"completed";
                 if(names.empty()) pairingState.error="账号未能导入电脑，原登录已保留";
                 else {
-                    cloudPlaylistId.clear();cloudTracks=Json::array();
+                    resetCloudPlaylist();
                     libraryMenu=Json::object();
                     if(!sessionSaved) pairingState.error="账号已登录，但凭证未能加密保存，下次需要重新扫码";
                 }
@@ -825,7 +855,7 @@ void cloudTick() {
                 if(!imported.empty())cloudRequest({{"op","sync"},{"platforms",imported},{"light",true}});
             } else if(op=="sync") {
                 playlistIncomplete=false;
-                cloudPlaylists=data.at("playlists");cloudPlaylistId.clear();cloudTracks=Json::array();
+                cloudPlaylists=data.at("playlists");resetCloudPlaylist();
                 cloudStatus=L"已同步 "+std::to_wstring(cloudPlaylists.size())+L" 个歌单 · 点击歌单查看歌曲";
                 cloudSaveSnapshot(data);cloudRequest({{"op","avatar"}});
             } else if(op=="avatar") {
@@ -837,7 +867,12 @@ void cloudTick() {
                 if(progressive)playlistRevision=data.value("revision",-1);
                 if(data.contains("playlists"))cloudPlaylists=data["playlists"];
                 if(data.contains("tracks")) {
-                    cloudTracks=data.at("tracks");cloudPlaylistId=data.at("playlist").value("id","");cloudPlaylistName=cloudText(data["playlist"],"name");
+                    const auto id=data.at("playlist").value("id",std::string{});
+                    const auto name=cloudText(data.at("playlist"),"name");
+                    if(!data.at("tracks").is_array())throw std::runtime_error("Invalid playlist tracks");
+                    if(id!=cloudPlaylistId)resetCloudPlaylist(id);
+                    updateCloudTracks(data.at("tracks"));
+                    cloudPlaylistName=name;
                 } else if(!progressive)throw std::runtime_error("Missing tracks");
                 playlistLoading=progressive && data.value("status","")=="pending";
                 playlistIncomplete=progressive && (data.value("status","")=="failed" || !data.value("warnings",Json::array()).empty());
@@ -853,7 +888,7 @@ void cloudTick() {
             } else if(op=="song_update") {
                 cloudPlaylists=data.at("playlists");
                 if(cloudPlaylistId==data.at("playlist").value("id","")) {
-                    cloudTracks=data.at("tracks");
+                    updateCloudTracks(data.at("tracks"));
                 }
                 cloudStatus=cloudText(data,"message");notice(cloudStatus);cloudSaveSnapshot(data);
                 libraryMenu=Json::object();
@@ -1067,7 +1102,7 @@ void accountLogout() {
     cloudStop();cloudInitialized=false;cloudConnected=false;cloudAutoNext=false;++cloudGeneration;
     if(!localActive && opened) {closeAudio();cloudCurrent=-1;}
     searchTracks=Json::array();
-    cloudPlaylists=Json::array();cloudTracks=Json::array();cloudQueue=Json::array();cloudUser.clear();cloudPlaylistId.clear();cloudFavoritesCount=0;
+    cloudPlaylists=Json::array();resetCloudPlaylist();cloudQueue=Json::array();cloudUser.clear();cloudFavoritesCount=0;
     discoveryResponses.clear();discoveryRows.clear();
     try {cloud::forgetSession();std::error_code ec;fs::remove(cloud::dataDir()/L"kugou-library.json",ec);fs::remove(cloud::dataDir()/L"online-playlists.json",ec);playlistSnapshots.clear();} catch(...) {}
     cloudStatus=L"已退出账号并清除本机登录信息。";

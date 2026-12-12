@@ -1,4 +1,4 @@
-import type { MusicPlatform } from '../native/library';
+import { trackPageSize, type MusicPlatform } from '../native/library';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { native } from '../native/client';
 import type { LibraryState, PlaybackOrder, AudioQuality } from '../native/library';
@@ -6,29 +6,50 @@ import { PlaylistPages } from './playlistPages';
 export function useLibrary() {
   const [state, setState] = useState<LibraryState | null>(null);
   const [error, setError] = useState(''); const [pending, setPending] = useState(false); const [page, setPage] = useState(1);
+  const [readError, setReadError] = useState('');
   const runtime = useRef({ active: false, pending: false, page: 1, state: null as LibraryState | null,
-    controller: new AbortController(), task: null as Promise<boolean> | null, tracks: new PlaylistPages() });
+    controller: new AbortController(), reader: new AbortController(), task: null as Promise<boolean> | null, tracks: new PlaylistPages() });
   const actions = useMemo(() => {
     const r = runtime.current;
     function changePage(next: number) { r.page = next; setPage(next); }
-    function refresh(): Promise<boolean> {
+    function cancelRead() {
+      r.reader.abort(); r.task = null;
+    }
+    function refresh(nextPage = false): Promise<boolean> {
       if (!r.active) return Promise.resolve(false);
       if (r.task) return r.task;
-      const requestedPage = r.page; const signal = r.controller.signal;
+      const requestedPage = nextPage ? r.page + 1 : r.page;
+      r.reader = new AbortController();
+      const signal = r.reader.signal;
       const task = (async () => {
         try {
-          const value = await native.library.getState(requestedPage, signal);
-          if (r.active && !signal.aborted && requestedPage === r.page) {
-            if (r.state && value.playlistId !== r.state.playlistId && r.page !== 1) changePage(1);
-            else {
-              const snapshot = await r.tracks.update(value, requestedPage, page => native.library.getState(page, signal));
-              if (snapshot && r.active && !signal.aborted && requestedPage === r.page) {
-                if (snapshot.page !== r.page) changePage(snapshot.page);
-                r.state = snapshot.state; setState(snapshot.state); return true;
+          let page = requestedPage;
+          const previous = r.state;
+          // Only a stale snapshot warrants another read. Transport errors go to the UI.
+          for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+            let value: LibraryState;
+            if (nextPage && attempt === 0 && previous?.trackSnapshot) {
+              const result = await native.library.getTrackPage(previous, page, signal);
+              if (!result) continue;
+              value = { ...previous, tracks: result.tracks };
+            } else value = await native.library.getState(page, signal);
+            if (signal.aborted) return false;
+            if (previous && (value.playlistId !== previous.playlistId || value.trackSnapshot?.session !== previous.trackSnapshot?.session)) {
+              r.tracks = new PlaylistPages();
+              if (page !== 1) {
+                r.state = null; setState(null); changePage(1);
+                page = 1;
+                value = await native.library.getState(page, signal);
+                if (signal.aborted) return false;
               }
             }
+            const snapshot = await r.tracks.update(value, page, index => native.library.getTrackPage(value, index, signal));
+            if (signal.aborted) return false;
+            if (!snapshot) continue;
+            if (snapshot.page !== r.page) changePage(snapshot.page);
+            r.state = snapshot.state; setState(snapshot.state); setReadError(''); return true;
           }
-        } catch (e) { if (r.active && !signal.aborted) setError(String(e)); }
+        } catch (e) { if (r.active && !signal.aborted) setReadError(String(e)); }
         return false;
       })();
       const pendingTask = task.finally(() => { if (r.task === pendingTask) r.task = null; });
@@ -36,17 +57,19 @@ export function useLibrary() {
     }
     async function loadNextPage() {
       if (r.task) await r.task;
-      if (!r.active || !r.state || r.page * 50 >= r.state.trackCount) return false;
-      const previousPage = r.page; changePage(previousPage + 1);
-      if (await refresh()) return true;
-      if (r.page === previousPage + 1) changePage(previousPage);
-      return false;
+      if (!r.active || r.pending || !r.state || r.page * trackPageSize >= r.state.trackCount) return false;
+      return refresh(true);
+    }
+    async function refreshAfterAction(signal: AbortSignal) {
+      if (signal.aborted) return;
+      cancelRead();
+      await refresh();
     }
     async function run(action: (signal: AbortSignal) => Promise<unknown>, onFailure?: () => void) {
       if (!r.active || r.pending) { onFailure?.(); return; }
       r.pending = true; setPending(true); setError('');
       const signal = r.controller.signal;
-      try { await action(signal); await refresh(); }
+      try { await action(signal); await refreshAfterAction(signal); }
       catch (e) {
         if (r.active && !signal.aborted) {
           setError(e instanceof Error ? e.message : String(e));
@@ -58,12 +81,15 @@ export function useLibrary() {
     async function playback(action: (signal: AbortSignal) => Promise<unknown>) {
       if (!r.active) return;
       const signal = r.controller.signal;
-      try { await action(signal); await refresh(); }
+      try { await action(signal); await refreshAfterAction(signal); }
       catch (e) { if (r.active && !signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
     }
-    return { refresh, loadNextPage, discover: native.library.discover,
+    function resetPages() {
+      cancelRead(); changePage(1); r.tracks = new PlaylistPages();
+    }
+    return { refresh: () => refresh(), loadNextPage, discover: native.library.discover,
       search: (query: string, p = 1) => run(signal => native.library.search(query, p, signal)),
-      open: (id: string, onFailure?: () => void) => { changePage(1); return run(signal => native.library.open(id, signal), onFailure); },
+      open: (id: string, onFailure?: () => void) => run(signal => { resetPages(); return native.library.open(id, signal); }, onFailure),
       play: (source: 'search' | 'library' | 'queue' | 'local' | 'recent', id: string) => playback(signal => native.library.play(source, id, signal)),
       playDiscovery: (platform: MusicPlatform, id: string) => playback(signal => native.library.playDiscovery(platform, id, signal)),
       playPlaylist: (id: string) => run(signal => native.library.playPlaylist(id, signal)),
@@ -77,7 +103,7 @@ export function useLibrary() {
       recentRemove: (id:string) => run(signal=>native.library.recentRemove(id,signal)),
       recentClear: () => run(signal=>native.library.recentClear(signal)),
       importLocal: () => run(signal => native.library.importLocal(signal)),
-      rescanLocal: (id: string) => { changePage(1); r.tracks = new PlaylistPages(); return run(signal => native.library.rescanLocal(id, signal)); },
+      rescanLocal: (id: string) => run(signal => { resetPages(); return native.library.rescanLocal(id, signal); }),
       removeLocalFolder: (id: string) => run(signal => native.library.removeLocalFolder(id, signal)),
       removeLocalTrack: (id: string, playlistId: string) => run(signal => native.library.removeLocalTrack(id, playlistId, signal)),
       skip: (delta: -1 | 1) => playback(signal => native.library.skip(delta, signal)),
@@ -98,9 +124,9 @@ export function useLibrary() {
       if (r.state && !r.pending && !r.state.busy && !r.state.playlistLoading && !r.state.playlistsRefreshing && !pairingActive && Date.now() - lastRead < 800) return;
       lastRead = Date.now(); void actions.refresh();
     }, 120);
-    function stop() { r.active = false; clearInterval(timer); r.controller.abort(); }
+    function stop() { r.active = false; clearInterval(timer); r.reader.abort(); r.controller.abort(); }
     window.addEventListener('pagehide', stop);
     return () => { stop(); window.removeEventListener('pagehide', stop); };
   }, [actions]);
-  return { state, error, pending, page, ...actions };
+  return { state, error: error || readError, pending, page, ...actions };
 }
