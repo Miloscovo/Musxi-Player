@@ -49,6 +49,16 @@ static int benchmarkLibrary() {
         measure("lastPageMs",20,readPage);
         result["pageBytes"]=snapshot.size();
         const auto page=Json::parse(snapshot);
+        const auto& version=page.at("trackSnapshot");
+        const auto request=Json{{"page",count/50},{"playlistId",page.at("playlistId")},
+            {"session",version.at("session")},{"revision",version.at("revision")}}.dump();
+        measure("trackPageMs",20,[&]{
+            auto reply=musxi::applicationLibrary("library.getTrackPage",request);
+            require(reply.code==0,"lightweight page failed");
+            snapshot=std::move(reply.json);
+        });
+        require(Json::parse(snapshot).at("tracks")==page.at("tracks"),"lightweight page changed");
+        result["trackPageBytes"]=snapshot.size();
         require(page.at("localPlaylists").at(0).at("count")==count &&
             page.at("trackCount")==count && page.at("tracks").size()==50 &&
             page.at("tracks").back().at("id")==last && snapshot.find("fixture/")==std::string::npos,
@@ -60,6 +70,8 @@ static int benchmarkLibrary() {
         accountState.setConnected(true);
         cloudTracks=Json::array();
         for(int i=1;i<=count;++i)cloudTracks.push_back({{"id",std::to_string(i)},{"name","Track"}});
+        const auto unchanged=cloudTracks;
+        measure("compareUnchangedMs",5,[&]{cloudTrackRevision.replace(cloudTracks,unchanged);});
         const auto play=Json{{"source","library"},{"id",std::to_string(count)}}.dump();
         measure("acceptLastPlayMs",20,[&]{
             const auto generation=cloudGeneration;

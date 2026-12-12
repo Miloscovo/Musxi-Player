@@ -38,6 +38,13 @@ bool knownTrack(const std::string& id) {
         for(const auto& row:*list) if(row.value("id","")==id) return true;
     return false;
 }
+std::string visiblePlaylistId() {
+    return localView?(localFolderId.empty()?"musxi:local":localFolderId):cloudPlaylistId;
+}
+Json trackSnapshot() {
+    static const auto instance=std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64());
+    return localView?localCatalog.version().snapshot(instance+"-local"):cloudTrackRevision.snapshot(instance+"-cloud");
+}
 bool playlistAccountReady(const std::string& id) {
     return accountState.playlistReady(id,playlistsRefreshing);
 }
@@ -213,7 +220,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
         if(name=="library.playPlaylist") {
             if(p.size()!=1)return {400,"无效歌单播放参数",{}};
             const auto id=requiredText(p,"id");
-            const auto currentId=localView?(localFolderId.empty()?"musxi:local":localFolderId):cloudPlaylistId;
+            const auto currentId=visiblePlaylistId();
             if(id!=currentId)return {409,"歌单已切换，请重试",{}};
             if(!localView && !cloudConnected && !externalTrack(id))return {409,"请先扫码登录",{}};
             if(!localView && (playlistLoading || playlistIncomplete))return {409,"请等待歌单完整加载后播放整个歌单",{}};
@@ -260,6 +267,17 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             schedulePlayback({{"source","queue"},{"id",id}});
             return reply({{"id",std::to_string(libraryOperationId)}});
         }
+        if(name=="library.getTrackPage") {
+            if(p.size()!=4 || !p.contains("page") || !p.at("page").is_number_integer() || p.at("page")<1 || p.at("page")>100000 ||
+                !p.contains("playlistId") || !p.at("playlistId").is_string() || !p.contains("session") || !p.at("session").is_string() ||
+                !p.contains("revision") || !p.at("revision").is_number_unsigned())return {400,"无效歌单分页参数",{}};
+            const auto snapshot=trackSnapshot();
+            if(p.at("playlistId")!=visiblePlaylistId() || p.at("session")!=snapshot.at("session") || p.at("revision")!=snapshot.at("revision"))
+                return {409,"歌单已更新，请重新读取",{}};
+            const auto tracks=localView?localCatalog.view(localFolderId):TrackView(cloudTracks);
+            const auto page=p.at("page").get<size_t>();
+            return reply({{"page",page},{"playlistId",visiblePlaylistId()},{"trackSnapshot",snapshot},{"tracks",publicRows(tracks,(page-1)*50,50)}});
+        }
         if(name=="library.getState") {
             if(p.size()>1 || (!p.empty() && !p.contains("page"))) return {400,"无效参数",{}};
             if(p.contains("page") && !p["page"].is_number_integer()) return {400,"页码必须为整数",{}};
@@ -293,7 +311,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 {"tracks",publicRows(tracks,(page-1)*50,50)},{"trackCount",tracks.size()},{"favoritesCount",cloudFavoritesCount},
                 {"playlistLoading",!localView && playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
                 {"playlistsRefreshing",playlistsRefreshing},{"favoritesCountKnown",favoritesCountKnown},
-                {"playlistId",localView?(localFolderId.empty()?"musxi:local":localFolderId):cloudPlaylistId},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
+                {"playlistId",visiblePlaylistId()},{"trackSnapshot",trackSnapshot()},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
                 {"search",publicRows(searchTracks,0,searchTracks.size())},{"keywords",searchQuery},{"searchPage",searchPage},
                 {"searchMore",searchMore},{"searchTotal",searchTotal},
                 {"queue",publicRows(cloudQueue,0,cloudQueue.size())},{"queueCurrentId",opened?audioTrackId:""},
@@ -528,7 +546,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             }
             libraryNextOpen=nullptr;
             localView=false;
-            cloudPlaylistId=id;cloudTracks=Json::array();cloudPlaylistName=recommended?cloudText(*recommended,"name"):L"云端收藏整合";
+            resetCloudPlaylist(id);cloudPlaylistName=recommended?cloudText(*recommended,"name"):L"云端收藏整合";
             for(const auto& row:cloudPlaylists)if(row.value("id","")==id)cloudPlaylistName=cloudText(row,"name");
             playlistLoadToken=std::to_string(++playlistLoadSequence);playlistRevision=-1;playlistLoading=true;playlistIncomplete=false;playlistPollAt=0;
             request={{"op","tracks_start"},{"id",id},{"token",playlistLoadToken}};

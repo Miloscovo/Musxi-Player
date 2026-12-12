@@ -61,6 +61,28 @@ async function refreshBenchmark(total) {
   return { tracks: total, rebuildReads: last, rebuildMs: summarize(rebuild), cachedMs: summarize(cached) };
 }
 
+async function completionReads(versioned) {
+  const pages = new PlaylistPages();
+  let calls = 0;
+  const read = async page => {
+    calls++;
+    return {
+      playlistId: 'fixture', trackCount: 1200, operation: { id: '1', kind: 'tracks', status: 'pending' },
+      tracks: Array.from({ length: 50 }, (_, i) => ({ id: String(50 * (page - 1) + i) })),
+      trackSnapshot: versioned ? { session: 'fixture', revision: 1, unchangedPrefix: 0 } : undefined
+    };
+  };
+  for (let page = 1; page <= 24; page++) {
+    await pages.update({ ...await read(page), playlistLoading: true }, page, read);
+  }
+  calls = 0;
+  const result = await pages.update({ ...await read(24), playlistLoading: false }, 24, read);
+  assert.equal(result.state.tracks.length, 1200);
+  assert.equal(result.state.tracks.at(-1).id, '1199');
+  assert.equal(calls, versioned ? 1 : 24);
+  return calls;
+}
+
 const report = {
   version: 1, utc: new Date().toISOString(), revision: run('git', 'rev-parse', 'HEAD'),
   dirty: Boolean(run('git', 'status', '--porcelain', '--untracked-files=no')),
@@ -69,12 +91,13 @@ const report = {
 const native = JSON.parse(run(path.join(build, 'Release', 'library-interface.exe'), '--benchmark'));
 assert.deepEqual(native.map(row => row.tracks), [10000, 50000, 100000]);
 for (const row of native) {
-  for (const key of ['saveMs', 'loadMs', 'lastPageMs', 'withoutFolderCountsMs', 'acceptLastPlayMs']) {
+  for (const key of ['saveMs', 'loadMs', 'lastPageMs', 'withoutFolderCountsMs', 'acceptLastPlayMs', 'trackPageMs', 'compareUnchangedMs']) {
     assert.ok(row[key].length >= 5 && row[key].every(ms => Number.isFinite(ms) && ms >= 0));
     row[key] = summarize(row[key]);
   }
 }
 report.native = native;
+report.playlistCompletion = { tracks: 1200, legacyReads: await completionReads(false), versionedReads: await completionReads(true) };
 report.frontend = [];
 for (const row of native) report.frontend.push(await refreshBenchmark(row.tracks));
 const service = path.join(root, 'tests', 'online-latency.cjs');

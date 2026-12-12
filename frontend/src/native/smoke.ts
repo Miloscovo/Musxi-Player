@@ -20,6 +20,7 @@ import { verifyWallpaperUI } from './wallpaperSmoke';
 import { verifyDynamicWallpaperUI } from './dynamicWallpaperSmoke';
 import { shortcutActions } from './shortcuts';
 import { rememberTrackLoadingCount } from '../lib/playlistLoadingCounts';
+import { PlaylistPages } from '../composables/playlistPages';
 
 function SmokeLibraryView(props: Omit<ComponentProps<typeof LibraryView>, 'shortcuts' | 'overlay' | 'dynamicWallpaper'>) {
   const overlay = useFullscreenAppOverlay();
@@ -448,6 +449,10 @@ export async function verifyWebPage() {
   if (updateScenario) { await verifyUpdatesUI(updateScenario); return; }
   if (new URLSearchParams(location.search).has('desktopSmoke')) { await verifyDesktopWindow(); return; }
   const library = await native.library.getState();
+  if (library.trackSnapshot) {
+    const first = await native.library.getTrackPage(library, 1);
+    if (!first || JSON.stringify(first.tracks) !== JSON.stringify(library.tracks)) throw new Error('Inconsistent native page');
+  }
   if (!Array.isArray(library.playlists) || library.connected) throw new Error('Unexpected offline library state');
   await waitFor(() => !!document.querySelector('.library-shell'));
   if(Array.from(document.querySelectorAll('button')).some(button=>button.dataset.slot !== 'button' && button.dataset.slot !== 'sidebar-rail'))
@@ -574,7 +579,17 @@ export async function verifyWebPage() {
     root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
     await waitFor(() => fixture.querySelectorAll('.song.track-row').length === 1
       && fixture.querySelector('.track-title')?.textContent === 'Remaining favorite', 'Favorite removal retained a stale song row');
-    fixtureLibrary.state = { ...fixtureState, tracks: Array.from({ length: 1000 }, (_, index) => ({ ...song, id: index ? `resize-${index}` : song.id })), trackCount: 1000 };
+    const longRows = Array.from({ length: 1200 }, (_, index) => ({ ...song, id: index ? `resize-${index}` : song.id }));
+    const pages = new PlaylistPages();
+    let reads = 0;
+    const read = async (page: number) => {
+      reads++;
+      return { ...fixtureState, tracks: longRows.slice((page - 1) * 50, page * 50), trackCount: longRows.length,
+        trackSnapshot: { session: 'smoke', revision: 1, unchangedPrefix: 0 } };
+    };
+    const loaded = await pages.update({ ...await read(24), playlistLoading: true }, 24, read);
+    if (!loaded || loaded.state.tracks.length !== 1200) throw new Error('Incomplete long playlist');
+    fixtureLibrary.state = loaded.state;
     root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
     await waitFor(() => fixture.querySelector('.song-list')!.getBoundingClientRect().height > 50000, 'Long resize fixture did not load');
     const songViewport = fixture.querySelector<HTMLElement>('.song-scroll')!;
@@ -582,6 +597,15 @@ export async function verifyWebPage() {
     await new Promise(resolve => setTimeout(resolve, 80));
     const anchor = fixture.querySelector('.song.track-row')!.getAttribute('data-index');
     const rowHeight = fixture.querySelector('.song.track-row')!.getBoundingClientRect().height;
+    reads = 0;
+    const finished = await pages.update({ ...await read(24), playlistLoading: false }, 24, read);
+    if (!finished || reads !== 1 || finished.state.tracks !== loaded.state.tracks) throw new Error('Unexpected playlist reread');
+    fixtureLibrary.state = finished.state;
+    root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (songViewport.scrollTop !== 10000 || fixture.querySelector('.song.track-row')!.getAttribute('data-index') !== anchor
+      || fixture.querySelector('.song.track-row')!.getBoundingClientRect().height !== rowHeight)
+      throw new Error('Playlist completion moved the scroll anchor');
     const fixtureWidth = fixture.getBoundingClientRect().width;
     for (let step = 1; step <= 8; step++) {
       fixture.style.right = 'auto'; fixture.style.width = `${fixtureWidth - step * 3}px`;
