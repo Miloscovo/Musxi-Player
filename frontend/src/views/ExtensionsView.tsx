@@ -21,32 +21,31 @@ export default function ExtensionsView({ wallpaper: wp, headerActions }: {
   const [readError, setReadError] = useState(false), [attempt, setAttempt] = useState(0);
   const { downloading } = wp;
   useEffect(() => {
-    const pending = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     function apply(value: ExtensionSnapshot) {
       if (value.revision >= (latest.current?.revision ?? -1)) {
         latest.current = value;
         setSnapshot(value);
       }
-      const wallpaper = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId);
-      if (downloading || wallpaper?.downloadProgress || wallpaper?.state === 'starting' || wallpaper?.state === 'stopping')
-        timer = setTimeout(read, 500);
-    }
-    async function read() {
-      setReadError(false);
-      try {
-        const value = await native.extensions.list({ signal: pending.signal });
-        if (!pending.signal.aborted) apply(value);
-      } catch {
-        if (!pending.signal.aborted) setReadError(true);
-      }
     }
     if (wp.extensionChange && lastChange.current !== wp.extensionChange) {
       lastChange.current = wp.extensionChange;
-      setReadError(false);
       apply(wp.extensionChange);
-    } else void read();
-    return () => { pending.abort(); clearTimeout(timer); };
+    }
+    return native.observeChanges('extensions', async (signal, connected) => {
+      try {
+        const value = await native.extensions.list({ signal });
+        if (signal.aborted) return;
+        setReadError(false);
+        apply(value);
+        const wallpaper = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId);
+        if (downloading || wallpaper?.downloadProgress || wallpaper?.state === 'starting' || wallpaper?.state === 'stopping')
+          return connected ? 1500 : 500;
+        return connected ? 10000 : undefined;
+      } catch {
+        if (!signal.aborted) setReadError(true);
+        return 1500;
+      }
+    });
   }, [wp.extensionChange, attempt, downloading]);
   const entry = snapshot?.extensions.find(item => item.id === wallpaperExtensionId);
   const official = entry?.source === 'official';

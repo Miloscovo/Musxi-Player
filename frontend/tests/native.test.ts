@@ -58,9 +58,116 @@ test('subscriptions validate events, cancel once and ignore late callbacks', () 
   receive(JSON.stringify(event)); stop(); stop(); receive(JSON.stringify(event));
   assert.deepEqual(events, [event]); assert.deepEqual(cancelled, [9]);
 });
+test('player events ignore old revisions and reconnect from a fresh snapshot after a gap', () => {
+  let receive!: (reply: string) => void;
+  const seen: number[] = [], codes: number[] = [], cancelled: number[] = [];
+  const connect = () => subscribe({
+    cefQuery(q) { receive = q.onSuccess; return 7; }, cefQueryCancel(id) { cancelled.push(id); }
+  }, e => seen.push(e.revision!), e => codes.push(e.code));
+  const send = (revision: number) => receive(JSON.stringify({ version: 1, event: 'player.stateChanged', state, revision }));
+  connect();
+  for (const revision of [5, 5, 4, 6, 8, 9]) send(revision);
+  assert.deepEqual(codes, [409]); assert.deepEqual(cancelled, [7]);
+  const stop = connect(); send(0); send(1); stop();
+  assert.deepEqual(seen, [5, 6, 0, 1]);
+});
 test('malformed subscription response reports an error and cancels', () => {
   let receive!: (reply: string) => void; const codes: number[] = []; const cancelled: number[] = [];
   subscribe({ cefQuery(q) { receive = q.onSuccess; return 4; }, cefQueryCancel(id) { cancelled.push(id); } }, () => assert.fail('invalid event delivered'), e => codes.push(e.code));
   receive(JSON.stringify({ version: 1, event: 'player.unknown', state }));
   assert.deepEqual(codes, [502]); assert.deepEqual(cancelled, [4]);
+});
+
+test('domain revisions detect gaps, reconnect and reject cross-domain or late events', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queries: Parameters<NonNullable<CefTransport['cefQuery']>>[0][] = [];
+  const cancelled: number[] = [], seen: boolean[] = [];
+  const client = createNativeClient({
+    cefQuery(q) { queries.push(q); return queries.length; },
+    cefQueryCancel(id) { cancelled.push(id); }
+  });
+  const stop = client.watchChanges('lyrics', online => seen.push(online));
+  assert.deepEqual(JSON.parse(queries[0].request), { version: 1, command: 'changes.subscribe', params: { domain: 'lyrics' } });
+  const send = (index: number, revision: number, event = 'lyrics.changed') =>
+    queries[index].onSuccess(JSON.stringify({ version: 1, event, revision }));
+  send(0, 5); send(0, 5); send(0, 4); send(0, 7); send(0, 8);
+  assert.deepEqual(seen, [true, false]);
+  t.mock.timers.tick(1500);
+  send(1, 0); send(1, 1, 'extensions.changed');
+  stop(); stop(); t.mock.timers.tick(30000);
+  assert.deepEqual(seen, [true, false, true, false]);
+  assert.deepEqual(cancelled, [1, 2]);
+  assert.equal(queries.length, 2);
+});
+
+test('old hosts poll until a subscription becomes available and stop on unmount', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let attempts = 0;
+  const seen: boolean[] = [];
+  const client = createNativeClient({
+    cefQuery(q) {
+      if (++attempts === 1) q.onFailure(400, 'Persistent command not allowed');
+      else q.onSuccess(JSON.stringify({ version: 1, event: 'library.changed', revision: 3 }));
+      return attempts;
+    }, cefQueryCancel() {}
+  });
+  const stop = client.observeChanges('library', async (_, connected) => {
+    seen.push(connected); return connected ? 10000 : 800;
+  });
+  await Promise.resolve(); t.mock.timers.tick(800);
+  await Promise.resolve(); t.mock.timers.tick(29200);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(attempts, 2);
+  assert.deepEqual(seen, [false, false, false, true]);
+  stop(); t.mock.timers.tick(60000);
+  assert.equal(seen.length, 4);
+});
+
+test('notifications during a snapshot read coalesce and teardown aborts the final read', async () => {
+  let send!: (text: string) => void;
+  const client = createNativeClient({ cefQuery(q) { send = q.onSuccess; return 1; }, cefQueryCancel() {} });
+  const signals: AbortSignal[] = [];
+  let finish!: () => void;
+  const stop = client.observeChanges('extensions', async signal => {
+    signals.push(signal);
+    await new Promise<void>(resolve => { finish = resolve; });
+    return 500;
+  });
+  for (const revision of [10, 11, 12]) send(JSON.stringify({ version: 1, event: 'extensions.changed', revision }));
+  assert.equal(signals.length, 1);
+  finish(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(signals.length, 2);
+  stop(); finish();
+  assert.equal(signals[1].aborted, true);
+});
+
+test('silent initial subscription falls back, times out and recovers with a new watermark', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queries: Parameters<NonNullable<CefTransport['cefQuery']>>[0][] = [];
+  const cancelled: number[] = [], online: boolean[] = [];
+  const client = createNativeClient({
+    cefQuery(query) { queries.push(query); return queries.length; },
+    cefQueryCancel(id) { cancelled.push(id); }
+  });
+  const stop = client.observeChanges('library', async (_, connected) => {
+    online.push(connected);
+    return connected ? 10000 : 800;
+  });
+  t.mock.timers.tick(120); await Promise.resolve();
+  assert.deepEqual(online, [false]);
+  t.mock.timers.tick(4880); await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(cancelled, [1]);
+  t.mock.timers.tick(1500); await Promise.resolve();
+  const initial = JSON.stringify({ version: 1, event: 'library.changed', revision: 0 });
+  queries[0].onSuccess(initial);
+  assert.ok(!online.includes(true));
+  queries[1].onSuccess(initial); await Promise.resolve();
+  assert.equal(online.at(-1), true);
+  const count = online.length;
+  t.mock.timers.tick(9999);
+  assert.equal(online.length, count);
+  t.mock.timers.tick(1);
+  assert.equal(online.length, count + 1);
+  stop();
+  assert.deepEqual(cancelled, [1, 2]);
 });

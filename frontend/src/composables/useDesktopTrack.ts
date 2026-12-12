@@ -13,7 +13,6 @@ export function useDesktopTrack(id: string, active = true) {
   useEffect(() => {
     if (!id || !active) return;
     const controller = new AbortController(); const { signal } = controller;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const update = (change: (current: Track) => Partial<Track>) => setTrack(current => {
       const base = current.id === id ? current : { id, lyrics: null, title: '', cover: '', failed: false };
       const next = { ...base, ...change(base) };
@@ -22,7 +21,7 @@ export function useDesktopTrack(id: string, active = true) {
     void native.library.getState(1, signal).then(library => {
       if (!signal.aborted) update(() => ({ title: [library.now.name, library.now.artist].filter(Boolean).join(' · '), cover: library.now.cover }));
     }, () => {});
-    const load = async () => {
+    const stop = native.observeChanges('lyrics', async (_, connected) => {
       let delay = 4000;
       try {
         const value = await native.library.lyrics(lyricsSource(id), id, signal);
@@ -33,10 +32,9 @@ export function useDesktopTrack(id: string, active = true) {
         if (signal.aborted) return;
         update(current => ({ failed: !current.lyrics }));
       }
-      timer = setTimeout(() => void load(), delay);
-    };
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
+      return connected ? (delay < 4000 ? 1500 : 10000) : delay;
+    });
+    return () => { controller.abort(); stop(); };
   }, [id, active]);
   return track.id === id && id ? track : { id, lyrics: null, title: '', cover: '', failed: false };
 }

@@ -27,6 +27,13 @@ CefRefPtr<CefBrowser> lyricsBrowser;
 std::map<HWND,CefRefPtr<CefBrowser>> overlayBrowsers;
 class Client;
 std::vector<Client*> eventClients;
+// The UI thread broadcasts the same complete state to every active subscription.
+std::uint64_t playerEventRevision=0;
+std::map<std::string,std::uint64_t> changeRevisions{{"library",0},{"lyrics",0},{"extensions",0}};
+bool extensionsChanged=false;
+std::string changeMessage(const std::string& domain,std::uint64_t revision) {
+    return Json{{"version",1},{"event",domain+".changed"},{"revision",revision}}.dump();
+}
 void dispatchPlayerEvents(const char* name,const PlayerState& state);
 bool shuttingDown=false;
 bool passed=false;
@@ -161,7 +168,7 @@ public:
         CEF_REQUIRE_UI_THREAD();
         eventClients.erase(std::remove(eventClients.begin(),eventClients.end(),this),eventClients.end());
         if(eventClients.empty())setApplicationPlayerEvents({});
-        router_->OnBeforeClose(browser);subscriptions_.clear();desktopSubscriptions_.clear();overlaySubscriptions_.clear();
+        router_->OnBeforeClose(browser);subscriptions_.clear();desktopSubscriptions_.clear();overlaySubscriptions_.clear();changes_.clear();
         if(!lyrics_ && !overlay_)resetShortcutInput();
         if(overlay_)overlayBrowsers.erase(testWindow_);else if(lyrics_)lyricsBrowser=nullptr;else activeBrowser=nullptr;
         if(testWindow_)RemovePropW(testWindow_,DragRegionProperty);
@@ -193,7 +200,7 @@ public:
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser> b,TerminationStatus,
                                    int,const CefString&) override {
         if(tray_){b->GetHost()->CloseBrowser(true);return;}
-        router_->OnRenderProcessTerminated(b);subscriptions_.clear();desktopSubscriptions_.clear();overlaySubscriptions_.clear();
+        router_->OnRenderProcessTerminated(b);subscriptions_.clear();desktopSubscriptions_.clear();overlaySubscriptions_.clear();changes_.clear();
         if(!lyrics_ && !tray_ && !overlay_)resetShortcutInput();
         if(dragRegion_)SetRectRgn(dragRegion_,0,0,0,0);
         if(closing_)return;
@@ -205,7 +212,7 @@ public:
         }
     }
     void OnQueryCanceled(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,int64_t id) override {
-        CEF_REQUIRE_UI_THREAD();subscriptions_.erase(id);desktopSubscriptions_.erase(id);overlaySubscriptions_.erase(id);
+        CEF_REQUIRE_UI_THREAD();subscriptions_.erase(id);desktopSubscriptions_.erase(id);overlaySubscriptions_.erase(id);changes_.erase(id);
     }
     bool OnQuery(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,int64_t id,
                  const CefString& request,bool persistent,CefRefPtr<Callback> callback) override {
@@ -223,6 +230,19 @@ public:
             }
             const auto command=q["command"].get<std::string>();
             const auto& params=q["params"];
+            if(command=="changes.subscribe") {
+                const auto domain=params.value("domain",std::string{});
+                const bool main=!tray_ && !lyrics_ && !overlay_ && activeBrowser && browser->IsSame(activeBrowser);
+                if(!main && !(domain=="lyrics" && (lyrics_ || overlay_) && !tray_)) {
+                    callback->Failure(403,"Domain unavailable in this window");return true;
+                }
+                if(!persistent || params.size()!=1 || !changeRevisions.count(domain) || changes_.size()>=16) {
+                    callback->Failure(400,"Invalid change subscription");return true;
+                }
+                changes_[id]={domain,callback};
+                callback->Success(changeMessage(domain,changeRevisions.at(domain)));
+                return true;
+            }
             if(command.rfind("extensions.",0)==0) {
                 if(tray_ || lyrics_ || overlay_ || !activeBrowser || !browser->IsSame(activeBrowser)) {
                     callback->Failure(403,"Command unavailable outside the main window");return true;
@@ -262,7 +282,9 @@ public:
                             try {eraseMusicSourceCredentials(params.at("id").get<std::string>());}
                             catch(const std::exception&){reply={500,"扩展包已卸载，但音源凭据清理失败",{}};}
                         }
-                        CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
+                        CefPostTask(TID_UI,new WallpaperTask([reply,callback,command]{
+                            if(command=="extensions.packages.install" || command=="extensions.packages.rollback" ||
+                               command=="extensions.packages.remove")extensionsChanged=true;
                             if(reply.code)callback->Failure(reply.code,reply.message);
                             else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
                         }));
@@ -277,7 +299,8 @@ public:
                 }
                 CefPostTask(TID_FILE_BACKGROUND,new WallpaperTask([command,params,callback]{
                     const auto reply=extensionsCommand(command,params.dump());
-                    CefPostTask(TID_UI,new WallpaperTask([reply,callback]{
+                    CefPostTask(TID_UI,new WallpaperTask([reply,callback,command]{
+                        if(!reply.code && command!="extensions.list")extensionsChanged=true;
                         if(reply.code)callback->Failure(reply.code,reply.message);
                         else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
                     }));
@@ -355,7 +378,7 @@ public:
                     callback->Failure(400,"Invalid subscription");return true;
                 }
                 subscriptions_[id]=callback;
-                callback->Success(Json{{"version",1},{"event","player.stateChanged"},
+                callback->Success(Json{{"version",1},{"event","player.stateChanged"},{"revision",playerEventRevision},
                     {"state",stateJson(applicationPlayerState())}}.dump());
                 return true;
             }
@@ -530,6 +553,10 @@ public:
         return true;
     }
     void requestClose() {closing_=true;if(activeBrowser)activeBrowser->GetHost()->CloseBrowser(false);}
+    void deliverChange(const std::string& domain,const std::string& message) {
+        const auto entries=changes_;
+        for(const auto& [id,entry]:entries)if(entry.first==domain)entry.second->Success(message);
+    }
     void deliverPlayerEvent(const std::string& message) {
         // A callback can cancel itself; iterate a copy of the subscription handles.
         const auto entries=subscriptions_;for(const auto& entry:entries)entry.second->Success(message);
@@ -544,14 +571,34 @@ private:
     std::string url_;HWND window_,testWindow_;bool smoke_,tray_,lyrics_,overlay_,closing_=false,recovered_=false;
     HRGN dragRegion_=nullptr;
     CefRect popupBounds_;
+    std::map<int64_t,std::pair<std::string,CefRefPtr<Callback>>> changes_;
     std::map<int64_t,CefRefPtr<Callback>> subscriptions_,desktopSubscriptions_,overlaySubscriptions_;
     CefRefPtr<CefMessageRouterBrowserSide> router_;
     IMPLEMENT_REFCOUNTING(Client);
 };
 void dispatchPlayerEvents(const char* name,const PlayerState& state) {
-    const auto message=Json{{"version",1},{"event",name},{"state",stateJson(state)}}.dump();
+    const auto message=Json{{"version",1},{"event",name},{"revision",++playerEventRevision},{"state",stateJson(state)}}.dump();
     for(auto* client:eventClients)client->deliverPlayerEvent(message);
 }
+}
+void publishApplicationChanges() {
+    CEF_REQUIRE_UI_THREAD();
+    static ULONGLONG next=0;
+    static std::uint64_t wallpaper=0;
+    const auto now=GetTickCount64();
+    if(now<next)return;
+    next=now+50;
+    const auto changes=takeApplicationChanges();
+    const auto current=wallpaperExtensionRevision();
+    const bool extensions=extensionsChanged || changes.extensions || current!=wallpaper;
+    extensionsChanged=false;wallpaper=current;
+    const auto publish=[](const std::string& domain) {
+        const auto message=changeMessage(domain,++changeRevisions.at(domain));
+        for(auto* client:eventClients)client->deliverChange(domain,message);
+    };
+    if(changes.library)publish("library");
+    if(changes.lyrics)publish("lyrics");
+    if(extensions)publish("extensions");
 }
 void publishDesktopLyrics(const std::string& state) {
     const auto message=Json{{"version",1},{"event","desktopLyrics.changed"},{"state",Json::parse(state)}}.dump();

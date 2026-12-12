@@ -23,6 +23,9 @@ void setHostHooks(HostHooks hooks);
 // Application-thread only; returns a copy, never a borrowed backend object.
 PlayerState applicationPlayerState();
 bool applicationHasQueuedTracks();
+// Single consumer on the application thread. Coalesce commits between host ticks.
+struct ApplicationChanges { bool library=false, lyrics=false, extensions=false; };
+ApplicationChanges takeApplicationChanges();
 struct SystemMediaTrack { std::wstring title,artist,album; std::string cover; };
 SystemMediaTrack applicationSystemMediaTrack(const std::string& trackId);
 std::string applicationSystemMediaCover(const std::string& url);

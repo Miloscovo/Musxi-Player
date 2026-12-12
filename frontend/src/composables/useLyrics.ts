@@ -8,7 +8,7 @@ import type { TranslationWait } from './translationStatus';
 interface Result { id: string; lyrics: Lyrics | null; failed: boolean; translation: TranslationWait }
 const empty = (id: string): Result => ({ id, lyrics: null, failed: false, translation: {} });
 
-// Lyrics for one track; polls while the Core reads files in the background.
+// Keep a wake-up if a worker finishes before the pending reply reaches us.
 export function useLyrics(trackId: string, enabled: boolean) {
   const [result, setResult] = useState<Result>(empty(''));
   const [attempt, setAttempt] = useState(0);
@@ -28,9 +28,19 @@ export function useLyrics(trackId: string, enabled: boolean) {
       return {...previous,translation:{manual:true},lyrics:{...previous.lyrics,translationPending:true,
         ...(lookup?{translationLookup:{...lookup,status:'pending'}}:{})}};
     });
+    let connected = false, dirty = false;
+    let wake: (() => void) | undefined;
+    const unwatch = native.watchChanges('lyrics', online => {
+      connected = online;
+      if (wake) wake(); else dirty = true;
+    });
     const wait = (ms = 250) => new Promise<void>(resolve => {
-      const done = () => { clearTimeout(timer); controller.signal.removeEventListener('abort', done); resolve(); };
-      const timer = setTimeout(done, ms);
+      if (dirty) { dirty = false; resolve(); return; }
+      const done = () => {
+        wake = undefined; clearTimeout(timer); controller.signal.removeEventListener('abort', done); resolve();
+      };
+      wake = done;
+      const timer = setTimeout(done, connected ? 1500 : ms);
       controller.signal.addEventListener('abort', done, { once: true });
       if (controller.signal.aborted) done();
     });
@@ -61,8 +71,8 @@ export function useLyrics(trackId: string, enabled: boolean) {
           {...previous,translation:{...previous.translation,wait:'error'}} : { ...empty(trackId), failed: true });
       }
     }
-    void load();
-    return () => { controller.abort(); };
+    void load().finally(unwatch);
+    return () => { controller.abort(); unwatch(); };
   }, [trackId, enabled, attempt, translationAttempt]);
   const current = result.id === trackId ? result : empty(trackId);
   return { lyrics: current.lyrics, failed: current.failed, translation: current.translation,

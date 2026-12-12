@@ -96,6 +96,7 @@ std::string libraryOperationStatus="idle",libraryOperationError,libraryOperation
 bool libraryMenuRequested=false,libraryPlayPaused=false,searchMore=false;
 int libraryPlayGeneration=-1;
 std::uint64_t libraryOperationId=0;
+musxi::ApplicationChanges pendingChanges;
 Json libraryMenu=Json::object();
 Json libraryNextOpen=nullptr,libraryNextDiscoveryAction=nullptr;
 Json libraryNowMenu=Json::object();
@@ -721,6 +722,7 @@ void cloudPlay(int index, bool useQueue, bool search) {
 }
 void cloudTick() {
     if(hostHooks.takeMusicSourceInvalidations)for(const auto& id:hostHooks.takeMusicSourceInvalidations()){
+        pendingChanges.library=pendingChanges.extensions=true;
         const auto prefix="ext:"+id+":";
         const auto belongs=[&](const std::string& value){return value.rfind(prefix,0)==0;};
         const auto prune=[&](Json& rows){rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Json& row){
@@ -755,6 +757,7 @@ void cloudTick() {
         if(result.value("ok",false) && result.contains("data") && result["data"].is_object() &&
             result["data"].contains("audioJobs") && result["data"]["audioJobs"]==true)cloudAudioJobsSupported=true;
         if(!external)libraryJob.consume(op,result,GetTickCount64());
+        else pendingChanges.extensions=true;
         if(op=="audio_start" || op=="audio_result") {
             const auto payload=result.contains("data")?result["data"]:Json::object();
             const bool valid=result.value("ok",false) && payload.is_object() &&
@@ -773,6 +776,8 @@ void cloudTick() {
                 }
             }
         }
+        // Empty operations are pending job polls, not committed library results.
+        if(!op.empty() || result.value("fatal",false))pendingChanges.library=true;
         if(op=="audio" && requestGeneration==cloudGeneration && result.value("ok",false)) {
             const auto data=result.find("data");
             if(data==result.end() || !data->is_object() || !data->contains("track") ||
@@ -1106,6 +1111,7 @@ void cloudTick() {
     gaplessCloudTick();
     if(pairingFuture.valid() && pairingFuture.wait_for(std::chrono::milliseconds(0))==std::future_status::ready) {
         Json reply;
+        pendingChanges.library=true;
         try {reply=pairingFuture.get();} catch(...) {reply={{"ok",false},{"error","配对服务连接已中断"}};}
         const auto op=pairingOperation;
         pairingOperation.clear();
@@ -1202,6 +1208,18 @@ void accountSync() {
 }
 } // namespace
 namespace musxi {
+ApplicationChanges takeApplicationChanges() {
+    static std::uint64_t operation=0;
+    static std::string status="idle",track;
+    static bool importing=false;
+    if(operation!=libraryOperationId || status!=libraryOperationStatus || track!=audioTrackId || importing!=localImportPending) {
+        operation=libraryOperationId;status=libraryOperationStatus;track=audioTrackId;importing=localImportPending;
+        pendingChanges.library=true;
+    }
+    const auto changes=pendingChanges;
+    pendingChanges={};
+    return changes;
+}
 void setHostHooks(HostHooks hooks){hostHooks=hooks;}
 PlayerState applicationPlayerState(){return playerService().state();}
 bool applicationHasQueuedTracks(){return !cloudQueue.empty();}

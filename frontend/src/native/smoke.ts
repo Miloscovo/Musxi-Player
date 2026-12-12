@@ -450,6 +450,19 @@ export async function verifyWebPage() {
   if (new URLSearchParams(location.search).has('desktopSmoke')) { await verifyDesktopWindow(); return; }
   const library = await native.library.getState();
   if (library.trackSnapshot) {
+    const domains = ['library', 'lyrics', 'extensions'] as const;
+    const counts = { library: 0, lyrics: 0, extensions: 0 };
+    let failed = false;
+    const stops = domains.map(domain => native.watchChanges(domain, online => {
+      if (!online) failed = true; else ++counts[domain];
+    }));
+    try {
+      await waitFor(() => failed || domains.every(domain => counts[domain] > 0), 'Missing change watermark');
+      if (failed) throw new Error('Domain subscriptions unavailable');
+      const initial = counts.library;
+      await native.library.setPlaybackOrder(library.playbackOrder ?? 'sequential');
+      await waitFor(() => counts.library > initial, 'Missing library invalidation');
+    } finally { stops.forEach(stop => stop()); }
     const first = await native.library.getTrackPage(library, 1);
     if (!first || JSON.stringify(first.tracks) !== JSON.stringify(library.tracks)) throw new Error('Inconsistent native page');
   }

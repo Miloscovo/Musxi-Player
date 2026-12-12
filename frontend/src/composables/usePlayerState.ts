@@ -17,8 +17,14 @@ export function usePlayerState(enabled = true) {
       const current = new AbortController(); r.controller = current; const started = r.epoch;
       try {
         const snapshot = await native.player.getState({ signal: current.signal });
-        if (r.active && !current.signal.aborted && started === r.epoch) setState(snapshot);
-      } catch (e) { if (r.active && !current.signal.aborted) setError(e instanceof Error ? e.message : '读取状态失败'); }
+        if (r.active && !current.signal.aborted && started === r.epoch) {
+          setState(snapshot); r.connected = true; setConnected(true); setError('');
+        }
+      } catch (e) {
+        if (r.active && !current.signal.aborted && started === r.epoch) {
+          r.connected = false; setConnected(false); setError(e instanceof Error ? e.message : '读取状态失败');
+        }
+      }
       finally { if (r.active && r.controller === current) { r.loading = false; setLoading(false); } }
     }
     async function execute(action: (options: { signal: AbortSignal }) => Promise<PlayerState>) {
@@ -41,20 +47,31 @@ export function usePlayerState(enabled = true) {
     // Keep the rendered view while reconnecting so hiding preserves manual scroll position.
     setLoading(false); setBusy(false);
     let retry: ReturnType<typeof setTimeout> | undefined; let unsubscribe: (() => void) | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
     function connect() {
       if (!r.active) return;
       unsubscribe?.();
       unsubscribe = native.player.subscribe(event => {
         if (!r.active) return;
+        clearInterval(poll); poll = undefined;
         ++r.epoch; r.connected = true; setState(event.state); setConnected(true); setError('');
       }, e => {
         if (!r.active) return;
-        r.connected = false; setConnected(false); setError(e.message); retry = setTimeout(connect, 1500);
+        if (poll === undefined) {
+          ++r.epoch;
+          r.controller?.abort(); r.loading = false;
+          void actions.refresh();
+          poll = setInterval(() => void actions.refresh(), 1000);
+        }
+        retry = setTimeout(connect, e.code === 404 ? 30000 : 1500);
       });
     }
     function stop() {
-      r.active = false; clearTimeout(retry); unsubscribe?.(); r.controller?.abort(); r.commandController?.abort();
+      r.active = false; clearInterval(correction); clearTimeout(retry); clearInterval(poll); unsubscribe?.(); r.controller?.abort(); r.commandController?.abort();
     }
+    const correction = setInterval(() => {
+      if (poll === undefined && !r.connected) void actions.refresh();
+    }, 1500);
     void actions.refresh(); connect(); window.addEventListener('pagehide', stop);
     return () => { stop(); window.removeEventListener('pagehide', stop); };
   }, [actions, enabled]);

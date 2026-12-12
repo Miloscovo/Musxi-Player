@@ -1,7 +1,7 @@
 import { createDemoTransport, isDemoMode } from '../demo/context.ts';
 import { request, type CefTransport } from './transport.ts';
 import { parsePlayerState, type RequestOptions, type NativeCommands } from './types.ts';
-import { subscribe, type PlayerEvent } from './events.ts';
+import { subscribe, watchChanges, observeChanges, type ChangeDomain, type PlayerEvent } from './events.ts';
 import type { NativeError } from './types.ts';
 import { createLibraryClient } from './library.ts';
 import { createWindowClient } from './window.ts';
@@ -19,7 +19,10 @@ export function createNativeClient(host: CefTransport) {
   async function command<K extends keyof NativeCommands>(name: K, params: NativeCommands[K]['params'], options?: RequestOptions) {
     return parsePlayerState(await request(host, name, params, options));
   }
-  return Object.freeze({ extensions: createExtensionsClient(host), dynamicWallpaper:createDynamicWallpaperClient(host), fullscreenAppOverlay: createFullscreenAppOverlayClient(host), wallpaper:createWallpaperClient(host), shortcuts: createShortcutsClient(host), desktopLyrics: createDesktopLyricsClient(host), lyricsMatch: createLyricsMatchClient(host), window: createWindowClient(host), library: createLibraryClient(host), updates: createUpdatesClient(host), player: Object.freeze({
+  return Object.freeze({
+    observeChanges: (domain: ChangeDomain, read: Parameters<typeof observeChanges>[2]) => observeChanges(host, domain, read),
+    watchChanges: (domain: ChangeDomain, invalidate: (connected: boolean) => void) => watchChanges(host, domain, invalidate),
+    extensions: createExtensionsClient(host), dynamicWallpaper:createDynamicWallpaperClient(host), fullscreenAppOverlay: createFullscreenAppOverlayClient(host), wallpaper:createWallpaperClient(host), shortcuts: createShortcutsClient(host), desktopLyrics: createDesktopLyricsClient(host), lyricsMatch: createLyricsMatchClient(host), window: createWindowClient(host), library: createLibraryClient(host), updates: createUpdatesClient(host), player: Object.freeze({
     pause: (options?: RequestOptions) => command('player.pause', {}, options),
     resume: (options?: RequestOptions) => command('player.resume', {}, options),
     seek: (positionMs: number, options?: RequestOptions) => command('player.seek', { positionMs }, options),

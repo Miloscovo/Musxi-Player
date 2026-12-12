@@ -129,6 +129,7 @@ void stopLyrics() {
     translationAttempted.clear();translationOutcomes.clear();translationManualId.clear();
 }
 void cancelLyrics() {
+    pendingChanges.lyrics=true;
     lyricsCancelled=true;++lyricsGeneration;
     if(lyricsFuture.valid())lyricsBridge.cancel();else closeLyricsBridge();
     lyricsTrackId.clear();lyricsResult=nullptr;
@@ -138,6 +139,7 @@ Json refreshTranslation(const Json& refresh);
 void translationTick() {
     if(!translationFuture.valid() || translationFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
     Json result;
+    pendingChanges.lyrics=true;
     try {result=translationFuture.get();} catch(...) {}
     translationBridge.stop();
     const bool current=!translationCancelled.load() && !translationTrackId.empty() && translationTrackId==lyricsTrackId &&
@@ -215,6 +217,7 @@ void lyricsTick(ULONGLONG now=GetTickCount64()) {
     }
     if(lyricsFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
     Json result;
+    pendingChanges.lyrics=true;
     try {result=lyricsFuture.get();} catch(...) {}
     // A cancelled lookup may be partial; never cache it.
     const bool current=!lyricsCancelled.load() && result.is_object() && result.value("id","")==lyricsTrackId &&

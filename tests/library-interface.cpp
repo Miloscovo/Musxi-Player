@@ -35,6 +35,21 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string(argv[1])=="--benchmark")return benchmarkLibrary();
     require(argc==1,"unexpected library-interface arguments");
     {
+        musxi::takeApplicationChanges();
+        ++libraryOperationId;
+        require(musxi::takeApplicationChanges().library,"operation not notified");
+        --libraryOperationId;
+        musxi::takeApplicationChanges();
+        std::promise<Json> completed;
+        lyricsFuture=completed.get_future();
+        completed.set_value(nullptr);
+        lyricsTick();
+        const auto lyrics=musxi::takeApplicationChanges();
+        require(lyrics.lyrics && !lyrics.library && !lyrics.extensions,"lyrics domain isolation");
+        const auto idle=musxi::takeApplicationChanges();
+        require(!idle.library && !idle.lyrics && !idle.extensions,"duplicate notification");
+    }
+    {
         const std::string provider="ext:org.example.fixture:"+std::string(32,'a');
         const auto row=Json{{"id",provider+":6162"},{"name","Fixture"},{"platformLabel","Fixture"}};
         require(musicPlatformOf(row.at("id").get<std::string>())==provider,"external identity lost connection");
@@ -654,7 +669,9 @@ int main(int argc,char** argv) try {
     cloudRequestOverride=nullptr;closeAudio();
     complete("tracks",{{"ok",true},{"data",aggregate}});
     const auto beforeLogout=pageRequest(Json::parse(invoke("library.getState").json),1);
+    musxi::takeApplicationChanges();
     complete("logout",{{"ok",true},{"data",{{"platform","netease"},{"playlists",Json::array()},{"profile",{{"name","QQ"}}}}}});
+    require(musxi::takeApplicationChanges().library,"logout did not notify account readers");
     require(cloudPlaylistId.empty() && cloudTracks.empty(),"logout retained departed provider favorites");
     require(invoke("library.getTrackPage",beforeLogout).code==409,"logged-out playlist pages remained readable");
     {
@@ -664,6 +681,8 @@ int main(int argc,char** argv) try {
         hostHooks.takeMusicSourceInvalidations=[] {return std::vector<std::string>{"org.example.fixture"};};
         cloudTick();
         hostHooks.takeMusicSourceInvalidations=nullptr;
+        const auto changes=musxi::takeApplicationChanges();
+        require(changes.extensions && changes.library,"source removal did not notify both readers");
         require(cloudTracks.empty() && invoke("library.getTrackPage",externalPage).code==409,
             "disabled extension retained readable pages");
     }

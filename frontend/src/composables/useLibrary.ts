@@ -119,13 +119,16 @@ export function useLibrary() {
   useEffect(() => {
     const r = runtime.current; r.active = true; r.pending = false; r.task = null;
     r.controller = new AbortController(); setPending(false);
-    void actions.refresh(); let lastRead = Date.now();
-    const timer = setInterval(() => {
-      const pairingActive = r.state?.pairing?.status === 'starting' || r.state?.pairing?.status === 'waiting' || r.state?.pairing?.status === 'verifying' || r.state?.pairing?.status === 'importing';
-      if (r.state && !r.pending && !r.state.busy && !r.state.playlistLoading && !r.state.playlistsRefreshing && !pairingActive && Date.now() - lastRead < 800) return;
-      lastRead = Date.now(); void actions.refresh();
-    }, 120);
-    function stop() { r.active = false; clearInterval(timer); r.reader.abort(); r.controller.abort(); }
+    const unwatch = native.observeChanges('library', async (signal, connected) => {
+      if (r.task) await r.task;
+      if (signal.aborted) return;
+      if (!await actions.refresh()) return 800;
+      const pairing = r.state?.pairing?.status;
+      const busy = r.pending || r.state?.busy || r.state?.playlistLoading || r.state?.playlistsRefreshing ||
+        pairing === 'starting' || pairing === 'waiting' || pairing === 'verifying' || pairing === 'importing';
+      return connected ? (busy ? 1500 : 10000) : (busy ? 120 : 800);
+    });
+    function stop() { r.active = false; unwatch(); r.reader.abort(); r.controller.abort(); }
     window.addEventListener('pagehide', stop);
     return () => { stop(); window.removeEventListener('pagehide', stop); };
   }, [actions]);

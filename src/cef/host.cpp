@@ -540,7 +540,10 @@ void ready(void* window) {
 }
 void tick() {
     if(testWindow)updateTaskbar(testWindow);
-    if(!hostClosing)musxi::cef_adapter::updateSystemMedia();
+    if(!hostClosing) {
+        musxi::cef_adapter::publishApplicationChanges();
+        musxi::cef_adapter::updateSystemMedia();
+    }
     if(testWindow){refreshShortcutSuspension();sampleFullscreenAppOverlayPointer();refreshFullscreenAppOverlayOrder();refreshWindowCompatibility();}
     pumpCefMessages();
     if(smoke && GetTickCount64()-startTick>90000)PostMessageW(nativeWindow,WM_CLOSE,0,0);

@@ -16,6 +16,7 @@ void desktopLyricsClosed();
 void presentDesktopLyrics(const void* pixels,int width,int height);
 std::string desktopLyricsDiagnostics();
 std::string desktopLyricsState();
+void publishApplicationChanges();
 void publishDesktopLyrics(const std::string& state);
 musxi::LibraryReply desktopLyricsCommand(const std::string& command,const std::string& params);
 CefRefPtr<CefClient> makeFullscreenAppOverlayClient(const std::string& trustedUrl,void* nativeWindow,void* overlayWindow);

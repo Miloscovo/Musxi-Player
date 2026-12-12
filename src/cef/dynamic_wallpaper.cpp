@@ -26,7 +26,7 @@ unsigned healthGeneration=0;
 bool checkingRenderer=false;
 Json config={{"selected",""},{"directories",Json::array()},{"fps",60},{"quality","standard"}};
 bool enabled=false,preferencesFailed=false;
-uint64_t extensionRevision=0;
+std::atomic<uint64_t> extensionRevision{0};
 std::atomic<uint64_t> wallpaperGeneration{1};
 std::vector<Project> projects;
 std::vector<ScanDirectory> scanReports;
@@ -247,6 +247,7 @@ class Factory final:public CefSchemeHandlerFactory {
     IMPLEMENT_REFCOUNTING(Factory);
 };
 }
+std::uint64_t wallpaperExtensionRevision() {return extensionRevision.load();}
 bool wallpaperFrameUrl(const std::string& url) {
     const auto prefix=std::string(WallpaperOrigin)+"/session-";
     if(url.rfind(prefix,0)!=0)return false;
@@ -287,7 +288,7 @@ musxi::LibraryReply accessWallpaperExtension(std::optional<bool> next,ExtensionS
         try {switchWallpaper(*next);}
         catch(const std::exception&) {return {500,"无法保存扩展偏好，请检查 extensions.json",{}};}
     }
-    state={extensionRevision,wallpaperExtensionFields()};
+    state={extensionRevision.load(),wallpaperExtensionFields()};
     return {0,{},{}};
 }
 musxi::LibraryReply wallpaperPackageCommand(const std::string& command,const fs::path& source) {

@@ -166,6 +166,7 @@ void chooseLocalFolder() {
 }
 void localTick() {
     if(!localScan.ready())return;
+    pendingChanges.library=true;
     try {
         auto result=localScan.take();auto rows=std::move(result.at("tracks"));
         auto folders=std::move(result.at("folders"));

@@ -70,14 +70,13 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   const submittedSource = useRef('');
   useEffect(() => {
     if (view !== 'search' && view !== 'library') return;
-    const controller = new AbortController();
-    void native.extensions.list({ signal: controller.signal }).then(snapshot => {
-      if (controller.signal.aborted) return;
+    return native.observeChanges('extensions', async signal => {
+      const snapshot = await native.extensions.list({ signal });
+      if (signal.aborted) return;
       const enabled = snapshot.extensions.filter(isMusicSource).filter(source => source.enabled);
       setMusicSources(enabled);
       setSearchSource(previous => enabled.some(source => source.id === previous) ? previous : '');
-    }).catch(() => {});
-    return () => controller.abort();
+    });
   }, [view]);
   const [extensionHeaderActions, setExtensionHeaderActions] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState(''); const [showTracks, setShowTracks] = useState(false);

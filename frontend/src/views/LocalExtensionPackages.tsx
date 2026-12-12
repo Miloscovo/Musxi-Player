@@ -66,14 +66,11 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
   const hasMusicSources = snapshot?.extensions.some(isMusicSource) ?? false;
   useEffect(() => {
     if (!hasMusicSources) return;
-    const controller = new AbortController();
-    let timer: number;
-    async function poll() {
-      try { if (!working.current) await refreshSources(controller.signal); } catch { /* The next poll retries. */ }
-      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1500);
-    }
-    timer = window.setTimeout(poll, 1500);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return native.observeChanges('extensions', async (signal, connected) => {
+      if (working.current) return 1500;
+      await refreshSources(signal);
+      return connected ? 10000 : 1500;
+    });
   }, [hasMusicSources]);
 
   function applySnapshot(next: ExtensionSnapshot, signal: AbortSignal) {
