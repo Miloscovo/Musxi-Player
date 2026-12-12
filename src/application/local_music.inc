@@ -192,8 +192,8 @@ void localTick() {
     } catch(...) {notice(L"音乐文件夹扫描失败，请检查文件夹权限后重试");}
 }
 bool inLocalFolder(const Json& row,const std::string& id) {
-    const auto folders=row.value("folders",Json::array());
-    return std::find(folders.begin(),folders.end(),id)!=folders.end();
+    const auto folders=row.find("folders");
+    return folders!=row.end() && std::find(folders->begin(),folders->end(),id)!=folders->end();
 }
 Json localPlaylistRows() {
     auto result=Json::array();

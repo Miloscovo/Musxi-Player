@@ -1,16 +1,36 @@
 // Included in namespace musxi after the legacy application implementation.
 // A narrow adapter over existing business operations; no CEF dependencies.
 namespace {
+Json publicRow(const Json& row) {
+    Json result={{"id",row.value("id","")},{"name",row.value("name","")},
+        {"artist",row.value("artist","")},{"album",row.value("album","")},{"cover",row.value("cover","")},
+        {"duration",row.value("duration",0.0)},{"count",row.value("count",0)},
+        {"editable",row.value("editable",false)},{"platform",row.value("platform","")}};
+    if(row.contains("platforms"))result["platforms"]=row["platforms"];
+    if(row.contains("favorite"))result["favorite"]=row["favorite"];
+    return result;
+}
 Json publicRows(const Json& rows,size_t offset=0,size_t limit=100) {
     Json result=Json::array();
-    for(size_t i=offset;i<rows.size() && i-offset<limit;++i) {
-        const auto& row=rows[i];
-        result.push_back({{"id",row.value("id","")},{"name",row.value("name","")},
-            {"artist",row.value("artist","")},{"album",row.value("album","")},{"cover",row.value("cover","")},
-            {"duration",row.value("duration",0.0)},{"count",row.value("count",0)},
-            {"editable",row.value("editable",false)},{"platform",row.value("platform","")}});
-        if(row.contains("platforms"))result.back()["platforms"]=row["platforms"];
-        if(row.contains("favorite"))result.back()["favorite"]=row["favorite"];
+    for(size_t i=offset;i<rows.size() && i-offset<limit;++i)result.push_back(publicRow(rows[i]));
+    return result;
+}
+struct TrackPage {
+    Json rows=Json::array();
+    size_t total=0;
+};
+TrackPage libraryTrackPage(size_t page) {
+    constexpr size_t pageSize=50;
+    const size_t offset=(page-1)*pageSize;
+    if(!localView || localFolderId.empty()) {
+        const auto& tracks=localView?localTracks:cloudTracks;
+        return {publicRows(tracks,offset,pageSize),tracks.size()};
+    }
+    TrackPage result;
+    for(const auto& row:localTracks) {
+        if(!inLocalFolder(row,localFolderId))continue;
+        if(result.total>=offset && result.rows.size()<pageSize)result.rows.push_back(publicRow(row));
+        ++result.total;
     }
     return result;
 }
@@ -271,7 +291,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(p.size()>1 || (!p.empty() && !p.contains("page"))) return {400,"无效参数",{}};
             if(p.contains("page") && !p["page"].is_number_integer()) return {400,"页码必须为整数",{}};
             const int page=p.value("page",1);if(page<1 || page>100000) return {400,"无效页码",{}};
-            const auto tracks=localView?localVisibleTracks():cloudTracks;
+            auto tracks=libraryTrackPage(page);
             std::string localName="本地音乐";
             for(const auto& folder:localFolders)if(folder.at("id")==localFolderId)localName=folder.at("name").get<std::string>();
             Json platforms=Json::array();
@@ -293,7 +313,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 {"pairing",{{"status",pairingState.status},{"mode",pairingState.mode},{"platforms",pairingState.platforms},
                     {"qr",pairingState.qr},{"code",pairingState.code},{"computerName",pairingState.computerName},
                     {"expiresAt",pairingState.expiresAt},{"results",pairingState.results},{"error",pairingState.error}}},
-                {"tracks",publicRows(tracks,(page-1)*50,50)},{"trackCount",tracks.size()},{"favoritesCount",cloudFavoritesCount},
+                {"tracks",std::move(tracks.rows)},{"trackCount",tracks.total},{"favoritesCount",cloudFavoritesCount},
                 {"playlistLoading",!localView && playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
                 {"playlistsRefreshing",playlistsRefreshing},{"favoritesCountKnown",favoritesCountKnown},
                 {"playlistId",localView?(localFolderId.empty()?"musxi:local":localFolderId):cloudPlaylistId},{"playlistName",localView?localName:utf8(cloudPlaylistName)},

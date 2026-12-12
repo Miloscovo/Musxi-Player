@@ -155,6 +155,25 @@ int main() try {
     require(state["playlists"][0]["favorite"]==true,"favorite playlist flag missing from public rows");
     require(state["tracks"].size()==13 && state["trackCount"]==63,"library pagination");
     require(state["tracks"][0]["album"]=="Sample Album" && state["tracks"][1]["album"]=="","album title missing from public rows");
+    {
+        localView=true;
+        localFolders=Json::array({{{"id","a"},{"name","A"}},{{"id","b"},{"name","B"}}});
+        for(int i=0;i<101;++i) {
+            localTracks.push_back({{"id","local:"+std::to_string(i)},{"path","PRIVATE"},
+                {"folders",i%2?Json::array({"b"}):Json::array({"a","b"})}});
+        }
+        const auto all=Json::parse(invoke("library.getState",{{"page",3}}).json);
+        require(all["trackCount"]==101 && all["tracks"].size()==1 && all["tracks"][0]["id"]=="local:100","all local tracks pagination");
+        localFolderId="a";
+        const auto first=Json::parse(invoke("library.getState").json);
+        require(first["trackCount"]==51 && first["tracks"].size()==50 && first["tracks"][49]["id"]=="local:98","folder page skipped or reordered matches");
+        const auto last=Json::parse(invoke("library.getState",{{"page",2}}).json);
+        require(last["trackCount"]==51 && last["tracks"]==all["tracks"],"folder page offset counted unrelated tracks");
+        require(!last["tracks"][0].contains("path") && !last["tracks"][0].contains("folders"),"local track exposed private fields");
+        const auto beyond=Json::parse(invoke("library.getState",{{"page",3}}).json);
+        require(beyond["trackCount"]==51 && beyond["tracks"]==Json::array(),"out-of-range folder page lost total");
+        localFolderId.clear();localFolders.clear();localTracks.clear();localView=false;
+    }
     searchTracks=Json::array();
     for(int i=0;i<120;++i)searchTracks.push_back({{"id",std::to_string(i)},{"name","search song"},{"platforms",Json::array({"netease","qq"})},{"sources",Json::array({{{"id","qq:source"},{"token","PRIVATE"}}})}});
     auto searched=Json::parse(invoke("library.getState").json);
