@@ -42,7 +42,24 @@ export interface LanPairingState {
   results?: LanPairingResult[];
   error?: string;
 }
+export interface TrackSnapshot {
+  session: string;
+  revision: number;
+  /** Consecutive revisions share this many leading rows. */
+  unchangedPrefix: number;
+}
+export interface TrackPage {
+  playlistId: string;
+  trackSnapshot: TrackSnapshot;
+  page: number;
+  tracks: Track[];
+}
+export const trackPageSize = 50;
+export function trackPageLength(count: number, page: number) {
+  return Math.max(0, Math.min(trackPageSize, count - (page - 1) * trackPageSize));
+}
 export interface LibraryState {
+  trackSnapshot?: TrackSnapshot;
   playlistsRefreshing?: boolean;
   favoritesCountKnown?: boolean;
   playlistLoading?: boolean;
@@ -131,12 +148,24 @@ function validateRows(value: unknown): asserts value is Track[] {
     fields(r, ['duration', 'count'], 'number'); fields(r, ['editable'], 'boolean');
   }
 }
+function validateTrackSnapshot(value: unknown): asserts value is TrackSnapshot {
+  const snapshot = object(value);
+  if (typeof snapshot.session !== 'string' || !snapshot.session || snapshot.session.length > 128
+    || !Number.isSafeInteger(snapshot.revision) || (snapshot.revision as number) < 0
+    || !Number.isSafeInteger(snapshot.unchangedPrefix) || (snapshot.unchangedPrefix as number) < 0)
+    throw new NativeError(502, 'Invalid track snapshot');
+}
 export function parseLibraryState(value: unknown): LibraryState {
   const v = object(value);
   fields(v, ['connected', 'busy', 'searchMore'], 'boolean');
   for(const field of ['playlistLoading','playlistIncomplete','playlistsRefreshing','favoritesCountKnown'])if(v[field]!==undefined)fields(v,[field],'boolean');
   fields(v, ['user', 'status', 'notice', 'qr', 'avatar', 'playlistId', 'playlistName', 'keywords'], 'string');
   fields(v, ['trackCount', 'searchPage', 'searchTotal'], 'number');
+  if (v.trackSnapshot !== undefined) {
+    validateTrackSnapshot(v.trackSnapshot);
+    if (!Number.isSafeInteger(v.trackCount) || v.trackSnapshot.unchangedPrefix > (v.trackCount as number))
+      throw new NativeError(502, 'Invalid track count');
+  }
   if(v.favoritesCount !== undefined)fields(v,['favoritesCount'],'number');
   for (const key of ['playlists', 'tracks', 'search']) validateRows(v[key]);
   if(v.localPlaylists !== undefined) validateRows(v.localPlaylists);
@@ -229,6 +258,12 @@ export function parseLyrics(value: unknown): Lyrics {
 }
 export const safeImage =(value: string) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : '';
 export function createLibraryClient(host: CefTransport) {
+  async function getState(page = 1, signal?: AbortSignal) {
+    const state = parseLibraryState(await request(host, 'library.getState', { page }, { signal }));
+    if (state.trackSnapshot && state.tracks.length !== trackPageLength(state.trackCount, page))
+      throw new NativeError(502, 'Invalid track page length');
+    return state;
+  }
   async function dispatch<K extends keyof LibraryCommands>(command: K, params: LibraryCommands[K], signal?: AbortSignal) {
     const result = object(await request(host, command, params, { signal }));
     fields(result, ['id'], 'string'); return { id: result.id as string };
@@ -244,7 +279,26 @@ export function createLibraryClient(host: CefTransport) {
     async setExclusiveMode(enabled: boolean) {
       return parsePlaybackSettings(await request(host, 'library.setExclusiveMode', { enabled }));
     },
-    async getState(page = 1, signal?: AbortSignal) { return parseLibraryState(await request(host, 'library.getState', { page }, { signal })); },
+    getState,
+    async getTrackPage(state: LibraryState, page: number, signal?: AbortSignal): Promise<TrackPage | LibraryState | null> {
+      if (!state.trackSnapshot) return getState(page, signal);
+      const { session, revision } = state.trackSnapshot;
+      const params = { page, playlistId: state.playlistId, session, revision };
+      let response: unknown;
+      try { response = await request(host, 'library.getTrackPage', params, { signal }); }
+      catch (error) {
+        if (error instanceof NativeError && error.code === 409) return null;
+        throw error;
+      }
+      const v = object(response);
+      validateTrackSnapshot(v.trackSnapshot);
+      validateRows(v.tracks);
+      const expected = trackPageLength(state.trackCount, page);
+      if (v.page !== page || v.playlistId !== state.playlistId || v.trackSnapshot.session !== session
+        || v.trackSnapshot.revision !== revision || v.tracks.length !== expected)
+        throw new NativeError(502, 'Invalid track page');
+      return { page, playlistId: state.playlistId, trackSnapshot: v.trackSnapshot, tracks: v.tracks };
+    },
     async image(url: string, signal?: AbortSignal, size: CoverSize = 1200) {
       const value = await request(host, 'library.image', { url, ...(size === 300 ? { size } : {}) }, { signal });
       if (typeof value !== 'string') throw new NativeError(502, 'Invalid image'); return safeImage(value);

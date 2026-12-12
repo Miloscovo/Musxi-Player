@@ -43,6 +43,7 @@ void loadLocalCatalog(const fs::path& file) {
             (void)std::stoull(id.substr(6));
         }
         localTracks=saved.at("tracks");
+        localTrackRevision.changed();
         for(auto& row:localTracks)row["name"]=fs::u8path(row.at("path").get<std::string>()).filename().u8string();
         localFolders=saved.value("folders",Json::array());
         if(!localFolders.is_array())throw std::runtime_error("Invalid folders");
@@ -180,6 +181,7 @@ void localTick() {
             }
             if(removed.count(unplayableTrackId))cancelUnplayableSkip();
         }
+        if(rows!=localTracks)localTrackRevision.changed();
         localTracks=std::move(rows);
         localFolders=std::move(folders);
         if(result.value("rescan",false)) {
