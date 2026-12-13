@@ -647,8 +647,8 @@ void cloudConnect(const Json& session) {
     startupPending=playlistsRefreshing=connecting;favoritesCountKnown=!connecting;startupRevision=-1;startupPollAt=0;startupVipNotified=false;
     if(!connecting){cloudStatus=L"登录后，把收藏带到这里。";return;}
     cloudStatus=L"正在连接本机接口…";
+    // Queue rows are supplied on demand. Keep startup IPC independent of queue length.
     auto tracks=Json::array();
-    for(const auto& row:cloudQueue)if(row.value("id","").rfind("local:",0)!=0)tracks.push_back(playbackTrack(row));
     if(currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","").rfind("local:",0)!=0)tracks.push_back(playbackTrack(currentPlaybackTrack));
     for(const auto& row:recentTracks)if(row.value("id","").rfind("local:",0)!=0)tracks.push_back(playbackTrack(row));
     cloudRequest({{"op","startup"},{"profileDir",cloud::dataDir().u8string()},{"session",session},{"tracks",tracks},{"cachedPlaylists",cloudPlaylists}});
@@ -716,7 +716,7 @@ void cloudPlay(int index, bool useQueue, bool search) {
             requestMusicSource({{"op","audio"},{"id",id},{"track",list[index]}});
             return;
         }
-        cloudRequest({{"op","audio"},{"id",list[index].value("id","")},{"index",index},{"cacheDir",dir.u8string()},{"stream",true},{"sources",list[index].value("sources",Json::array())},{"defaultQuality",defaultAudioQuality}});
+        cloudRequest({{"op","audio"},{"id",list[index].value("id","")},{"index",index},{"track",playbackTrack(list[index])},{"cacheDir",dir.u8string()},{"stream",true},{"sources",list[index].value("sources",Json::array())},{"defaultQuality",defaultAudioQuality}});
         // Index is kept on the UI thread, outside the adapter's response schema.
     } catch(...) {notice(L"无法创建本机播放缓存");}
 }
@@ -1292,7 +1292,7 @@ LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
     case WM_DESTROY:
         applicationClosing=true;
         appUpdates.reset();
-        if(hostHooks.connectCloud)savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
+        if(hostHooks.connectCloud)savePlaybackHistory(cloud::dataDir()/L"playback-history.json",true);
         localScan.stop();stopMatch();stopLyrics();applicationWindow=nullptr;
         KillTimer(hwnd,HostTick);KillTimer(hwnd,Tick);KillTimer(hwnd,PlaybackTick);
         if(hostHooks.stopMusicSources)hostHooks.stopMusicSources();

@@ -531,3 +531,14 @@ test('automatic playlist cover reads run with bounded concurrency and isolate mi
   assert.deepEqual(result.playlists.map(p=>p.id),['1','2','3','4','5']);
   assert.deepEqual(result.playlists.map(p=>p.cover),['https://imge.kugou.com/1.jpg','https://imge.kugou.com/2.jpg','','https://imge.kugou.com/4.jpg','https://imge.kugou.com/5.jpg']);
 });
+
+test('restored Kugou queue rows hydrate on demand using only matching metadata',async()=>{
+  const a=authenticated(async()=>{throw Error('unexpected request');});
+  a.basicAudio=async()=>({url:'https://example.test/authorized'});
+  const track={id:'late-song',hash:'a'.repeat(32),url:'https://example.test/ignored'};
+  await assert.rejects(a.run({op:'audio',id:'other',track}),/标识/);
+  const result=await a.run({op:'audio',id:track.id,track});
+  assert.equal(result.url,'https://example.test/authorized');
+  assert.equal(result.track.url,undefined);
+  assert.equal(result.track.hash,track.hash);
+});

@@ -517,7 +517,7 @@ class MultiPlatform {
       const results=await Promise.allSettled(targets.map(async platform=>{
         const source=await this.sourceFor(request.track,platform);
         if(!source)return null;
-        const menu=await this.call(platform,{op:'song_menu',id:source.id});
+        const menu=await this.call(platform,{op:'song_menu',id:source.id,track:source});
         return {...menu,id:source.id,platform};
       }));
       const providers=results.filter(r=>r.status==='fulfilled' && r.value).map(r=>r.value);
@@ -536,7 +536,7 @@ class MultiPlatform {
       try {source=await this.sourceFor(current,platform);} catch {throw Error('目标平台搜索失败，请稍后重试');}
       if(!source)throw Error('该平台未找到同名、同歌手、同专辑的歌曲');
       try {
-        const result=await this.call(platform,{op:'audio',id:source.id,cacheDir:request.cacheDir,stream:request.stream,signal:request.signal});
+        const result=await this.call(platform,{op:'audio',id:source.id,track:source,cacheDir:request.cacheDir,stream:request.stream,signal:request.signal});
         if(!result.track || (!result.path && !result.url))throw Error('No audio');
         const candidates=PLATFORMS.map(p=>p===platform?source:sources.find(row=>platformOf(row.id)===p)).filter(Boolean).map(row=>{const {sources, ...candidate}=row;return candidate;});
         return this.decorate({...result,requestedId:request.id,platform,track:{...result.track,platform,sources:candidates}});
@@ -548,7 +548,7 @@ class MultiPlatform {
         const source=request.sources.find(row=>platformOf(row.id)===platform);
         if(!source || !this.accounts[platform]?.connected)continue;
         try {
-          const result=await this.audioWithDefault(platform,{...request,id:source.id,sources:undefined});
+          const result=await this.audioWithDefault(platform,{...request,id:source.id,track:source,sources:undefined});
           if(!result.track || (!result.path && !result.url))continue;
           return this.decorate({...result,requestedId:request.id,platform,track:{...result.track,platform,sources:request.sources}});
         } catch(error) {if(request.sources.length===1)throw error; /* Otherwise try the next signed-in platform. */}

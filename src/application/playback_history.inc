@@ -92,11 +92,12 @@ void recordRecentTrack(const Json& row) {
         notice(L"歌曲资料异常，已跳过本次最近播放记录");
     }
 }
-bool savePlaybackHistory(const fs::path& file) {
-    auto temporary=file;temporary+=L".tmp";
+#include "playback_store.inc"
+
+bool savePlaybackHistory(const fs::path& file,bool shutdown) {
+    if(historyStore::committed.matches(file) && historyStore::committed.oversized)return false;
     try {
         const auto audio=audioBackend().snapshot();
-        Json queue=Json::array();for(const auto& row:cloudQueue)queue.push_back(playbackTrack(row));
         Json current=nullptr;std::string cache;
         if(audio.opened && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
             current=playbackTrack(currentPlaybackTrack);
@@ -106,28 +107,27 @@ bool savePlaybackHistory(const fs::path& file) {
                 (void)playbackCachePath(file.parent_path(),cache);
             }
         }
-        const auto bytes=Json{{"version",1},{"queue",queue},{"recent",recentTracks},{"current",current},{"cache",cache},
-            {"positionMs",audio.positionMs},{"mode",playbackOrder},{"quality",currentQuality},{"volume",audio.volumePercent}}.dump();
-        if(bytes.size()>8*1024*1024 || queue.size()>10000)throw std::runtime_error("Playback record too large");
-        {std::ofstream stream(temporary,std::ios::binary);stream<<bytes;stream.close();if(!stream)throw std::runtime_error("Playback write failed");}
-        if(!MoveFileExW(temporary.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Playback replace failed");
+        historyStore::save(file,{{"recent",recentTracks},{"current",current},{"cache",cache},
+            {"positionMs",audio.positionMs},{"mode",playbackOrder},{"quality",currentQuality},{"volume",audio.volumePercent}},shutdown);
         retainedPlaybackCache=cache.empty()?L"":cloudTempPath;
         collectAudioCaches();return true;
+    } catch(const historyStore::QueueLimit&) {
+        historyStore::committed={file,playbackQueue.revision(),nullptr,true};
+        notice(L"播放队列超过 20 万首或 128 MiB，已保留上次记录，请缩小队列");return false;
+    } catch(const Json::exception&) {
+        notice(L"播放记录格式异常，保存失败");return false;
     } catch(...) {
-        DeleteFileW(temporary.c_str());notice(L"播放记录保存失败，请检查本机存储空间");return false;
+        notice(L"播放记录保存失败，请检查歌曲资料和本机存储空间");return false;
     }
 }
 bool restorePlaybackHistory(const fs::path& file) {
     try {
         if(!fs::exists(file))return false;
-        if(fs::file_size(file)>8*1024*1024)throw std::runtime_error("Playback record too large");
-        std::ifstream stream(file,std::ios::binary);Json saved;stream>>saved;
-        if(saved.at("version")!=1 || !saved.at("queue").is_array() || saved["queue"].size()>10000)throw std::runtime_error("Invalid playback record");
-        Json queue=Json::array();std::set<std::string> ids;
-        for(const auto& row:saved["queue"]) {auto track=playbackTrack(row);if(!ids.insert(track.at("id").get<std::string>()).second)throw std::runtime_error("Duplicate playback ID");queue.push_back(track);}
+        const auto saved=historyStore::readRecord(file);
+        auto queue=historyStore::readQueue(file,saved);
         const auto savedRecent=saved.value("recent",Json::array());
         if(!savedRecent.is_array() || savedRecent.size()>500)throw std::runtime_error("Invalid recent playback record");
-        Json recent=Json::array();ids.clear();
+        Json recent=Json::array();std::set<std::string> ids;
         for(auto row=savedRecent.rbegin();row!=savedRecent.rend();++row) {auto track=playbackTrack(*row);if(!ids.insert(track.at("id").get<std::string>()).second)throw std::runtime_error("Duplicate recent ID");prependRecentTrack(recent,track);}
         const auto mode=saved.at("mode").get<std::string>();
         auto quality=saved.at("quality").get<std::string>();
@@ -146,6 +146,7 @@ bool restorePlaybackHistory(const fs::path& file) {
             if(localIndex>=0)path=fs::u8path(localTracks[localIndex].at("path").get<std::string>());
         }
         recentTracks=std::move(recent);playbackQueue.replace(std::move(queue));playbackOrder=mode;currentQuality=quality;currentPlaybackTrack=current;
+        historyStore::committed={file,playbackQueue.revision(),saved.at("version")==2?saved.at("snapshot"):Json(nullptr)};
         playbackQueue.select(-1);audioBackend().setVolume(volume);
         if(current.is_null())return true;
         cloudNowTitle=cloud::toWide(current.value("name",""));cloudNowArtist=cloud::toWide(current.value("artist",""));cloudNowCover=current.value("cover","");

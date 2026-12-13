@@ -21,9 +21,9 @@ try {
     $tests = @(
         'library-interface','player-interface','application-gapless','application-reentrancy',
         'application-close','standard-boundary','audio-decoder','audio-drain',
-        'application-state','extension-worker','music-source-runtime','cef-app-smoke'
+        'application-state','playback-history','extension-worker','music-source-runtime','cef-app-smoke'
     )
-    $targets = $tests[0..8] + @('extension-worker-test','music-source-runtime-test','cef_host')
+    $targets = $tests[0..9] + @('extension-worker-test','music-source-runtime-test','cef_host')
     if ($Storage) {
         $tests += 'local-music'
         $targets += 'local-music'

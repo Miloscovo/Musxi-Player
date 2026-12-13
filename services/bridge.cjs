@@ -323,6 +323,19 @@ class Adapter {
     }
     throw new Error('歌单数量超出当前同步上限');
   }
+  // Restart metadata supplies identity only. Playback still requires an authorized upstream lookup.
+  rememberTrack(row) {
+    if(!row || typeof row.id!=='string' || row.id.length>4096 || !row.id || row.id.startsWith('local:') || !/^[a-f0-9]{32}$/i.test(row.hash))return;
+    const t={};
+    for(const key of ['id','name','artist','album','hash','fileId','fileName','albumId','audioId'])t[key]=text(row[key]).slice(0,4096);
+    t.hash=t.hash.toLowerCase();t.cover=coverUrl(row.cover);t.duration=Number.isFinite(row.duration)&&row.duration>=0?row.duration:0;
+    this.knownTracks.set(t.id,t);
+  }
+  lookupTrack(request) {
+    this.auth();
+    if(request.track?.id===request.id && !this.knownTracks.has(request.id))this.rememberTrack(request.track);
+    return this.knownTracks.get(text(request.id));
+  }
   async run(request) {
     switch (request.op) {
       case 'lyrics': {
@@ -396,7 +409,7 @@ class Adapter {
         return {isVip:status.data?.is_vip,business:status.data?.busi_vip?.map(v=>({type:v.busi_type,product:v.product_type,isVip:v.is_vip})),serverTime:record.data?.server_time,records:record.data?.list?.slice(0,3),future:record.data?.future_duration};
       }
       case 'song_menu': {
-        this.auth();const t=this.knownTracks.get(text(request.id));if(!t) throw Error('歌曲已失效，请重新加载列表');
+        const t=this.lookupTrack(request);if(!t) throw Error('歌曲已失效，请重新加载列表');
         const list=await this.refreshPlaylists();
         const favorites=list.filter(p=>p.favorite && p.editable);
         const favorite=favorites.length===1?favorites[0]:null;
@@ -548,14 +561,7 @@ class Adapter {
         return { playlistFlags: (first.data?.info || []).map(p=>({is_def:p.is_def,is_mine:p.is_mine,is_edit:p.is_edit,type:p.type,favoriteName:p.name==='我喜欢'})), first: responseShape(first), second: responseShape(second), tracks: responseShape(tracks), tracksEnd: responseShape(tracksEnd) };
       }
       case 'init': {
-        // Restart metadata can identify songs, but never supplies playback URLs or credentials.
-        if(Array.isArray(request.tracks)) for(const row of request.tracks.slice(0,10001)) {
-          if(!row || typeof row.id!=='string' || row.id.length>4096 || !row.id || row.id.startsWith('local:') || !/^[a-f0-9]{32}$/i.test(row.hash))continue;
-          const t={};
-          for(const key of ['id','name','artist','album','hash','fileId','fileName','albumId','audioId'])t[key]=text(row[key]).slice(0,4096);
-          t.hash=t.hash.toLowerCase();t.cover=coverUrl(row.cover);t.duration=Number.isFinite(row.duration)&&row.duration>=0?row.duration:0;
-          this.knownTracks.set(t.id,t);
-        }
+        if(Array.isArray(request.tracks)) for(const row of request.tracks.slice(0,10001))this.rememberTrack(row);
         const s = request.session;
         if (s?.platform === 'lite' && s.cookie?.token && s.cookie?.userid) {
           this.cookie = s.cookie;
@@ -630,7 +636,7 @@ class Adapter {
         return {id:t.id,options:results.flatMap(result=>result.option?[result.option]:[])};
       }
       case 'audio': {
-        this.auth(); const t = this.knownTracks.get(text(request.id));
+        const t=this.lookupTrack(request);
         if (!t || !/^[a-f0-9]{32}$/.test(t.hash)) throw new Error('此歌曲暂时没有可播放的音频标识');
         const quality=request.quality===undefined?'128':String(request.quality);
         if(!QUALITIES.some(option=>option.id===quality))throw Error('无效音质');

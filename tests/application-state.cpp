@@ -55,9 +55,15 @@ int main() try {
     check(queue.rows()==Json::array({b,a,c}),"playlist order and deduplication");
     catalog.replace(Json::array({b}),folders);
     check(catalog.view("nested").size()==0 && catalog.playlists()[0]["count"]==1,"stale positions");
+    const auto initialRevision=queue.revision();
     queue.select(1);
+    queue.enqueue(a);
+    queue.removeMatching([](const std::string&){return false;});
+    queue.replaceTrack("a",a);
+    check(queue.revision()==initialRevision,"unchanged rows invalidated queue snapshot");
     check(!queue.insertNext(a,"a") && queue.insertNext(b,"a"),"current song guard");
     check(queue.cursor()==0 && queue.rows()==Json::array({a,b,c}),"move earlier song to next");
+    check(queue.revision()!=initialRevision,"move did not invalidate snapshot");
     queue.select(2);
     queue.removeMatching([](const std::string& id){return id!="c";});
     check(queue.cursor()==0 && queue.rows()==Json::array({c}),"prune cursor");

@@ -152,6 +152,7 @@ int main(int argc,char** argv) {
         while(audioBackend().snapshot().pending && GetTickCount64()<seekDeadline){pollAudio();Sleep(5);}
         const auto restoredId=audioTrackId;
         playbackQueue.replace(Json::array({localTracks[0],localTracks[1]}));playbackOrder="repeat-one";
+        for(int i=0;i<70;++i)playbackQueue.enqueue({{"id","local:missing-"+std::to_string(i)}});
         const auto history=folder/L"playback-history.json";
         requireLocal(savePlaybackHistory(history),"playback history save failed");
         closeAudio();audioBackendStorage().reset();playbackQueue.replace(Json::array());playbackOrder="sequential";currentPlaybackTrack=nullptr;
@@ -160,7 +161,7 @@ int main(int argc,char** argv) {
         while(audioBackend().snapshot().pending && GetTickCount64()<restoreDeadline){pollAudio();Sleep(5);}
         const auto restored=audioBackend().snapshot();
         requireLocal(restored.opened && !restored.pending && !restored.playing && !restored.requestedPlaying && restored.positionMs==400 && audioTrackId==restoredId,"restart lost paused seek/current song");
-        requireLocal(cloudQueue.size()==2 && playbackOrder=="repeat-one","restart lost queue/order");
+        requireLocal(cloudQueue.size()==72 && playbackOrder=="repeat-one","restart lost queue/order");
         requireLocal(!cloudQueue[0].contains("path"),"history leaked local paths into queue metadata");
         playbackQueue.replace(Json::array());requireLocal(savePlaybackHistory(history),"empty queue history save failed");
         closeAudio();audioBackendStorage().reset();requireLocal(restorePlaybackHistory(history),"removed current song restore failed");

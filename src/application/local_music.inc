@@ -8,7 +8,7 @@ const auto& localFolders=localCatalog.folders();
 size_t localIdHighWater=0;
 std::string localFolderId;
 musxi::ScanTask localScan;
-bool savePlaybackHistory(const fs::path& file);
+bool savePlaybackHistory(const fs::path& file,bool shutdown=false);
 const Json* findLocalTrack(const std::string& id) {
     const auto index=localCatalog.indexOf(id);
     return index<0?nullptr:&localTracks[index];

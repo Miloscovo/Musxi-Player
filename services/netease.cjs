@@ -135,6 +135,14 @@ class NeteaseAdapter {
     const actual=advanced && type==='flac'?advanced.id:type==='flac'?'flac':Number(d.br)>=320000?'320':'128';
     return {url:d.url,quality:actual};
   }
+  lookupTrack(r){
+    this.auth();
+    if(!this.tracks.has(r.id) && r.track?.id===r.id && /^netease:[0-9]+$/.test(r.id)) {
+      const {id,name,artist,album,cover,duration}=r.track;
+      this.tracks.set(id,{id,name,artist,album,cover,duration,serviceId:id.slice(8),platform:'netease'});
+    }
+    return this.tracks.get(r.id);
+  }
   async run(r){switch(r.op){
     case 'lyrics':{
       if(!/^netease:[0-9]+$/.test(r.id))throw Error('歌曲标识无效');
@@ -182,8 +190,9 @@ class NeteaseAdapter {
     }
     case 'search':{const b=await this.api('cloudsearch',{keywords:r.keywords,type:1,limit:30,offset:(r.page-1)*30});const tracks=(b.result?.songs || []).map(row=>this.song(row));const total=b.result?.songCount || 0;return {tracks,total,hasMore:r.page*30<total};}
     case 'qualities':{this.auth();const t=this.tracks.get(r.id);if(!t)throw Error('歌曲已失效');const results=await Promise.all(QUALITIES.map(async q=>{try{const info=await this.audioInfo(t,q.id);return info.quality===q.id?{id:q.id,name:q.name}:null;}catch{return null;}}));return {id:r.id,options:results.filter(Boolean)};}
-    case 'audio':{this.auth();const t=this.tracks.get(r.id);if(!t)throw Error('歌曲已失效');const info=await this.audioInfo(t,r.quality || '128');if(r.quality && info.quality!==r.quality)throw Error('所选音质暂无权限，已保留当前播放');return cacheAudio(info.url,t,info.quality,r.cacheDir,r.signal,r.stream);}
-    case 'song_menu':{this.auth();const lists=await this.sync();const b=await this.api('likelist',{uid:this.profile.id});return {id:r.id,liked:(b.ids || []).map(String).includes(this.tracks.get(r.id)?.serviceId),canFavorite:true,playlists:lists.filter(p=>p.editable)};}
+    case 'audio':{
+      const t=this.lookupTrack(r);if(!t)throw Error('歌曲已失效');const info=await this.audioInfo(t,r.quality || '128');if(r.quality && info.quality!==r.quality)throw Error('所选音质暂无权限，已保留当前播放');return cacheAudio(info.url,t,info.quality,r.cacheDir,r.signal,r.stream);}
+    case 'song_menu':{const song=this.lookupTrack(r);const lists=await this.sync();const b=await this.api('likelist',{uid:this.profile.id});return {id:r.id,liked:(b.ids || []).map(String).includes(song?.serviceId),canFavorite:true,playlists:lists.filter(p=>p.editable)};}
     case 'song_update':{this.auth();const t=this.tracks.get(r.id);if(!t)throw Error('歌曲已失效');const lists=await this.sync();let p;if(r.kind==='favorite'){await this.api('like',{id:t.serviceId,like:String(r.enabled)});p=lists.find(p=>p.favorite && p.editable);const liked=await this.api('likelist',{uid:this.profile.id});if((liked.ids || []).map(String).includes(t.serviceId)!==r.enabled)throw Error('操作已提交，暂未确认收藏结果，请稍后同步');}else {p=this.lists.get(r.playlistId);if(!p?.editable)throw Error('目标歌单不可编辑');await this.api('playlist_tracks',{op:'add',pid:p.serviceId,tracks:t.serviceId});}if(!p)throw Error('未找到对应歌单，请重新同步');const result=await this.playlist(p.id);if(r.kind==='add' && !result.tracks.some(row=>row.id===t.id))throw Error('操作已提交，暂未确认添加结果');return {...result,playlists:await this.sync(),message:r.kind==='favorite'?(r.enabled?'已收藏':'已取消收藏'):'已添加到歌单'};}
     case 'logout':this.cookie='';this.profile=null;this.key='';this.lists.clear();return {connected:false};
     case 'avatar':{this.auth();const b=await this.api('login_status');return {url:b.data?.profile?.avatarUrl || ''};}

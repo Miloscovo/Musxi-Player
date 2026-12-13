@@ -162,3 +162,14 @@ test('a failed detail batch retains other batches without marking the playlist c
   assert.deepEqual(result.tracks.map(row=>row.id),expected.map(id=>'netease:'+id));
   assert.equal(manager.readCache.size,0,'a partially loaded playlist is not a completed snapshot');
 });
+
+test('restored Netease queue entries resolve on demand by requested ID',async()=>{
+  const a=new NeteaseAdapter(async()=>{throw Error('unexpected request');});
+  a.profile={id:'fixture'};
+  a.audioInfo=async song=>({url:'https://example.test/'+song.serviceId,quality:'128'});
+  const track={id:'netease:100000',serviceId:'wrong',name:'Last'};
+  await assert.rejects(a.run({op:'audio',id:'netease:1',track}),/失效/);
+  const result=await a.run({op:'audio',id:track.id,track});
+  assert.equal(result.url,'https://example.test/100000');
+  assert.equal(result.track.name,'Last');
+});
