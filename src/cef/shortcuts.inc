@@ -114,7 +114,7 @@ musxi::LibraryReply executeShortcut(const std::string& action) {
         } else if(action=="next" || action=="previous") {
             return applicationLibrary("library.skip",ShortcutJson{{"delta",action=="next"?1:-1}}.dump());
         } else if(action=="playbackOrder") {
-            const auto reply=applicationLibrary("library.getState","{}");if(reply.code)return reply;
+            const auto reply=applicationLibrary("library.getState",R"({"pagedQueue":true})");if(reply.code)return reply;
             const auto order=ShortcutJson::parse(reply.json).value("playbackOrder","sequential");
             return applicationLibrary("library.setPlaybackOrder",ShortcutJson{{"order",order=="sequential"?"random":order=="random"?"repeat-one":"sequential"}}.dump());
         } else return {400,"无效快捷键功能",{}};

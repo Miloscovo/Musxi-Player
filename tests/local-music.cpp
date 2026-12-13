@@ -146,6 +146,31 @@ int main(int argc,char** argv) {
         requireLocal(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"sequential\"}").code==0 && nextQueueIndex(1)==1,"sequential order not restored");
         const auto orderState=Json::parse(musxi::applicationLibrary("library.getState","{}").json);
         requireLocal(orderState.at("playbackOrder")=="sequential","playback order missing from state");
+        // Exercise real output at the far end of a large queue while staging a snapshot.
+        playbackQueue.clear();
+        for(int i=0;i<99998;++i)playbackQueue.enqueue({{"id","local:fixture-"+std::to_string(i)}});
+        playbackQueue.appendPlaylist(localTracks);
+        playbackQueue.select(99998+localCurrent);
+        const auto largeHistory=folder/L"large-history.json";
+        requestPlaybackSave(largeHistory);
+        for(int step=0;step<6;++step) {
+            const int target=1-localCurrent;
+            const auto before=GetTickCount64();
+            requireLocal(musxi::applicationLibrary("library.skip",Json{{"delta",target?1:-1}}.dump()).code==0,"large skip failed");
+            const auto targetId=localTracks[target].at("id").get<std::string>();
+            while(GetTickCount64()-before<4000) {
+                pollAudio();
+                const auto observed=musxi::applicationPlayerState();
+                if(observed.playing && observed.trackId==targetId && observed.positionMs>0)break;
+                Sleep(5);
+            }
+            const auto after=musxi::applicationPlayerState();
+            requireLocal(after.playing && after.trackId==targetId && after.positionMs>0 && cloudCurrent==99998+target,"large skip lost current");
+            const auto summary=Json::parse(musxi::applicationLibrary("library.getState",R"({"pagedQueue":true})").json);
+            requireLocal(summary.at("queueSnapshot").at("currentIndex")==cloudCurrent,"wrong current page");
+            std::cout<<"large_skip_to_progress_ms="<<GetTickCount64()-before<<std::endl;
+        }
+        requireLocal(savePlaybackHistory(largeHistory,true),"large shutdown save failed");
         // A restart restores native queue/current identity and seek, without resuming sound.
         audioBackend().pause();audioBackend().seek(400);
         const auto seekDeadline=GetTickCount64()+8000;

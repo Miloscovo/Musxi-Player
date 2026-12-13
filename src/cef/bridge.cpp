@@ -335,7 +335,7 @@ public:
                     }
                 }
                 if(command=="library.image") {
-                    const auto reply=applicationLibrary("library.getState","{}");
+                    const auto reply=applicationLibrary("library.getState",R"({"pagedQueue":true})");
                     if(reply.code){callback->Failure(reply.code,reply.message);return true;}
                     const auto cover=Json::parse(reply.json).at("now").value("cover",std::string{});
                     if(cover.empty() || params.value("url",std::string{})!=cover){callback->Failure(403,"Only the playing song cover is available");return true;}

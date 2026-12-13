@@ -65,8 +65,8 @@ int inactiveSlot(const fs::path& file) {
     }
     return 0;
 }
-Json writeQueue(const fs::path& file) {
-    if(cloudQueue.size()>maxRows)throw QueueLimit{};
+Json writeQueue(const fs::path& file,std::uint64_t revision,size_t count) {
+    if(count>maxRows)throw QueueLimit{};
     const int slot=inactiveSlot(file);
     GUID guid{};
     wchar_t buffer[40]{};
@@ -77,8 +77,8 @@ Json writeQueue(const fs::path& file) {
     publish(slotPath(file,slot),[&](std::ostream& out){
         out<<generation<<'\n';
         std::set<std::string> ids;
-        for(const auto& row:cloudQueue) {
-            const auto track=playbackTrack(row);
+        for(size_t i=0;i<count;++i) {
+            const auto track=playbackQueue.snapshotRow(revision,i,[](const Json& row){return playbackTrack(row);});
             if(!ids.insert(track.at("id").get<std::string>()).second)
                 throw std::runtime_error("Duplicate playback ID");
             const auto line=track.dump();
@@ -87,7 +87,7 @@ Json writeQueue(const fs::path& file) {
             out<<line<<'\n';
         }
     });
-    return {{"slot",slot},{"generation",generation},{"count",cloudQueue.size()},{"bytes",bytes}};
+    return {{"slot",slot},{"generation",generation},{"count",count},{"bytes",bytes}};
 }
 bool available(const fs::path& file,const Json& ref) {
     std::error_code error;
@@ -129,7 +129,36 @@ Json readQueue(const fs::path& file,const Json& saved) {
     return queue;
 }
 
-void save(const fs::path& file,Json record,bool shutdown) {
+// The worker only stages an inactive slot. Only the application thread commits
+// the manifest, with a fresh audio snapshot and after checking the revision.
+struct Staging {
+    fs::path file;
+    std::uint64_t revision=0;
+    std::future<Json> task;
+    bool ready() const {
+        return task.valid() && task.wait_for(std::chrono::seconds(0))==std::future_status::ready;
+    }
+    bool current(const fs::path& path) const {
+        return file==path && revision==playbackQueue.revision();
+    }
+    void start(const fs::path& path) {
+        file=path;
+        revision=playbackQueue.revision();
+        task=std::async(std::launch::async,[path,version=revision,count=cloudQueue.size()]{
+            WriterLock lock(path);
+            return writeQueue(path,version,count);
+        });
+    }
+    Json finish(const fs::path& path) {
+        if(!task.valid())return nullptr;
+        if(current(path))return task.get();
+        task.wait();
+        task={};
+        return nullptr;
+    }
+} staging;
+
+void save(const fs::path& file,Json record,bool shutdown,Json staged) {
     WriterLock lock(file);
     bool reuse=false;
     Json ref=nullptr;
@@ -155,7 +184,8 @@ void save(const fs::path& file,Json record,bool shutdown) {
         reuse=committed.matches(file) && committed.reference.is_object() && available(file,committed.reference);
         if(reuse)
             ref=committed.reference;
-        else ref=writeQueue(file);
+        else if(staged.is_object() && available(file,staged))ref=std::move(staged);
+        else ref=writeQueue(file,playbackQueue.revision(),cloudQueue.size());
         record["version"]=2;
         record["snapshot"]=ref;
         bytes=record.dump();

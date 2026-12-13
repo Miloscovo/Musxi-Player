@@ -333,9 +333,7 @@ int nextQueueIndex(int delta,int current=-2) {
     return current<0?(delta>0?0:size-1):(current+delta+size)%size;
 }
 int unplayableQueueIndex() {
-    if(!unplayableTrackId.empty())for(int i=0;i<(int)cloudQueue.size();++i)
-        if(cloudQueue[i].value("id","")==unplayableTrackId)return i;
-    return -1;
+    return unplayableTrackId.empty()?-1:playbackQueue.find(unplayableTrackId);
 }
 int nextUnplayedQueueIndex() {
     const int base=unplayableQueueIndex(),size=static_cast<int>(cloudQueue.size());
@@ -1042,10 +1040,12 @@ void cloudTick() {
             }
         }
         auto& list=next.value("source","")=="search"?searchTracks:next.value("source","")=="queue"?cloudQueue:cloudTracks;
-        auto found=std::find_if(list.begin(),list.end(),[&](const Json& row){return row.value("id","")==next.value("id","");});
-        if(found!=list.end() && (cloudConnected || externalTrack(next.value("id","")))) {
-            const bool useQueue=next.value("source","")=="queue";
-            cloudPlay((int)std::distance(list.begin(),found),useQueue,next.value("source","")=="search");
+        const bool useQueue=next.value("source","")=="queue";
+        const auto id=next.value("id","");
+        const int index=useQueue?playbackQueue.find(id):static_cast<int>(std::distance(list.begin(),
+            std::find_if(list.begin(),list.end(),[&](const Json& row){return row.value("id","")==id;})));
+        if(index>=0 && index<static_cast<int>(list.size()) && (cloudConnected || externalTrack(id))) {
+            cloudPlay(index,useQueue,next.value("source","")=="search");
             libraryPlayGeneration=cloudGeneration;
             if(!cloudBusy()) {libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);}
         } else {libraryOperationStatus="failed";libraryOperationError="歌曲已不在当前列表中，请刷新后重试";}
@@ -1209,10 +1209,12 @@ void accountSync() {
 } // namespace
 namespace musxi {
 ApplicationChanges takeApplicationChanges() {
-    static std::uint64_t operation=0;
+    static std::uint64_t operation=0,queueRevision=0;
     static std::string status="idle",track;
     static bool importing=false;
-    if(operation!=libraryOperationId || status!=libraryOperationStatus || track!=audioTrackId || importing!=localImportPending) {
+    if(queueRevision!=playbackQueue.revision() || operation!=libraryOperationId ||
+       status!=libraryOperationStatus || track!=audioTrackId || importing!=localImportPending) {
+        queueRevision=playbackQueue.revision();
         operation=libraryOperationId;status=libraryOperationStatus;track=audioTrackId;importing=localImportPending;
         pendingChanges.library=true;
     }
@@ -1270,8 +1272,8 @@ LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
             if(wp==HostTick){if(hostHooks.tick)hostHooks.tick();return 0;}
             if(appUpdates)appUpdates->tick();
             localTick();lyricsTick();matchTick();cloudTick();coverTick();pollAudio();playerService().publish();
-            if(hostHooks.connectCloud && GetTickCount64()>=playbackSaveAt) {
-                savePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
+            if(hostHooks.connectCloud && (historyStore::staging.ready() || GetTickCount64()>=playbackSaveAt)) {
+                requestPlaybackSave(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
             }
             if(!toast.empty() && GetTickCount64()>=toastUntil)toast.clear();
         } catch(const std::exception&) {

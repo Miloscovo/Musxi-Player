@@ -538,6 +538,8 @@ export async function verifyWebPage() {
       throw new Error('Playlist name/count are not left-aligned and centered beside the cover');
   }
   const fixtureLibrary: ReturnType<typeof useLibrary> = {
+    getQueuePage: async (_snapshot, page) => Array.from({length:50}, (_,i) =>
+      page === 2000 && i === 49 ? song : {...song,id:'queue-fixture-'+page+'-'+i}),
     discover: native.library.discover,
     state: { ...library, connected: true, playlists: [{...playlist,id:'smoke-other',name:'其他歌单',favorite:false},playlist], tracks: [song], trackCount: 1,
       playlistId: playlist.id, playlistName: playlist.name,
@@ -780,25 +782,33 @@ export async function verifyWebPage() {
     await waitFor(() => fixture.querySelector('[data-slot=sidebar]')?.getAttribute('data-state') === 'expanded' && getComputedStyle(fixture.querySelector('[data-slot=sidebar]')!).visibility === 'visible', 'Sidebar did not expand');
     fixture.querySelector<HTMLButtonElement>('.settings-nav')!.click();
     await waitFor(() => !!fixture.querySelector('.settings-content'), 'Sidebar settings navigation failed');
-    fixtureLibrary.state={...fixtureLibrary.state!,connected:true,queue:[song],queueCurrentId:song.id};
+    fixtureLibrary.state={...fixtureLibrary.state!,connected:true,queue:[],queueSnapshot:{version:"test",count:100000,currentIndex:99999},queueCurrentId:song.id};
     root.render(createElement('section', { className:'player', style:{position:'absolute',bottom:0,right:0,left:0} },
       createElement(QueuePanel,{library:fixtureLibrary})));
     await waitFor(() => !!fixture.querySelector('[aria-label="播放列表"]'));
     fixture.querySelector<HTMLButtonElement>('[aria-label="播放列表"]')!.click();
     await waitFor(() => !!document.querySelector('[data-slot=popover-content]'));
     const queuePanel=document.querySelector<HTMLElement>('[data-slot=popover-content]')!;
+    await waitFor(() => !!queuePanel.querySelector('.queue-row.current'));
+    if(queuePanel.querySelector<HTMLInputElement>('.queue-pages input')?.value!=='2000' ||
+       queuePanel.querySelectorAll('.queue-row').length!==50)throw new Error('Large queue opened on wrong page');
+    queuePanel.querySelector<HTMLButtonElement>('.queue-pages button')!.click();
+    await waitFor(() => queuePanel.querySelectorAll('.queue-row').length === 50 &&
+      !queuePanel.querySelector('.queue-row.current') && queuePanel.querySelector<HTMLInputElement>('.queue-pages input')?.value==='1999');
+    queuePanel.querySelector<HTMLButtonElement>('.queue-pages button:last-child')!.click();
+    await waitFor(() => !!queuePanel.querySelector('.queue-row.current'));
     if(queuePanel.dataset.side!=='top' || !queuePanel.querySelector('.queue-row.current') || queuePanel.getBoundingClientRect().height<300)
       throw new Error('Queue panel is not above the button or does not mark the current song');
     if(queuePanel.querySelectorAll('.queue-row.current .queue-play rect').length!==2
       || getComputedStyle(queuePanel.querySelector('.queue-play')!).color!==getComputedStyle(queuePanel).color)
       throw new Error('Queue playback icon differs from the player controls or uses a foreign theme color');
-    queuePanel.querySelector<HTMLButtonElement>('.queue-play')!.click();
+    queuePanel.querySelector<HTMLButtonElement>('.queue-row.current .queue-play')!.click();
     await waitFor(() => actions.includes(`play:queue:${song.id}`));
-    queuePanel.querySelector<HTMLButtonElement>(`[aria-label="从播放列表移除 ${song.name}"]`)!.click();
+    queuePanel.querySelector<HTMLButtonElement>(`.queue-row.current [aria-label="从播放列表移除 ${song.name}"]`)!.click();
     await waitFor(() => actions.includes(`remove:${song.id}`));
     queuePanel.querySelector<HTMLButtonElement>('[aria-label="清空播放列表"]')!.click();
     await waitFor(() => actions.includes('clearQueue'));
-    fixtureLibrary.state={...fixtureLibrary.state!,queue:[]};
+    fixtureLibrary.state={...fixtureLibrary.state!,queue:[],queueSnapshot:undefined};
     root.render(createElement('section', { className:'player', style:{position:'absolute',bottom:0,right:0,left:0} },
       createElement(QueuePanel,{library:fixtureLibrary})));
     await waitFor(() => !!document.querySelector('.queue-empty'));

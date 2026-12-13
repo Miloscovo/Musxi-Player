@@ -54,11 +54,55 @@ int main() try {
         if(n>10000)checkHistory(record.at("snapshot")==ref,"restart rewrote queue");
         restart(file,n);
     }
+    const auto summary=musxi::applicationLibrary("library.getState",R"({"pagedQueue":true})");
+    const auto state=Json::parse(summary.json);
+    checkHistory(state.at("queue").empty() && state.at("queueSnapshot").at("count")==100000,"queue summary");
+    const auto params=Json{{"page",2000},{"version",state.at("queueSnapshot").at("version")}}.dump();
+    const auto tail=Json::parse(musxi::applicationLibrary("library.getQueuePage",params).json).at("queue");
+    checkHistory(tail.size()==50 && tail.back()["id"]=="local:100000","queue tail");
+    std::cout<<"summary_bytes="<<summary.json.size()<<std::endl;
+    for(int i=0;i<3;++i) {
+        auto start=Clock::now();
+        const auto full=musxi::applicationLibrary("library.getState","{}");
+        const auto fullMs=elapsed(start);
+        checkHistory(Json::parse(full.json).at("queue").size()==100000,"legacy queue truncated");
+        start=Clock::now();
+        const auto compact=musxi::applicationLibrary("library.getState",R"({"pagedQueue":true})");
+        const auto compactMs=elapsed(start);
+        start=Clock::now();
+        const auto last=musxi::applicationLibrary("library.getQueuePage",params);
+        const auto pageMs=elapsed(start);
+        checkHistory(!compact.code && !last.code,"queue read failed");
+        std::cout<<"full_bytes="<<full.json.size()<<" full_ms="<<fullMs
+            <<" summary_ms="<<compactMs<<" tail_ms="<<pageMs<<std::endl;
+    }
+    const auto duplicates=fixture(100000);
+    const auto indexStart=Clock::now();
+    checkHistory(playbackQueue.find("local:100000")==99999,"index tail");
+    const auto indexMs=elapsed(indexStart);
+    const auto lookups=Clock::now();
+    for(int i=0;i<100000;++i)
+        checkHistory(playbackQueue.find("local:"+std::to_string(i+1))==i,"indexed row mismatch");
+    const auto lookupMs=elapsed(lookups);
+    const auto appendStart=Clock::now();
+    const auto revision=playbackQueue.revision();
+    playbackQueue.appendPlaylist(duplicates);
+    checkHistory(playbackQueue.revision()==revision,"duplicate batch invalidated snapshot");
+    std::cout<<"index_ms="<<indexMs<<" lookup_100k_ms="<<lookupMs<<" append_duplicates_ms="<<elapsed(appendStart)<<std::endl;
     const auto original=historyStore::readRecord(file);
+    (void)musxi::takeApplicationChanges();
+    playbackQueue.select(1);
+    checkHistory(!musxi::takeApplicationChanges().library,"cursor invalidated queue");
     playbackQueue.remove("local:2");
+    checkHistory(musxi::takeApplicationChanges().library && !musxi::takeApplicationChanges().library,
+        "queue changes must publish once");
+    checkHistory(musxi::applicationLibrary("library.getQueuePage",params).code==409,"stale page accepted");
     {
         historyStore::WriterLock held(file);
-        checkHistory(!savePlaybackHistory(file),"concurrent writers allowed");
+        requestPlaybackSave(file);
+        historyStore::staging.task.wait();
+        checkHistory(!savePlaybackHistory(file) && historyStore::readRecord(file)==original,
+            "failed background writer damaged manifest");
     }
     auto blocked=file;blocked+=L".tmp";
     fs::create_directory(blocked);
@@ -67,11 +111,23 @@ int main() try {
     checkHistory(historyStore::readRecord(file)==original,"previous history changed");
     restart(file,100000);
     playbackQueue.replaceTrack("local:1",{{"id","local:1"},{"name","Changed"}});
-    checkHistory(savePlaybackHistory(file),"metadata update");
+    const auto dispatch=Clock::now();
+    requestPlaybackSave(file);
+    std::cout<<"background_dispatch_ms="<<elapsed(dispatch)<<std::endl;
+    checkHistory(historyStore::staging.task.valid(),"snapshot was synchronous");
+    playbackQueue.replaceTrack("local:2",{{"id","local:2"},{"name","Newer"}});
+    historyStore::staging.task.wait();
+    requestPlaybackSave(file);
+    checkHistory(historyStore::readRecord(file)==original,"stale worker replaced manifest");
+    checkHistory(historyStore::staging.task.valid(),"latest revision not scheduled");
+    playbackOrder="random";
+    historyStore::staging.task.wait();
+    requestPlaybackSave(file);
+    checkHistory(!historyStore::staging.task.valid() && historyStore::readRecord(file).at("mode")=="random","stale progress committed");
     const auto updated=historyStore::readRecord(file);
     checkHistory(updated.at("snapshot")!=original.at("snapshot"),"stale snapshot");
     restart(file,100000);
-    checkHistory(cloudQueue[0].at("name")=="Changed","metadata missing");
+    checkHistory(cloudQueue[0].at("name")=="Changed" && cloudQueue[1].at("name")=="Newer","metadata missing");
     const auto path=historyStore::slotPath(file,updated.at("snapshot").at("slot").get<int>());
     auto invalid=updated;
     invalid["snapshot"]["generation"]=std::string(38,'0');
@@ -95,6 +151,9 @@ int main() try {
     playbackQueue.replace(Json::array({{{"id","qq:1"},{"sources",Json::array({{{"id","netease:2"}}})}},
         {{"id","ext:sample.source:0123456789abcdef0123456789abcdef:ab"},{"platformLabel","Demo"}}}));
     playbackQueue.appendPlaylist(fixture(70));
+    requestPlaybackSave(file);
+    checkHistory(savePlaybackHistory(file,true) && !historyStore::staging.task.valid() &&
+        historyStore::readRecord(file).at("version")==1,"exit failed to drain pending save");
     checkHistory(savePlaybackHistory(file),"mixed save");
     playbackQueue.clear();
     checkHistory(restorePlaybackHistory(file) && cloudQueue[0]["sources"][0]["id"]=="netease:2" &&

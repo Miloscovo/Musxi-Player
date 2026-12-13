@@ -94,9 +94,10 @@ void recordRecentTrack(const Json& row) {
 }
 #include "playback_store.inc"
 
-bool savePlaybackHistory(const fs::path& file,bool shutdown) {
-    if(historyStore::committed.matches(file) && historyStore::committed.oversized)return false;
+bool savePlaybackHistory(const fs::path& file,bool shutdown=false) {
     try {
+        auto candidate=historyStore::staging.finish(file);
+        if(historyStore::committed.matches(file) && historyStore::committed.oversized)return false;
         const auto audio=audioBackend().snapshot();
         Json current=nullptr;std::string cache;
         if(audio.opened && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
@@ -108,7 +109,7 @@ bool savePlaybackHistory(const fs::path& file,bool shutdown) {
             }
         }
         historyStore::save(file,{{"recent",recentTracks},{"current",current},{"cache",cache},
-            {"positionMs",audio.positionMs},{"mode",playbackOrder},{"quality",currentQuality},{"volume",audio.volumePercent}},shutdown);
+            {"positionMs",audio.positionMs},{"mode",playbackOrder},{"quality",currentQuality},{"volume",audio.volumePercent}},shutdown,std::move(candidate));
         retainedPlaybackCache=cache.empty()?L"":cloudTempPath;
         collectAudioCaches();return true;
     } catch(const historyStore::QueueLimit&) {
@@ -119,6 +120,25 @@ bool savePlaybackHistory(const fs::path& file,bool shutdown) {
     } catch(...) {
         notice(L"播放记录保存失败，请检查歌曲资料和本机存储空间");return false;
     }
+}
+void requestPlaybackSave(const fs::path& file) {
+    auto& job=historyStore::staging;
+    if(job.task.valid()) {
+        if(!job.ready())return;
+        if(job.current(file)) {
+            savePlaybackHistory(file);
+            return;
+        }
+        job.finish(file); // A queue edit invalidated the staged rows.
+    }
+    const auto& saved=historyStore::committed;
+    if(cloudQueue.size()<=64 || (saved.matches(file) &&
+       (saved.oversized || (saved.reference.is_object() && historyStore::available(file,saved.reference))))) {
+        savePlaybackHistory(file);
+        return;
+    }
+    try {job.start(file);}
+    catch(...) {notice(L"无法启动播放队列保存任务，将稍后重试");}
 }
 bool restorePlaybackHistory(const fs::path& file) {
     try {

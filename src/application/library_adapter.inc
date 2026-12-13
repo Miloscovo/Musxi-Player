@@ -41,6 +41,10 @@ bool knownTrack(const std::string& id) {
 std::string visiblePlaylistId() {
     return localView?(localFolderId.empty()?"musxi:local":localFolderId):cloudPlaylistId;
 }
+std::string queueVersion() {
+    static const auto session=std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64())+"-";
+    return session+std::to_string(playbackQueue.revision());
+}
 Json trackSnapshot() {
     static const auto instance=std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64());
     return localView?localCatalog.version().snapshot(instance+"-local"):cloudTrackRevision.snapshot(instance+"-cloud");
@@ -181,7 +185,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             playbackQueue.removeMatching([&](const std::string& value){return removed.count(value);});
             if(removed.count(unplayableTrackId))cancelUnplayableSkip();
             localCurrent=localCatalog.indexOf(audioTrackId);
-            savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
+            requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
             notice(trackRemoval?L"已从歌单移除歌曲，磁盘文件未删除":L"已移除音乐文件夹，磁盘文件未删除");
             return reply({{"id",std::to_string(++libraryOperationId)}});
         }
@@ -226,10 +230,10 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(!libraryNextPlay.is_null() || (cloudBusy() && cloudOperation!="audio" && !cloudPlaybackMessage()))return {409,"正在处理请求，请稍后重试",{}};
             const auto tracks=localView?localCatalog.view(localFolderId):TrackView(cloudTracks);
             if(!tracks.size())return {409,"歌单中暂无歌曲",{}};
-            const auto previousQueue=cloudQueue;
+            const auto previousSize=cloudQueue.size();
             playbackQueue.appendPlaylist(tracks);
             const auto result=applicationLibrary("library.play",Json{{"source","queue"},{"id",tracks[0].value("id","")}}.dump());
-            if(result.code!=0)playbackQueue.replace(previousQueue);
+            if(result.code!=0)playbackQueue.truncate(previousSize);
             return result;
         }
         if(name=="library.discover") {
@@ -277,8 +281,18 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto page=p.at("page").get<size_t>();
             return reply({{"page",page},{"playlistId",visiblePlaylistId()},{"trackSnapshot",snapshot},{"tracks",publicRows(tracks,(page-1)*50,50)}});
         }
+        if(name=="library.getQueuePage") {
+            if(p.size()!=2 || !p.contains("page") || !p.at("page").is_number_unsigned() ||
+               p.at("page")<1 || p.at("page")>100000 || !p.contains("version") || !p.at("version").is_string())
+                return {400,"无效队列分页参数",{}};
+            if(p.at("version")!=queueVersion())return {409,"播放队列已更新，请重新读取",{}};
+            const auto page=p.at("page").get<size_t>();
+            return reply({{"page",page},{"version",queueVersion()},{"queue",publicRows(cloudQueue,(page-1)*50,50)}});
+        }
         if(name=="library.getState") {
-            if(p.size()>1 || (!p.empty() && !p.contains("page"))) return {400,"无效参数",{}};
+            const bool paged=p.contains("pagedQueue");
+            if(p.size()!=size_t(paged)+p.count("page") || (paged && p.at("pagedQueue")!=true))return {400,"无效参数",{}};
+            const bool lazy=paged && cloudQueue.size()>50;
             if(p.contains("page") && !p["page"].is_number_integer()) return {400,"页码必须为整数",{}};
             const int page=p.value("page",1);if(page<1 || page>100000) return {400,"无效页码",{}};
             const auto tracks=localView?localCatalog.view(localFolderId):TrackView(cloudTracks);
@@ -301,7 +315,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             auto playlists=publicRows(cloudPlaylists,0,10000);
             for(const auto& entry:externalCollections)
                 for(auto& row:publicRows(entry.second,0,1000))playlists.push_back(std::move(row));
-            return reply({{"connected",cloudConnected},{"busy",localView?(localImportPending || localScan.valid()):(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
+            Json state={{"connected",cloudConnected},{"busy",localView?(localImportPending || localScan.valid()):(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
                 {"user",utf8(cloudUser)},{"status",utf8(cloudStatus)},{"notice",utf8(toast)},
                 {"accounts",cloudAccounts},{"loginPlatform",loginPlatform},{"qr",libraryQr},{"avatar",libraryAvatar},{"playlists",std::move(playlists)},{"localPlaylists",localCatalog.playlists()},
                 {"pairing",{{"status",pairingState.status},{"mode",pairingState.mode},{"platforms",pairingState.platforms},
@@ -313,7 +327,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 {"playlistId",visiblePlaylistId()},{"trackSnapshot",trackSnapshot()},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
                 {"search",publicRows(searchTracks,0,searchTracks.size())},{"keywords",searchQuery},{"searchPage",searchPage},
                 {"searchMore",searchMore},{"searchTotal",searchTotal},
-                {"queue",publicRows(cloudQueue,0,cloudQueue.size())},{"queueCurrentId",opened?audioTrackId:""},
+                {"queue",publicRows(cloudQueue,0,lazy?0:cloudQueue.size())},{"queueCurrentId",opened?audioTrackId:""},
                 {"recent",publicRows(recentTracks,0,500)},
                 {"playbackOrder",playbackOrder},
                 {"qualities",{{"id",libraryQualities.value("id","")},{"current",opened?currentQuality:""},{"options",libraryQualities.value("options",Json::array())}}},
@@ -327,7 +341,13 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                     {"canFavorite",libraryMenu.value("canFavorite",false)},{"playlists",publicRows(libraryMenu.value("playlists",Json::array()))},
                     {"providers",menuProviders}}},
                 {"operation",{{"id",std::to_string(libraryOperationId)},{"status",libraryOperationStatus},
-                    {"kind",libraryOperationKind},{"error",libraryOperationError}}}});
+                    {"kind",libraryOperationKind},{"error",libraryOperationError}}}};
+            if(lazy) {
+                const int index=opened && cloudCurrent>=0 && size_t(cloudCurrent)<cloudQueue.size() &&
+                    cloudQueue[cloudCurrent].value("id","")==audioTrackId?cloudCurrent:-1;
+                state["queueSnapshot"]={{"version",queueVersion()},{"count",cloudQueue.size()},{"currentIndex",index}};
+            }
+            return reply(state);
         }
         if(name=="library.image") {
             if(p.size()!=1 && !(p.size()==2 && p.contains("size"))) return {400,"无效图片参数",{}};
@@ -397,7 +417,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 const auto id=requiredText(p,"id");
                 recentTracks.erase(std::remove_if(recentTracks.begin(),recentTracks.end(),[&](const Json& row){return row.value("id","")==id;}),recentTracks.end());
             }
-            savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
+            requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
             return reply({{"id",std::to_string(++libraryOperationId)}});
         }
         if(name=="library.play" && p.value("source","")=="recent") {
@@ -405,9 +425,9 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto id=requiredText(p,"id");
             const auto found=std::find_if(recentTracks.begin(),recentTracks.end(),[&](const Json& row){return row.value("id","")==id;});
             if(found==recentTracks.end())return {404,"歌曲不在最近播放中",{}};
-            const auto previousQueue=cloudQueue;enqueuePlayedTrack(*found);
+            const auto previousSize=cloudQueue.size();enqueuePlayedTrack(*found);
             const auto result=applicationLibrary("library.play",Json{{"source","queue"},{"id",id}}.dump());
-            if(result.code!=0)playbackQueue.replace(previousQueue);
+            if(result.code!=0)playbackQueue.truncate(previousSize);
             return result;
         }
         if(name=="library.queueNext" || name=="library.queueRemove" || name=="library.queueClear") {
@@ -444,8 +464,8 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
         if(name=="library.play" || name=="library.skip") {
             libraryQualityChange=false;
             const auto source=p.value("source","");
-            const auto queued=source=="queue"?std::find_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return row.value("id","")==p.value("id","");}):cloudQueue.end();
-            if(name=="library.play" && (source=="local" || (queued!=cloudQueue.end() && queued->value("id","").rfind("local:",0)==0))) {
+            const int queued=source=="queue"?playbackQueue.find(p.value("id","")):-1;
+            if(name=="library.play" && (source=="local" || (queued>=0 && cloudQueue[queued].value("id","").rfind("local:",0)==0))) {
                 if(p.size()!=2)return {400,"无效播放参数",{}};
                 const auto id=requiredText(p,"id");
                 const int localIndex=localCatalog.indexOf(id);
@@ -464,8 +484,10 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 if(cloudQueue.empty()) return {409,"播放队列为空",{}};
                 // After an unplayable song, continue from it rather than retrying it.
                 int base=unplayableQueueIndex();if(base<0)base=cloudCurrent;
-                if(libraryOperationStatus=="pending" && libraryOperationKind=="audio")
-                    for(int i=0;i<(int)cloudQueue.size();++i)if(cloudQueue[i].value("id","")==libraryPlayTrackId){base=i;break;}
+                if(libraryOperationStatus=="pending" && libraryOperationKind=="audio") {
+                    const int pending=playbackQueue.find(libraryPlayTrackId);
+                    if(pending>=0)base=pending;
+                }
                 const int index=nextQueueIndex(delta,base);
                 if(cloudQueue[index].value("id","").rfind("local:",0)==0) {
                     const auto id=cloudQueue[index].value("id","");
@@ -479,7 +501,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 const auto id=requiredText(p,"id");
                 if(source!="search" && source!="library" && source!="queue") return {400,"无效列表",{}};
                 const auto& list=source=="search"?searchTracks:source=="queue"?cloudQueue:cloudTracks;
-                const auto selected=std::find_if(list.begin(),list.end(),[&](const Json& row){return row.value("id","")==id;});
+                const auto selected=source=="queue"?(queued<0?list.end():list.begin()+queued):std::find_if(list.begin(),list.end(),[&](const Json& row){return row.value("id","")==id;});
                 if(selected==list.end())return {404,"歌曲不在当前列表",{}};
                 next={{"source",source},{"id",id}};
                 if(source!="queue")next["track"]=*selected;

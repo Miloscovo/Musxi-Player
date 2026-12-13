@@ -71,6 +71,15 @@ int main() try {
     queue.resolve("c",a);
     check(queue.rows()==Json::array({a}) && queue.remove("a") && queue.cursor()==-1,"resolved identity");
 
+    queue.appendPlaylist(Json::array({a,b,c}));
+    queue.select(1);
+    queue.truncate(2);
+    check(queue.find("c")==-1 && queue.find("b")==1 && queue.cursor()==1,"rollback index");
+    queue.insertNext(a,"b");
+    check(queue.find("b")==0 && queue.find("a")==1,"reorder index");
+    queue.resolve("a",b);
+    check(queue.rows().size()==1 && queue.find("a")==-1 && queue.find("b")==0,"resolved duplicate index");
+
     musxi::PlaybackIntent intent;
     intent.schedule(a);
     intent.schedule(b);

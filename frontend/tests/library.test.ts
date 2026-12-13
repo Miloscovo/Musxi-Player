@@ -396,3 +396,34 @@ test('a late page cannot overwrite a newer committed snapshot', async () => {
   const stable = await cache.update(pagedState(fresh, 2, 2, 0), 2, async () => assert.fail('unexpected read'));
   assert.deepEqual(stable?.state.tracks, fresh);
 });
+
+test('queue pages reject stale versions and malformed tail lengths', async () => {
+  const queueSnapshot = { version:'host-7', count:51, currentIndex:50 };
+  const queue = pagedRows(1);
+  const state = { ...snapshot, queue:[], queueSnapshot };
+  assert.throws(() => parseLibraryState({ ...state, queueSnapshot:{ ...queueSnapshot, currentIndex:51 } }), {code:502});
+  let response: unknown = state;
+  const client = createNativeClient({ cefQuery(query) {
+    query.onSuccess(JSON.stringify({ version:1, result:response }));
+    return 1;
+  }, cefQueryCancel() {} });
+  assert.deepEqual((await client.library.getState(1, undefined, true)).queueSnapshot, queueSnapshot);
+  response = { version:'host-7', page:2, queue };
+  assert.deepEqual(await client.library.getQueuePage(queueSnapshot, 2), queue);
+  response = { version:'host-8', page:2, queue };
+  await assert.rejects(client.library.getQueuePage(queueSnapshot, 2), { code:502 });
+  response = { version:'host-7', page:2, queue:[] };
+  await assert.rejects(client.library.getQueuePage(queueSnapshot, 2), { code:502 });
+});
+
+test('legacy hosts reject pagedQueue once and continue returning the full queue', async () => {
+  let probes = 0;
+  const queue = pagedRows(51);
+  const client = createNativeClient({ cefQuery(query) {
+    if (JSON.parse(query.request).params.pagedQueue) { probes++; query.onFailure(400, 'legacy'); }
+    else query.onSuccess(JSON.stringify({ version:1, result:{ ...snapshot, queue } }));
+    return 1;
+  }, cefQueryCancel() {} });
+  for (let i=0;i<2;i++) assert.deepEqual((await client.library.getState(1, undefined, true)).queue, queue);
+  assert.equal(probes, 1);
+});

@@ -2,7 +2,8 @@
 struct GaplessPreparation {
     std::uint64_t token=0,sourceGeneration=0;
     int generation=0;
-    std::string currentId,requestedId,fingerprint;
+    std::string currentId,requestedId,order,quality,device;
+    std::uint64_t queueRevision=0;
     Json track=nullptr,data=nullptr;
     std::wstring path;
     bool remote=false,started=false,prepared=false,failed=false;
@@ -24,11 +25,6 @@ void collectStoppedPreparations() {
     collectAudioCaches();
 }
 
-std::string gaplessFingerprint() {
-    auto ids=Json::array();for(const auto& row:cloudQueue)ids.push_back(row.value("id",""));
-    return Json{{"queue",ids},{"order",playbackOrder},{"quality",defaultAudioQuality},
-        {"device",preferredOutputDevice}}.dump();
-}
 void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     if(!cloudTempPath.empty() && cloudTempPath!=next.path)retiredAudioCaches.push_back(cloudTempPath);
     const bool local=next.track.value("id","").rfind("local:",0)==0;
@@ -67,7 +63,8 @@ void cancelGapless() {
 }
 bool gaplessValid(const musxi::AudioState& audio) {
     return gapless.generation==cloudGeneration && gapless.sourceGeneration==audio.generation &&
-        gapless.currentId==audioTrackId && gapless.fingerprint==gaplessFingerprint();
+        gapless.currentId==audioTrackId && gapless.queueRevision==playbackQueue.revision() &&
+        gapless.order==playbackOrder && gapless.quality==defaultAudioQuality && gapless.device==preferredOutputDevice;
 }
 void gaplessPrepareOutput() {
     if(gapless.path.empty() || gapless.prepared || gapless.failed)return;
@@ -97,13 +94,15 @@ void gaplessTick() {
     Json next;
     if(playbackOrder=="repeat-one")next=currentPlaybackTrack;
     else {
-        const auto current=std::find_if(cloudQueue.begin(),cloudQueue.end(),[&](const Json& row){return row.value("id","")==audioTrackId;});
-        if(current==cloudQueue.end())return;
-        const int index=nextQueueIndex(1,(int)std::distance(cloudQueue.begin(),current));
+        const int current=playbackQueue.find(audioTrackId);
+        if(current<0)return;
+        const int index=nextQueueIndex(1,current);
         if(index<0)return;next=cloudQueue[index];
     }
     gapless.token=++gaplessSequence;gapless.sourceGeneration=audio.generation;gapless.generation=cloudGeneration;
-    gapless.currentId=audioTrackId;gapless.track=next;gapless.requestedId=next.value("id","");gapless.fingerprint=gaplessFingerprint();
+    gapless.currentId=audioTrackId;gapless.track=next;gapless.requestedId=next.value("id","");
+    gapless.queueRevision=playbackQueue.revision();
+    gapless.order=playbackOrder;gapless.quality=defaultAudioQuality;gapless.device=preferredOutputDevice;
     if(next.value("id","").rfind("local:",0)==0) {
         if(const auto* found=findLocalTrack(gapless.requestedId))gapless.path=fs::u8path(found->value("path","")).wstring();
         else gapless.failed=true;

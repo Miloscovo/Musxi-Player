@@ -15,7 +15,7 @@ export function useTrackMetadata(id: string, active: boolean) {
   useEffect(() => {
     if (!active || !id) return;
     return native.observeChanges('library', async (signal, connected) => {
-      const now = matchingTrack(id, await native.library.getState(1, signal));
+      const now = matchingTrack(id, await native.library.getState(1, signal, true));
       if (signal.aborted) return;
       if (!now) return 400;
       setTrack(previous => previous?.id === id && previous.now.name === now.name &&

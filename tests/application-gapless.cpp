@@ -34,6 +34,12 @@ int main() try {
     output->current=L"a.wav";output->state.opened=output->state.playing=output->state.requestedPlaying=true;output->state.phase="playing";output->state.generation=1;
     pollAudio();require(gapless.prepared && output->next==L"b.wav","local successor not prepared");
     require(audioTrackId=="local:a" && currentPlaybackTrack==a,"prepared metadata appeared before boundary");
+    const auto prepared=gapless.token;
+    playbackQueue.enqueue(b);pollAudio();
+    require(gapless.token==prepared,"duplicate enqueue invalidated preparation");
+    playbackQueue.replaceTrack("local:b",{{"id","local:b"},{"name","Updated"},{"path","b.wav"}});
+    pollAudio();
+    require(gapless.token!=prepared && gapless.prepared,"same-ID metadata change retained stale preparation");
     output->transition();pollAudio();
     require(audioTrackId=="local:b" && localCurrent==1 && cloudCurrent==1 && output->loads==0,"boundary did not adopt local successor without reload");
     cancelGapless();playbackOrder="repeat-one";pollAudio();

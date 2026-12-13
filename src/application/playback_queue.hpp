@@ -2,7 +2,8 @@
 #include "../../third_party/json.hpp"
 #include <algorithm>
 #include <cstdint>
-#include <set>
+#include <mutex>
+#include <unordered_map>
 #include <string>
 #include <utility>
 
@@ -13,10 +14,31 @@ class PlaybackQueue {
     Json rows_ = Json::array();
     std::uint64_t revision_ = 0;
     int cursor_ = -1;
+    // Only the history worker visits rows off the application thread.
+    mutable std::mutex mutex_;
+    mutable std::unordered_map<std::string,int> positions_;
+    mutable bool indexed_=true;
+
+    void ensureIndex() const {
+        if(indexed_)return;
+        positions_.clear();
+        positions_.reserve(rows_.size());
+        for(int i=0;i<static_cast<int>(rows_.size());++i)
+            positions_.emplace(rows_[i].value("id",""),i);
+        indexed_=true;
+    }
+    void append(const Json& row) {
+        const auto id=row.value("id","");
+        if(!positions_.emplace(id,static_cast<int>(rows_.size())).second)return;
+        try {rows_.push_back(row);}
+        catch(...) {positions_.erase(id);throw;}
+        ++revision_;
+    }
+    void invalidate() {indexed_=false;++revision_;}
 
     void eraseAt(int index) {
         rows_.erase(rows_.begin()+index);
-        ++revision_;
+        invalidate();
         if(index<=cursor_)--cursor_;
     }
 
@@ -24,32 +46,54 @@ public:
     const Json& rows() const { return rows_; }
     const int& cursor() const { return cursor_; }
     std::uint64_t revision() const { return revision_; }
-    void replace(Json rows) { rows_=std::move(rows);++revision_; }
+    template<class Project>
+    Json snapshotRow(std::uint64_t version,size_t index,Project project) const {
+        std::lock_guard lock(mutex_);
+        if(version!=revision_)throw std::runtime_error("Queue changed during snapshot");
+        return project(rows_.at(index));
+    }
+    void replace(Json rows) {
+        std::lock_guard lock(mutex_);
+        rows_=std::move(rows);invalidate();
+    }
     void select(int index) { cursor_=index; }
-    void clear() { if(!rows_.empty())++revision_;rows_.clear();cursor_=-1; }
-
+    void clear() {
+        std::lock_guard lock(mutex_);
+        if(!rows_.empty())++revision_;
+        rows_.clear();positions_.clear();indexed_=true;cursor_=-1;
+    }
+    void truncate(size_t length) {
+        std::lock_guard lock(mutex_);
+        if(length>=rows_.size())return;
+        rows_.erase(rows_.begin()+length,rows_.end());
+        if(cursor_>=static_cast<int>(length))cursor_=-1;
+        invalidate();
+    }
     int find(const std::string& id) const {
-        for(int i=0;i<static_cast<int>(rows_.size());++i)
-            if(rows_[i].value("id","")==id)return i;
-        return -1;
+        ensureIndex();
+        const auto hit=positions_.find(id);
+        return hit==positions_.end()?-1:hit->second;
     }
     void enqueue(const Json& row) {
-        if(find(row.value("id",""))<0){rows_.push_back(row);++revision_;}
+        std::lock_guard lock(mutex_);
+        ensureIndex();append(row);
     }
     template<class Rows>
     void appendPlaylist(const Rows& tracks) {
-        std::set<std::string> ids;
-        for(const auto& row:rows_)ids.insert(row.value("id",""));
-        for(size_t i=0;i<tracks.size();++i)
-            if(ids.insert(tracks[i].value("id","")).second){rows_.push_back(tracks[i]);++revision_;}
+        std::lock_guard lock(mutex_);
+        ensureIndex();
+        const auto count=tracks.size();
+        for(size_t i=0;i<count;++i)append(tracks[i]);
     }
     bool remove(const std::string& id) {
+        std::lock_guard lock(mutex_);
         const auto index=find(id);
         if(index<0)return false;
         eraseAt(index);
         return true;
     }
     bool insertNext(Json row,const std::string& playingId) {
+        std::lock_guard lock(mutex_);
         const auto id=row.value("id","");
         const int index=find(id);
         if(index>=0) {
@@ -57,11 +101,12 @@ public:
             eraseAt(index);
         }
         rows_.insert(rows_.begin()+std::clamp(cursor_+1,0,static_cast<int>(rows_.size())),std::move(row));
-        ++revision_;
+        invalidate();
         return true;
     }
     template<class Predicate>
     void removeMatching(Predicate matches) {
+        std::lock_guard lock(mutex_);
         int index=0,removedBefore=0;
         const auto before=rows_.size();
         rows_.erase(std::remove_if(rows_.begin(),rows_.end(),[&](const Json& row){
@@ -69,20 +114,24 @@ public:
             if(index++<=cursor_ && remove)++removedBefore;
             return remove;
         }),rows_.end());
-        if(rows_.size()!=before)++revision_;
+        if(rows_.size()!=before)invalidate();
         cursor_-=removedBefore;
     }
     void replaceTrack(const std::string& id,const Json& track) {
-        for(auto& row:rows_)if(row.value("id","")==id && row!=track){row=track;++revision_;}
+        std::lock_guard lock(mutex_);
+        const int index=find(id);
+        if(index<0 || rows_[index]==track)return;
+        const auto resolved=track.value("id","");
+        const int duplicate=find(resolved);
+        rows_[index]=track;
+        ++revision_;
+        if(id!=resolved) {
+            indexed_=false;
+            if(duplicate>=0)eraseAt(std::max(index,duplicate));
+        }
     }
     void resolve(const std::string& requestedId,const Json& track) {
         replaceTrack(requestedId,track);
-        std::set<std::string> ids;
-        const auto before=rows_.size();
-        rows_.erase(std::remove_if(rows_.begin(),rows_.end(),[&](const Json& row){
-            return !ids.insert(row.value("id","")).second;
-        }),rows_.end());
-        if(rows_.size()!=before)++revision_;
     }
 };
 

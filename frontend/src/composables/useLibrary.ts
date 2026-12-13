@@ -32,14 +32,14 @@ export function useLibrary() {
               const result = await native.library.getTrackPage(previous, page, signal);
               if (!result) continue;
               value = { ...previous, tracks: result.tracks };
-            } else value = await native.library.getState(page, signal);
+            } else value = await native.library.getState(page, signal, true);
             if (signal.aborted) return false;
             if (previous && (value.playlistId !== previous.playlistId || value.trackSnapshot?.session !== previous.trackSnapshot?.session)) {
               r.tracks = new PlaylistPages();
               if (page !== 1) {
                 r.state = null; setState(null); changePage(1);
                 page = 1;
-                value = await native.library.getState(page, signal);
+                value = await native.library.getState(page, signal, true);
                 if (signal.aborted) return false;
               }
             }
@@ -87,7 +87,7 @@ export function useLibrary() {
     function resetPages() {
       cancelRead(); changePage(1); r.tracks = new PlaylistPages();
     }
-    return { refresh: () => refresh(), loadNextPage, discover: native.library.discover,
+    return { refresh: () => refresh(), getQueuePage: native.library.getQueuePage, loadNextPage, discover: native.library.discover,
       async search(query: string, p = 1, extensionId?: string): Promise<string | null> {
         let id: string | null = null;
         await run(async signal => { id = (await native.library.search(query, p, signal, extensionId)).id; });

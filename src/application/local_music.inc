@@ -8,7 +8,7 @@ const auto& localFolders=localCatalog.folders();
 size_t localIdHighWater=0;
 std::string localFolderId;
 musxi::ScanTask localScan;
-bool savePlaybackHistory(const fs::path& file,bool shutdown=false);
+void requestPlaybackSave(const fs::path& file);
 const Json* findLocalTrack(const std::string& id) {
     const auto index=localCatalog.indexOf(id);
     return index<0?nullptr:&localTracks[index];
@@ -191,7 +191,7 @@ void localTick() {
         localCatalog.replace(std::move(rows),std::move(folders));
         if(result.value("rescan",false)) {
             localCurrent=localCatalog.indexOf(audioTrackId);
-            savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
+            requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
             notice(L"重新扫描完成：新增 "+std::to_wstring(result.value("added",size_t{}))+L" 首，移除 "+std::to_wstring(result.value("removed",size_t{}))+L" 首，跳过 "+std::to_wstring(result.value("skipped",size_t{}))+L" 个文件");return;
         }
         notice(L"已导入 "+std::to_wstring(result.value("added",size_t{}))+L" 首歌曲，跳过 "+std::to_wstring(result.value("skipped",size_t{}))+

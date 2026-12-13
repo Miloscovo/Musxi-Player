@@ -80,7 +80,9 @@ export const trackPageSize = 50;
 export function trackPageLength(count: number, page: number) {
   return Math.max(0, Math.min(trackPageSize, count - (page - 1) * trackPageSize));
 }
+export interface QueueSnapshot { version: string; count: number; currentIndex: number }
 export interface LibraryState {
+  queueSnapshot?: QueueSnapshot;
   trackSnapshot?: TrackSnapshot;
   playlistsRefreshing?: boolean;
   favoritesCountKnown?: boolean;
@@ -206,6 +208,13 @@ export function parseLibraryState(value: unknown): LibraryState {
   for (const key of ['playlists', 'tracks', 'search']) validateRows(v[key]);
   if(v.localPlaylists !== undefined) validateRows(v.localPlaylists);
   if(v.queue !== undefined) validateRows(v.queue);
+  if (v.queueSnapshot !== undefined) {
+    const { version, count, currentIndex } = object(v.queueSnapshot);
+    if (typeof version !== 'string' || !version || typeof count !== 'number' || !Number.isSafeInteger(count) ||
+        count <= trackPageSize || typeof currentIndex !== 'number' || !Number.isSafeInteger(currentIndex) ||
+        currentIndex < -1 || currentIndex >= count || !Array.isArray(v.queue) || v.queue.length)
+      throw new NativeError(502, 'Invalid queue snapshot');
+  }
   if(v.recent !== undefined) {validateRows(v.recent);if((v.recent as unknown[]).length>500)throw new NativeError(502,'Invalid recent history');}
   if(v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
   if(v.playbackOrder !== undefined && !['sequential', 'random', 'repeat-one'].includes(v.playbackOrder as string)) throw new NativeError(502, 'Invalid playback order');
@@ -295,8 +304,18 @@ export function parseLyrics(value: unknown): Lyrics {
 }
 export const safeImage =(value: string) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : '';
 export function createLibraryClient(host: CefTransport) {
-  async function getState(page = 1, signal?: AbortSignal) {
-    const state = parseLibraryState(await request(host, 'library.getState', { page }, { signal }));
+  let supportsPaging = true;
+  async function getState(page = 1, signal?: AbortSignal, pagedQueue = false): Promise<LibraryState> {
+    let response: unknown;
+    const probe = pagedQueue && supportsPaging;
+    try {
+      response = await request(host, 'library.getState', probe ? { page, pagedQueue: true } : { page }, { signal });
+    } catch (error) {
+      if (!probe || !(error instanceof NativeError) || error.code !== 400 || signal?.aborted) throw error;
+      supportsPaging = false;
+      return getState(page, signal);
+    }
+    const state = parseLibraryState(response);
     if (state.trackSnapshot && state.tracks.length !== trackPageLength(state.trackCount, page))
       throw new NativeError(502, 'Invalid track page length');
     return state;
@@ -317,6 +336,14 @@ export function createLibraryClient(host: CefTransport) {
       return parsePlaybackSettings(await request(host, 'library.setExclusiveMode', { enabled }));
     },
     getState,
+    async getQueuePage(snapshot: Pick<QueueSnapshot, 'version' | 'count'>, page: number, signal?: AbortSignal) {
+      const { version, count } = snapshot;
+      const result = object(await request(host, 'library.getQueuePage', { page, version }, { signal }));
+      validateRows(result.queue);
+      if (result.page !== page || result.version !== version || result.queue.length !== trackPageLength(count, page))
+        throw new NativeError(502, 'Invalid queue page');
+      return result.queue;
+    },
     async getTrackPage(state: LibraryState, page: number, signal?: AbortSignal): Promise<TrackPage | LibraryState | null> {
       if (!state.trackSnapshot) return getState(page, signal);
       const { session, revision } = state.trackSnapshot;
