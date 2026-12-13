@@ -15,9 +15,10 @@ export function useLibrary() {
     function cancelRead() {
       r.reader.abort(); r.task = null;
     }
-    function refresh(nextPage = false): Promise<boolean> {
+    function refresh(nextPage = false, filtering = false): Promise<boolean> {
       if (!r.active) return Promise.resolve(false);
       if (r.task) return r.task;
+      const deadline = filtering ? performance.now() + 16 : 0;
       const requestedPage = nextPage ? r.page + 1 : r.page;
       r.reader = new AbortController();
       const signal = r.reader.signal;
@@ -43,7 +44,8 @@ export function useLibrary() {
                 if (signal.aborted) return false;
               }
             }
-            const snapshot = await r.tracks.update(value, page, index => native.library.getTrackPage(value, index, signal));
+            const snapshot = await r.tracks.update(value, page, index => native.library.getTrackPage(value, index, signal),
+              attempt === 0 ? deadline : 0);
             if (signal.aborted) return false;
             if (!snapshot) continue;
             if (snapshot.page !== r.page) changePage(snapshot.page);
@@ -55,10 +57,10 @@ export function useLibrary() {
       const pendingTask = task.finally(() => { if (r.task === pendingTask) r.task = null; });
       r.task = pendingTask; return pendingTask;
     }
-    async function loadNextPage() {
+    async function loadNextPage(filtering = false) {
       if (r.task) await r.task;
       if (!r.active || r.pending || !r.state || r.page * trackPageSize >= r.state.trackCount) return false;
-      return refresh(true);
+      return refresh(true, filtering);
     }
     async function refreshAfterAction(signal: AbortSignal) {
       if (signal.aborted) return;

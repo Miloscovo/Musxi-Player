@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createNativeClient } from '../src/native/client.ts';
 import { parseLibraryState, parseLyrics, safeImage } from '../src/native/library.ts';
-import { PlaylistPages } from '../src/composables/playlistPages.ts';
+import { createPlaylistFilter, PlaylistPages } from '../src/composables/playlistPages.ts';
 import { canOpenPlaylist } from '../src/lib/playlistLoadingCounts.ts';
 import type { Track } from '../src/native/library.ts';
 const snapshot = {
@@ -426,4 +426,108 @@ test('legacy hosts reject pagedQueue once and continue returning the full queue'
   }, cefQueryCancel() {} });
   for (let i=0;i<2;i++) assert.deepEqual((await client.library.getState(1, undefined, true)).queue, queue);
   assert.equal(probes, 1);
+});
+
+
+test('a playlist filter reads only newly appended songs and keeps prior results immutable', async () => {
+  const rows = pagedRows(101);
+  rows[0].artist = 'MATCH';
+  rows[100].album = 'Match';
+  const pages = new PlaylistPages();
+  const read = async (page: number) => pagedState(rows, page, 1, 0);
+  const filter = createPlaylistFilter('match');
+  const first = (await pages.update(await read(1), 1, read))!.state.tracks;
+  let visits = 0;
+  const title = first[0].name;
+  Object.defineProperty(first[0], 'name', { get() { visits++; return title; } });
+  const initial = filter(first);
+  assert.deepEqual(initial.map(row => row.id), ['0']);
+  const next = (await pages.update(await read(2), 2, read))!.state.tracks;
+  assert.equal(filter(next), initial);
+  const last = (await pages.update(await read(3), 3, read))!.state.tracks;
+  const final = filter(last);
+  assert.equal(visits, 1);
+  assert.deepEqual(final.map(row => row.id), ['0', '100']);
+  assert.equal(initial.length, 1);
+  assert.equal(filter(last), final);
+  assert.equal(createPlaylistFilter('')(last), last);
+  assert.equal(createPlaylistFilter('track 100')(last).length, 1);
+});
+
+test('playlist filters invalidate on edits, truncated tails, skipped renders and legacy arrays', async () => {
+  const pages = new PlaylistPages();
+  const filter = createPlaylistFilter('hit');
+  const rows = pagedRows(151);
+  rows[1].name = rows[100].name = 'Hit';
+  const read = async (page: number) => pagedState(rows, page, 1, 0);
+  const first = (await pages.update(await read(1), 1, read))!.state.tracks;
+  assert.equal(filter(first).length, 1);
+  await pages.update(await read(2), 2, read);
+  const third = (await pages.update(await read(3), 3, read))!.state.tracks;
+  assert.equal(filter(third).length, 2);
+  const changed = pagedRows(51);
+  changed[50].artist = 'Hit';
+  const edited = async (page: number) => pagedState(changed, page, 2, 0);
+  const replacement = (await pages.update(await edited(2), 2, edited))!.state.tracks;
+  assert.deepEqual(filter(replacement).map(row => row.id), ['50']);
+  assert.deepEqual(filter(pagedRows(51)), []);
+  assert.equal(filter(first).length, 1);
+});
+
+test('automatic filtering bounds batches, respects expired deadlines and preserves dense results', async () => {
+  const rows = pagedRows(551);
+  rows.forEach((row, index) => { if (index % 10) row.album = 'Album'; });
+  const read = async (page: number) => pagedState(rows, page, 1, 0);
+  const pages = new PlaylistPages();
+  const filter = createPlaylistFilter('album');
+  const all = createPlaylistFilter('track');
+  const first = (await pages.update(await read(1), 1, read))!;
+  const initial = filter(first.state.tracks);
+  assert.equal(first.page, 1);
+  assert.equal(all(first.state.tracks), first.state.tracks);
+  for (const [page, deadline, expected] of [[2, -1, 2], [3, Infinity, 10], [11, Infinity, 12]]) {
+    const result = (await pages.update(await read(page), page, read, deadline))!;
+    assert.equal(result.page, expected);
+    const loaded = result.state.tracks;
+    assert.equal(loaded.length, Math.min(expected * 50, rows.length));
+    assert.deepEqual(filter(loaded), loaded.filter(row => row.album === 'Album'));
+    assert.equal(all(loaded), loaded);
+  }
+  assert.equal(initial.length, 45);
+  assert.equal(first.state.tracks.length, 50);
+});
+
+test('a stale intermediate page discards the whole filter batch', async () => {
+  const rows = pagedRows(400);
+  const pages = new PlaylistPages();
+  const read = async (page: number) => pagedState(rows, page, 1, 0);
+  const first = (await pages.update(await read(1), 1, read))!;
+  const stale = await pages.update(await read(2), 2,
+    async index => pagedState(rows, index, index === 4 ? 2 : 1, 0), Infinity);
+  assert.equal(stale, null);
+  assert.equal((await pages.update(await read(1), 1, read))!.state.tracks, first.state.tracks);
+  const retry = (await pages.update(await read(2), 2, read, Infinity))!;
+  assert.deepEqual(retry.state.tracks.map(row => row.id), rows.map(row => row.id));
+});
+
+test('batched filtering agrees with full matching for mixed fields and partial final pages', async () => {
+  const rows = pagedRows(1037);
+  rows.forEach((row, i) => {
+    if (i % 3 === 0) row.artist = '歌手 A';
+    if (i % 7 === 0) row.album = 'Été';
+    if (i % 11 === 0) row.name = '歌手 A';
+  });
+  const pages = new PlaylistPages();
+  const read = async (page: number) => pagedState(rows, page, 1, 0);
+  const filters = ['', '歌手', 'a', 'été', '1036', 'missing'].map(query => ({ query, filter: createPlaylistFilter(query) }));
+  for (let page = 1; page <= Math.ceil(rows.length / 50);) {
+    const result = (await pages.update(await read(page), page, read, page === 1 ? 0 : Infinity))!;
+    const loaded = result.state.tracks;
+    for (const {query, filter} of filters) {
+      const expected = loaded.filter(song => [song.name, song.artist, song.album ?? '']
+        .some(value => value.toLocaleLowerCase().includes(query)));
+      assert.deepEqual(filter(loaded), expected);
+    }
+    page = result.page + 1;
+  }
 });

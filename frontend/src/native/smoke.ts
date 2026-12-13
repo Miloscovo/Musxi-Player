@@ -603,6 +603,32 @@ export async function verifyWebPage() {
     root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
     await waitFor(() => fixture.querySelectorAll('.song.track-row').length === 1
       && fixture.querySelector('.track-title')?.textContent === 'Remaining favorite', 'Favorite removal retained a stale song row');
+    const filteredPages = new PlaylistPages();
+    const filterPage = async (page: number) => ({ ...fixtureState, trackCount: 101,
+      trackSnapshot: { session: 'filter', revision: 1, unchangedPrefix: 0 },
+      tracks: Array.from({ length: page === 3 ? 1 : 50 }, (_, i) => ({ ...song, id: 'filter-'+page+'-'+i,
+        name: page === 3 ? 'OnlyLast' : 'Other' })) });
+    const previousLoader = fixtureLibrary.loadNextPage;
+    fixtureLibrary.loadNextPage = async (filtering = false) => {
+      const page = fixtureLibrary.page + 1;
+      const next = await filteredPages.update(await filterPage(page), page, filterPage, filtering ? Infinity : 0);
+      if (!next) return false;
+      fixtureLibrary.page = next.page;
+      fixtureLibrary.state = next.state;
+      root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
+      return true;
+    };
+    fixtureLibrary.page = 0;
+    await fixtureLibrary.loadNextPage();
+    await waitFor(() => fixture.querySelector('.track-title')?.textContent === 'Other');
+    const filterInput = fixture.querySelector<HTMLInputElement>('.collection-search input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(filterInput,'  onlyLAST ');
+    filterInput.dispatchEvent(new Event('input',{bubbles:true}));
+    await waitFor(() => fixture.querySelector('.track-title')?.textContent === 'OnlyLast', 'Playlist filter missed the last page');
+    fixture.querySelector<HTMLButtonElement>('.collection-search .search-clear')!.click();
+    await waitFor(() => fixture.querySelector('.track-title')?.textContent === 'Other', 'Filter clear lost original rows');
+    fixtureLibrary.loadNextPage = previousLoader;
+    fixtureLibrary.page = 1;
     const longRows = Array.from({ length: 1200 }, (_, index) => ({ ...song, id: index ? `resize-${index}` : song.id }));
     const pages = new PlaylistPages();
     let reads = 0;

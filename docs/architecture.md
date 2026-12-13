@@ -1,6 +1,6 @@
 # Musxi Player 架构决策与开发规范
 
-2026-12-12 确认。评估基线为 `6012365`。本页描述目标设计。[实施路线与验收](architecture-roadmap.md)汇总 Phase 0 至 Phase 10 的实现与测量记录。大队列读取和后台保存见[Phase 10](architecture-phase10.md)。当前兼容项、运行时和回退说明见[收尾清单](architecture-phase8.md)。
+2026-12-12 确认。评估基线为 `6012365`。本页描述目标设计。[实施路线与验收](architecture-roadmap.md)汇总 Phase 0 至 Phase 11 的实现与测量记录。大歌单筛选见[Phase 11](architecture-phase11.md)。大队列读取和后台保存见[Phase 10](architecture-phase10.md)。当前兼容项、运行时和回退说明见[收尾清单](architecture-phase8.md)。
 
 ## 结论与边界
 

@@ -232,7 +232,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     if (waitingForPlaylist || (playlistOpenRejected && view === 'library')) return;
     if (view === 'library' && showTracks && page * 50 < state.trackCount) {
       loadingMore.current = true;
-      try { await lib.loadNextPage(); } finally { loadingMore.current = false; }
+      try { await lib.loadNextPage(!!playlistFilter); } finally { loadingMore.current = false; }
     } else if (view === 'search' && showTracks && !search.pending) {
       loadingMore.current = true;
       try { await search.loadMore(); } finally { loadingMore.current = false; }

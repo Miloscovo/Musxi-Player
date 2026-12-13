@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { createPlaylistFilter } from './playlistPages.ts';
 import type { LibraryState, Track } from '../native/library.ts';
 
 interface Collection {
@@ -25,8 +26,7 @@ export function collectionRows({ state, view, showTracks, requestedPlaylist, pla
 export function useCollectionRows(collection: Collection) {
   const { rows, waitingForPlaylist } = collectionRows(collection);
   const playlistFilter = collection.view === 'search' ? '' : collection.playlistQuery.trim().toLocaleLowerCase();
-  const filtered = useMemo(() => !playlistFilter ? rows : rows.filter(song =>
-    [song.name, song.artist, song.album ?? ''].some(value => value.toLocaleLowerCase().includes(playlistFilter))),
-  [playlistFilter, rows]);
+  const filter = useMemo(() => createPlaylistFilter(playlistFilter), [playlistFilter]);
+  const filtered = useMemo(() => filter(rows), [filter, rows]);
   return { rows: filtered, waitingForPlaylist, playlistFilter };
 }
