@@ -35,8 +35,18 @@ function mergeTracks(tracks,groups=new Map()) {
   return [...groups.values()].map(group=>({...group,platforms:['netease','kugou','qq'].filter(p=>group.sources.some(source=>source.platform===p))}));
 }
 class MultiPlatform {
-  constructor(adapters) { this.adapters=adapters; this.active='kugou'; this.sessions={}; this.accounts={}; this.playlists={}; this.favoriteKeys={}; this.searchKeywords=''; this.searchGroups=new Map(); this.readCache=new Map();this.readEpoch=0;this.discoveryJobs=new Map();this.playbackTasks=new Set(); }
-  async close() {this.libraryJob?.controller.abort();for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.cancelPlayback();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await Promise.allSettled([...this.playbackTasks,this.libraryJob?.promise,pending?.promise,this.loading?.promise,this.startupJob?.promise]);await closeAudioDownloads(); }
+  constructor(adapters, create) { this.adapters=adapters; this.create=create; this.active='kugou'; this.sessions={}; this.accounts={}; this.playlists={}; this.favoriteKeys={}; this.searchKeywords=''; this.searchGroups=new Map(); this.readCache=new Map();this.readEpoch=0;this.discoveryJobs=new Map();this.playbackTasks=new Set(); }
+  adapterFor(platform) {
+    if (this.closed) throw Error('接口已关闭');
+    if (!PLATFORMS.includes(platform)) throw Error('未知音乐平台');
+    if (!this.adapters[platform]) {
+      // Synchronous factories publish only complete instances. Failed loads can retry.
+      try { this.adapters[platform] = this.create(platform); }
+      catch { throw Error('接口依赖未安装，请运行 setup-cloud.ps1'); }
+    }
+    return this.adapters[platform];
+  }
+  async close() {this.closed=true;this.libraryJob?.controller.abort();for(const controller of Object.values(this.startupJob?.controllers || {}))controller.abort();this.loading?.controller.abort();const pending=this.cancelPreparation();this.cancelPlayback();this.readCache.clear();for(const adapter of Object.values(this.adapters))adapter.stop?.('接口已关闭');await Promise.allSettled([...this.playbackTasks,this.libraryJob?.promise,pending?.promise,this.loading?.promise,this.startupJob?.promise]);await closeAudioDownloads(); }
   discovery(request) {
     const {platform,kind,token}=request;
     if(!PLATFORMS.includes(platform) || !['songs','playlists'].includes(kind) ||
@@ -50,7 +60,7 @@ class MultiPlatform {
     if(!job || job.day!==day || job.accountId!==accountId || (job.status==='failed' && job.token!==token)) {
       // Only an active discovery poll can start work. Never queue QQ recommendations
       // behind another command, where they could delay a later foreground request.
-      if(this.adapters[platform].canStartDiscovery?.()===false)return {status:'pending',rows:[]};
+      if(this.adapterFor(platform).canStartDiscovery?.()===false)return {status:'pending',rows:[]};
       job={day,accountId,token,status:'pending'};
       this.discoveryJobs.set(key,job);
       const current=job;
@@ -219,7 +229,7 @@ class MultiPlatform {
     const epoch=this.readEpoch;
     const key=useCache?(request.op==='tracks'?JSON.stringify([platform,'tracks',request.id]):request.op==='search'?JSON.stringify([platform,'search',request.keywords,request.page]):null):null;
     const cached=key && this.readCache.get(key);
-    const result=cached && cached.expires>Date.now() && !request.refresh?structuredClone(cached.result):await this.adapters[platform].run(
+    const result=cached && cached.expires>Date.now() && !request.refresh?structuredClone(cached.result):await this.adapterFor(platform).run(
       platform==='qq'?{profileDir:this.profileDir,...request}:request);
     if(request.signal?.aborted && request.op==='audio' && result?.path)await discardAudioCache(result.path);
     request.signal?.throwIfAborted();
@@ -473,17 +483,17 @@ class MultiPlatform {
       const tracks=mergeTracks(fulfilled.flatMap(result=>result.tracks),this.searchGroups);
       return this.decorate({keywords:request.keywords,page:request.page,tracks,total:fulfilled.reduce((sum,r)=>sum+r.total,0),hasMore:fulfilled.some(r=>r.hasMore),warnings});
     }
-    if(op==='covers')return this.adapters.kugou.run(request);
+    if(op==='covers')return this.adapterFor('kugou').run(request);
     if(op==='avatar') {
       await Promise.all(PLATFORMS.filter(p=>this.accounts[p]?.connected).map(async platform=>{
         const account=this.accounts[platform];
-        const avatar=this.adapters[platform].run({profileDir:this.profileDir,...request});
+        const avatar=this.adapterFor(platform).run({profileDir:this.profileDir,...request});
         await Promise.all([(async()=>{
           // QQ's child accepts one command at a time; read its stored avatar URL before membership.
           if(platform==='qq')try {await avatar;} catch { /* Still check membership. */ }
           if(request.signal?.aborted)return;
           try {
-            const membership=await this.adapters[platform].run({op:'membership',profileDir:this.profileDir,signal:request.signal});
+            const membership=await this.adapterFor(platform).run({op:'membership',profileDir:this.profileDir,signal:request.signal});
             if(request.signal?.aborted)return;
             account.membership=typeof membership.name==='string'?membership:{name:'会员状态暂不可用'};
           } catch {if(!request.signal?.aborted)account.membership={name:'会员状态暂不可用'};}
@@ -491,7 +501,7 @@ class MultiPlatform {
           try {
             const result=await avatar;
             if(request.signal?.aborted)return;
-            const image=result.url ? (await this.adapters.kugou.run({op:'covers',urls:[result.url]})).images?.[0]?.image : result.image;
+            const image=result.url ? (await this.adapterFor('kugou').run({op:'covers',urls:[result.url]})).images?.[0]?.image : result.image;
             if(request.signal?.aborted)return;
             account.avatar=typeof image==='string' && /^data:image\/(jpeg|png|webp);base64,/.test(image)?image:'';
           } catch { /* Avatar failures must not invalidate a signed-in account. */ }

@@ -21,11 +21,16 @@ function audioUrl(data) {
   try {const url=new URL(value);return ['http:','https:'].includes(url.protocol)?url.href:'';} catch {return '';}
 }
 
-function liveCaller() {
+function prepareTransport() {
   process.env.platform = 'lite';
   require('axios').defaults.timeout = 18000;
   // Upstream diagnostics must never leak credentials onto our IPC/log streams.
   console.log = console.info = console.debug = console.warn = console.error = () => {};
+}
+
+function liveCaller() {
+  // Lyrics and LAN pairing also construct this transport outside the main bridge.
+  prepareTransport();
   const { createRequest } = require(path.join(VENDOR, 'util/request'));
   return (name, params) => {
     if (!ALLOWED.has(name)) throw new Error('不支持的接口');
@@ -654,14 +659,19 @@ class Adapter {
   }
 }
 
+function createManager(eager = process.env.MUSXI_EAGER_PROVIDERS === '1') {
+  // NetEase shares Axios defaults even when KuGou is never selected.
+  prepareTransport();
+  const {MultiPlatform} = require('./multi-platform.cjs');
+  const {platforms, createAdapter} = require('./music-providers.cjs');
+  if (eager) return new MultiPlatform(Object.fromEntries(platforms.map(id => [id, createAdapter(id)])));
+  return new MultiPlatform({}, createAdapter);
+}
+
 async function main() {
   const send = process.stdout.write.bind(process.stdout);
   let adapter;
-  try {
-    const {MultiPlatform} = require('./multi-platform.cjs');
-    const {platforms, createAdapter} = require('./music-providers.cjs');
-    adapter = new MultiPlatform(Object.fromEntries(platforms.map(platform => [platform, createAdapter(platform)])));
-  }
+  try { adapter = createManager(); }
   catch { send(JSON.stringify({ ok: false, error: '接口依赖未安装，请运行 setup-cloud.ps1' }) + '\n'); process.exitCode = 1; return; }
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   try { for await (const line of lines) {
@@ -672,5 +682,5 @@ async function main() {
     } catch (error) { send(JSON.stringify({ ok: false, error: error.message || '同步失败' }) + '\n'); }
   } } finally { await adapter.close(); }
 }
-module.exports = { Adapter, playlist, track, liveCaller };
+module.exports = { Adapter, playlist, track, liveCaller, createManager };
 if (require.main === module) main().catch(() => { process.exitCode = 1; });

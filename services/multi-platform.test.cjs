@@ -25,8 +25,80 @@ test('built-in provider IDs map to the intended adapters with independent instan
   assert.throws(()=>createAdapter('constructor'),/未知音乐平台/);
 });
 
-for(const op of ['search','sync'])test(op+' yields the bridge to the last selection and completes once',async t=>{
-  const {manager,adapters}=fixture();
+test('bridge prepares shared transport before first use and supports eager rollback',()=>{
+  // Keep console and Axios changes in a private process. CI has no staged KuGou vendor.
+  const {spawnSync}=require('node:child_process');
+  for (const eager of ['0','1']) {
+    const child=spawnSync(process.execPath,['-e',`
+      const bridge=require('./bridge.cjs');
+      bridge.liveCaller=()=>()=>{};
+      const manager=bridge.createManager();
+      console.warn('diagnostic');
+      console.log('diagnostic');
+      process.stdout.write(JSON.stringify([process.env.platform,require('axios').defaults.timeout,Object.keys(manager.adapters)]));
+      manager.close();
+    `],{cwd:__dirname,env:{...process.env,MUSXI_EAGER_PROVIDERS:eager},encoding:'utf8',timeout:15000,windowsHide:true});
+    assert.equal(child.status,0);
+    assert.equal(child.stderr,'');
+    assert.deepEqual(JSON.parse(child.stdout),['lite',18000,eager==='1'?platforms:[]]);
+  }
+});
+
+test('lazy startup skips unused providers and closes only live instances',async()=>{
+  const created=[],stopped=[];
+  const manager=new MultiPlatform({},id=>{
+    created.push(id);
+    return {run:async()=>({connected:false}),stop:()=>stopped.push(id)};
+  });
+  await manager.run({op:'startup',session:{platform:'multi',accounts:{netease:{cookie:'fixture'}}}});
+  await manager.startupJob.promise;
+  assert.deepEqual(created,['netease']);
+  await Promise.all([manager.call('qq',{op:'init'}),manager.call('qq',{op:'init'})]);
+  assert.throws(()=>manager.adapterFor('constructor'),/未知音乐平台/);
+  await manager.close();
+  await assert.rejects(manager.run({op:'covers'}),/接口已关闭/);
+  assert.deepEqual(created,['netease','qq']);
+  assert.deepEqual(stopped,created);
+});
+
+test('factory errors stay local, are sanitized and retry on the next request',async t=>{
+  const {adapters}=fixture();
+  let attempts=0;
+  const manager=new MultiPlatform({},id=>{
+    if(id==='kugou' && ++attempts<3)throw Error('internal details');
+    return adapters[id];
+  });
+  t.after(()=>manager.close());
+  await assert.rejects(manager.run({op:'covers'}),{message:'接口依赖未安装，请运行 setup-cloud.ps1'});
+  const search=()=>manager.run({op:'search',keywords:'sample',page:1});
+  const partial=await search();
+  assert.equal(partial.warnings.length,1);
+  assert.equal(partial.total,2);
+  assert.equal((await search()).total,3);
+  assert.equal(attempts,3);
+});
+
+test('lazy and eager providers return equivalent multi-account and playback results',async t=>{
+  async function replay(lazy) {
+    const {manager,adapters}=fixture(lazy);
+    t.after(()=>manager.close());
+    const results=[];
+    results.push(await manager.run({op:'init',session:{platform:'multi',accounts:{qq:{},netease:{}}}}));
+    results.push(await manager.run({op:'search',keywords:'sample',page:1}));
+    adapters.netease.run=async()=>{throw Error('unavailable');};
+    adapters.qq.run=async r=>({track:{id:r.id},url:'fixture'});
+    const audio=await manager.run({op:'audio',id:'netease:song',sources:[{id:'netease:song'},{id:'qq:song'}]});
+    assert.equal(audio.platform,'qq');
+    results.push(audio);
+    results.push(await manager.run({op:'logout',platform:'qq'}));
+    return results;
+  }
+  assert.deepEqual(await replay(true),await replay(false));
+});
+
+for(const [mode,op] of [['lazy','search'],['lazy','sync'],['eager','search'],['eager','sync']])
+test(mode+' '+op+' yields the bridge to the last selection and completes once',async t=>{
+  const {manager,adapters}=fixture(mode==='lazy');
   t.after(()=>manager.close());
   manager.accounts.kugou={connected:true};
   let release;
@@ -90,7 +162,12 @@ test('closing cancels outstanding library work and suppresses private errors',as
   assert.equal(job.data,undefined);
 });
 
-function fixture(){const calls=[];const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(r){calls.push([platform,r]);if(r.op==='init')return {connected:!!r.session,profile:{name:platform},session:r.session};if(r.op==='sync')return {playlists:[{id:platform==='kugou'?'1':platform+':1'}]};if(r.op==='search')return {tracks:[{id:platform+':song',name:platform,artist:'Artist',album:'Album'}],total:1,hasMore:false};if(r.op==='vip_auto')return {session:{cookie:{token:'private'}},outcome:'skipped'};return {status:'connected',profile:{name:platform},session:{platform}};}}]));return {calls,adapters,manager:new MultiPlatform(adapters)};}
+function fixture(lazy=false){
+  const calls=[];
+  const adapters=Object.fromEntries(['kugou','netease','qq'].map(platform=>[platform,{async run(r){calls.push([platform,r]);if(r.op==='init')return {connected:!!r.session,profile:{name:platform},session:r.session};if(r.op==='sync')return {playlists:[{id:platform==='kugou'?'1':platform+':1'}]};if(r.op==='search')return {tracks:[{id:platform+':song',name:platform,artist:'Artist',album:'Album'}],total:1,hasMore:false};if(r.op==='vip_auto')return {session:{cookie:{token:'private'}},outcome:'skipped'};return {status:'connected',profile:{name:platform},session:{platform}};}}]));
+  const manager=lazy?new MultiPlatform({},id=>adapters[id]):new MultiPlatform(adapters);
+  return {calls,adapters,manager};
+}
 
 test('external identities never resolve through a built-in adapter or account',async()=>{
   const {calls,manager}=fixture();
