@@ -29,6 +29,7 @@ try {
         $targets += 'local-music'
     }
     & $cmake[0] --build $BuildDir --config Release --target @targets
+    & "$PSScriptRoot/test-deployed-services.ps1" -Deployed (Join-Path $BuildDir 'src/cef/Release/services')
     $pattern = '^(' + ($tests -join '|') + ')$'
     $suite = & $ctest[0] --test-dir $BuildDir -C Release -R $pattern --show-only=json-v1 | ConvertFrom-Json
     foreach ($test in $tests) {

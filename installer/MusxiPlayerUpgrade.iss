@@ -47,6 +47,9 @@ Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recurse
 Source: "..\third_party\LICENSE-json.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\services\bridge.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\playlist-read.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\lan-pairing-server.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
+Source: "..\services\lan-pairing-crypto.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\kugou-audio.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\multi-platform.cjs"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "..\services\music-providers.cjs"; DestDir: "{app}\services"; Flags: ignoreversion

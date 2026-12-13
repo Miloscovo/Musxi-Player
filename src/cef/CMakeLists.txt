@@ -203,11 +203,18 @@ foreach(asset services runtime)
               "${CMAKE_SOURCE_DIR}/build/${asset}" "${CEF_TARGET_OUT_DIR}/${asset}")
   endif()
 endforeach()
-# Keep the library task protocol and extension helpers current after bulk staging.
+# Refresh first-party entry points and their helpers together. build/services
+# may still contain the sources from an earlier setup-cloud.ps1 run.
+set(musxi_service_sources
+  bridge.cjs music-providers.cjs multi-platform.cjs playlist-read.cjs
+  kugou-audio.cjs netease.cjs qq.cjs qq_bridge.py
+  lyrics.cjs lyrics-result.cjs krc.cjs
+  lan-pairing-server.cjs lan-pairing-crypto.cjs
+  extension_packages.py webwallgl_package.py)
+list(TRANSFORM musxi_service_sources PREPEND "${CMAKE_SOURCE_DIR}/services/")
 foreach(target cef_ui_assets cef_host)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CEF_TARGET_OUT_DIR}/services"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/services/extension_packages.py"
-      "${CMAKE_SOURCE_DIR}/services/webwallgl_package.py"
-      "${CMAKE_SOURCE_DIR}/services/multi-platform.cjs" "${CEF_TARGET_OUT_DIR}/services")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${musxi_service_sources} "${CEF_TARGET_OUT_DIR}/services"
+    VERBATIM)
 endforeach()

@@ -1,10 +1,10 @@
 # Musxi Player 架构决策与开发规范
 
-2026-12-12 确认。评估基线为 `6012365`。本页描述目标设计，测量和实现记录见 [Phase 0](architecture-baseline.md)、[Phase 1](architecture-phase1.md) 与 [Phase 2](architecture-phase2.md)。[实施路线与验收](architecture-roadmap.md) 区分已完成工作和后续计划。
+2026-12-12 确认。评估基线为 `6012365`。本页描述目标设计。[实施路线与验收](architecture-roadmap.md)汇总 Phase 0 至 Phase 8 的实现与测量记录。当前兼容项、运行时和回退说明见[收尾清单](architecture-phase8.md)。
 
 ## 结论与边界
 
-保留 Windows x64、React、TypeScript、Vite、CEF、C++、FFmpeg 和 WASAPI。主程序采用按业务领域划分的模块化单体，第三方扩展运行在隔离进程中。内置平台服务继续按需启动。Node.js 和 Python 的存量适配器在功能、时延、依赖体积和维护成本有对照结果后逐个评估，避免让新增核心业务依赖解释器。
+保留 Windows x64、React、TypeScript、Vite、CEF、C++、FFmpeg 和 WASAPI。主程序采用按业务领域划分的模块化单体，第三方扩展运行在隔离进程中。内置平台服务继续按需启动。[平台评估](architecture-phase7.md)后保留 Node.js 和 Python 的存量适配器，主服务按需创建平台实例。避免让新增核心业务依赖解释器。
 
 优先保证连续播放和切歌响应，同时降低修改成本，开放受控扩展。每次交付都能独立构建、验证、发布和回退。允许在收益明确的模块内重写实现，决策条件见[路线图](architecture-roadmap.md)。
 
