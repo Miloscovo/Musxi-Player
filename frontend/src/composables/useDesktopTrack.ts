@@ -2,39 +2,32 @@ import { useEffect, useState } from 'react';
 import { native } from '../native/client';
 import type { Lyrics } from '../native/library';
 import { lyricsSource, reuseLyrics } from './lyrics';
+import { useTrackMetadata } from './useTrackMetadata';
 
-interface Track { id: string; lyrics: Lyrics | null; title: string; cover: string; failed: boolean }
+interface Track { id: string; lyrics: Lyrics | null; failed: boolean }
 
-// Lyrics and title for the playing song. One request loop: fast while the Core
-// is still reading or translating, then slow so a match saved from the main
-// window also reaches the floating lyrics.
 export function useDesktopTrack(id: string, active = true) {
-  const [track, setTrack] = useState<Track>({ id: '', lyrics: null, title: '', cover: '', failed: false });
+  const now = useTrackMetadata(id, active);
+  const [track, setTrack] = useState<Track>({ id: '', lyrics: null, failed: false });
   useEffect(() => {
     if (!id || !active) return;
-    const controller = new AbortController(); const { signal } = controller;
-    const update = (change: (current: Track) => Partial<Track>) => setTrack(current => {
-      const base = current.id === id ? current : { id, lyrics: null, title: '', cover: '', failed: false };
-      const next = { ...base, ...change(base) };
-      return next.lyrics === base.lyrics && next.title === base.title && next.cover === base.cover && next.failed === base.failed ? base : next;
-    });
-    void native.library.getState(1, signal).then(library => {
-      if (!signal.aborted) update(() => ({ title: [library.now.name, library.now.artist].filter(Boolean).join(' · '), cover: library.now.cover }));
-    }, () => {});
-    const stop = native.observeChanges('lyrics', async (_, connected) => {
-      let delay = 4000;
+    return native.observeChanges('lyrics', async (signal, connected) => {
       try {
         const value = await native.library.lyrics(lyricsSource(id), id, signal);
-        if (signal.aborted || value.id !== id) return;
-        if (value.status === 'ready') update(current => ({ lyrics: reuseLyrics(current.lyrics, value), failed: false }));
-        delay = value.status === 'pending' ? 250 : value.translationPending ? 500 : 4000;
+        if (signal.aborted) return;
+        if (value.id !== id) return 500;
+        if (value.status === 'ready') setTrack(current => {
+          const lyrics = reuseLyrics(current.id === id ? current.lyrics : null, value);
+          return current.lyrics === lyrics && !current.failed ? current : { id, lyrics, failed: false };
+        });
+        const delay = value.status === 'pending' ? 250 : value.translationPending ? 500 : 4000;
+        return connected ? (delay < 4000 ? 1500 : 10000) : delay;
       } catch {
         if (signal.aborted) return;
-        update(current => ({ failed: !current.lyrics }));
+        setTrack(current => current.id === id && current.lyrics ? current : { id, lyrics: null, failed: true });
+        return 1500;
       }
-      return connected ? (delay < 4000 ? 1500 : 10000) : delay;
     });
-    return () => { controller.abort(); stop(); };
   }, [id, active]);
-  return track.id === id && id ? track : { id, lyrics: null, title: '', cover: '', failed: false };
+  return { lyrics: track.id === id ? track.lyrics : null, failed: track.id === id && track.failed, cover: now?.cover ?? '' };
 }

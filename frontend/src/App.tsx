@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useWindow } from './composables/useWindow';
 import CoverImage from './components/CoverImage';
 import { useCoverImage } from './composables/useCoverImage';
+import { matchingTrack } from './composables/useTrackMetadata';
 import { usePlayerState } from './composables/usePlayerState';
 import LibraryView from './views/LibraryView';
 import { useLibrary } from './composables/useLibrary';
@@ -33,11 +34,12 @@ export default function App() {
   const overlay = useFullscreenAppOverlay();
   const shortcuts = useShortcuts(overlay.state.enabled);
   const [showUpdates, setShowUpdates] = useState(0);
-  const currentTrack = library.state?.now;
+  const { state, error, loading, busy, connected, pause, resume, seek, setVolume } = usePlayerState();
+  const trackId = state?.opened ? state.trackId : '';
+  const currentTrack = matchingTrack(trackId, library.state);
   // Decode the current cover before the lyrics page mounts.
   useCoverImage(currentTrack?.cover || '');
   const { image: smallCover } = useCoverImage(currentTrack?.cover || '', 300);
-  const { state, error, loading, busy, connected, pause, resume, seek, setVolume } = usePlayerState();
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -93,6 +95,7 @@ export default function App() {
   const times = playbackTimes(!!state?.opened, state?.durationMs ?? 0, seekDraft ?? state?.positionMs ?? 0);
   const [showRemaining, setShowRemaining] = useState(false);
   const [hoverSeek, setHoverSeek] = useState<{ x: number; ms: number } | null>(null);
+  useLayoutEffect(() => { setSeekDraft(null); setHoverSeek(null); }, [trackId]);
   const hasState = !!state;
   const wheelPlayback = useRef(state); wheelPlayback.current = state;
   useEffect(() => {
@@ -175,7 +178,7 @@ export default function App() {
         onAnimationComplete={() => { if (transparentLyrics && lyricsOpen) setLyricsCovered(true); }}><LibraryView library={library} playback={state} onResume={() => void resume()} theme={shell.theme} appearance={shell.appearance} onAppearance={shell.setAppearance} transparency={shell.transparency} onTransparency={shell.setTransparency} updates={updates} showUpdates={showUpdates} shortcuts={shortcuts} overlay={overlay}
         wallpaper={wallpaper} wallpaperEnabled={shell.wallpaperEnabled} onWallpaperEnabled={shell.setWallpaperEnabled} playerTransparent={shell.playerTransparent} onPlayerTransparent={shell.setPlayerTransparent} liquidGlass={shell.liquidGlass} onLiquidGlass={shell.setLiquidGlass} dynamicWallpaper={dynamicWallpaper}/></motion.div>
       <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
-        {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" trackId={state?.opened ? state.trackId : ''} now={currentTrack} fallbackCover={smallCover} positionMs={state?.positionMs ?? 0}
+        {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" trackId={trackId} now={currentTrack} fallbackCover={smallCover} positionMs={state?.positionMs ?? 0}
           playing={!!state?.playing} canSeek={connected && !!state?.opened && !!state.durationMs} onSeek={positionMs => void seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
           bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} onPlayerCover={clipLyricsPlayer} />}
       </AnimatePresence>
@@ -218,10 +221,10 @@ export default function App() {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={lyricsOpen ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'}/></svg>
         </Button>
         <div className="track"><div className="playback-title"><h2 id="playback" title={currentTrack?.name}>{currentTrack?.name || '尚未选择歌曲'}</h2>
-          <PlaybackPlatform library={library} currentId={state?.opened ? state.trackId : ''}/></div>
+          <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''}/></div>
           <p>{currentTrack?.artist || status}</p></div>
       </div>
-      {state && <PlayerActions library={library} currentId={state.opened ? state.trackId : ''} onNotice={showActionNotice}>
+      {state && <PlayerActions library={library} currentId={currentTrack ? trackId : ''} onNotice={showActionNotice}>
         <PlayerControl variant="unstyled" aria-label="上一首" onClick={() => library.skip(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13"/><path d="M18.5 5.5v13L8 12z"/></svg></PlayerControl>
         <PlayerControl variant="unstyled" className="play-button" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!connected || !state.opened} onClick={() => wantsPlay ? pause() : resume()}>
           {wantsPlay ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="3.5" height="14" rx="1.2"/></svg> :

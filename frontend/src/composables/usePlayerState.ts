@@ -31,7 +31,14 @@ export function usePlayerState(enabled = true) {
       if (!r.active || !r.connected) return;
       r.commandController?.abort(); setBusy(true); setError('');
       const current = new AbortController(); r.commandController = current;
-      try { await action({ signal: current.signal }); if (r.active && !current.signal.aborted) await refresh(); }
+      try {
+        await action({ signal: current.signal });
+        if (!r.active || current.signal.aborted) return;
+        // A v1 poll started before the command cannot confirm its result.
+        ++r.epoch;
+        r.controller?.abort(); r.loading = false;
+        await refresh();
+      }
       catch (e) { if (r.active && !current.signal.aborted) setError(e instanceof Error ? e.message : '操作失败'); }
       finally { if (r.active && r.commandController === current) setBusy(false); }
     }
@@ -45,7 +52,7 @@ export function usePlayerState(enabled = true) {
     if (!enabled) return;
     const r = runtime.current; r.active = true; r.loading = false; r.connected = false; ++r.epoch;
     // Keep the rendered view while reconnecting so hiding preserves manual scroll position.
-    setLoading(false); setBusy(false);
+    setLoading(false); setBusy(false); setConnected(false);
     let retry: ReturnType<typeof setTimeout> | undefined; let unsubscribe: (() => void) | undefined;
     let poll: ReturnType<typeof setInterval> | undefined;
     function connect() {

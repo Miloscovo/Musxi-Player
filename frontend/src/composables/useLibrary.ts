@@ -88,7 +88,11 @@ export function useLibrary() {
       cancelRead(); changePage(1); r.tracks = new PlaylistPages();
     }
     return { refresh: () => refresh(), loadNextPage, discover: native.library.discover,
-      search: (query: string, p = 1, extensionId?: string) => run(signal => native.library.search(query, p, signal, extensionId)),
+      async search(query: string, p = 1, extensionId?: string): Promise<string | null> {
+        let id: string | null = null;
+        await run(async signal => { id = (await native.library.search(query, p, signal, extensionId)).id; });
+        return id;
+      },
       sourceCollections: (extensionId: string) => run(signal => native.library.sourceCollections(extensionId, signal)),
       open: (id: string, onFailure?: () => void) => run(signal => { resetPages(); return native.library.open(id, signal); }, onFailure),
       play: (source: 'search' | 'library' | 'queue' | 'local' | 'recent', id: string) => playback(signal => native.library.play(source, id, signal)),

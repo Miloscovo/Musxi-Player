@@ -1,52 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { isDemoMode } from '../demo/context';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import wallpaperIcon from '../assets/wallpaper-engine.png?inline';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { native } from '../native/client';
-import { wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions';
+import type { ExtensionCatalog } from '../composables/useExtensionCatalog';
+import { wallpaperExtensionId } from '../native/extensions';
 import LocalExtensionPackages from './LocalExtensionPackages';
 import { wallpaperDownloadFeedback } from './wallpaperDownload';
 
-export default function ExtensionsView({ wallpaper: wp, headerActions }: {
+export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }: {
+  catalog: ExtensionCatalog;
   wallpaper: DynamicWallpaperController;
   headerActions: HTMLDivElement | null;
 }) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState('');
   const [playbackOpen, setPlaybackOpen] = useState(false);
-  const latest = useRef(wp.extensionChange);
-  const lastChange = useRef(wp.extensionChange);
-  const [snapshot, setSnapshot] = useState(wp.extensionChange);
-  const [readError, setReadError] = useState(false), [attempt, setAttempt] = useState(0);
+  const { snapshot, readError, refresh } = catalog;
   const { downloading } = wp;
-  useEffect(() => {
-    function apply(value: ExtensionSnapshot) {
-      if (value.revision >= (latest.current?.revision ?? -1)) {
-        latest.current = value;
-        setSnapshot(value);
-      }
-    }
-    if (wp.extensionChange && lastChange.current !== wp.extensionChange) {
-      lastChange.current = wp.extensionChange;
-      apply(wp.extensionChange);
-    }
-    return native.observeChanges('extensions', async (signal, connected) => {
-      try {
-        const value = await native.extensions.list({ signal });
-        if (signal.aborted) return;
-        setReadError(false);
-        apply(value);
-        const wallpaper = latest.current?.extensions.find(entry => entry.id === wallpaperExtensionId);
-        if (downloading || wallpaper?.downloadProgress || wallpaper?.state === 'starting' || wallpaper?.state === 'stopping')
-          return connected ? 1500 : 500;
-        return connected ? 10000 : undefined;
-      } catch {
-        if (!signal.aborted) setReadError(true);
-        return 1500;
-      }
-    });
-  }, [wp.extensionChange, attempt, downloading]);
   const entry = snapshot?.extensions.find(item => item.id === wallpaperExtensionId);
   const official = entry?.source === 'official';
   const demo = isDemoMode();
@@ -149,8 +121,8 @@ export default function ExtensionsView({ wallpaper: wp, headerActions }: {
           </div>
         </div>}
       </div>
-      <LocalExtensionPackages headerActions={headerActions} />
+      <LocalExtensionPackages catalog={catalog} headerActions={headerActions} />
     </div>}
-    {readError && <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取扩展状态</Button>}
+    {readError && <Button variant="secondary" onClick={refresh}>重试读取扩展状态</Button>}
   </section>;
 }

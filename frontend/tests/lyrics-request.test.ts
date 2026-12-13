@@ -24,6 +24,23 @@ test('cancelled and mismatched responses never deliver lyrics', async () => {
   await assert.rejects(loadLyricsRequest(async () => ({ ...pending, id: 'qq:old', status: 'ready' }),
     pending.id, new AbortController().signal, async () => {}));
 });
+test('track changes tolerate transient wrong ids but bound retries and respect teardown', async () => {
+  let reads = 0;
+  const ready = { ...pending, status: 'ready' as const };
+  const old = { ...ready, id: 'qq:previous' };
+  const controller = new AbortController();
+  const value = await loadLyricsRequest(async () => ++reads <= 2 ? old : ready, pending.id,
+    controller.signal, async () => {});
+  assert.equal(value, ready);
+  reads = 0;
+  await assert.rejects(loadLyricsRequest(async () => { reads++; return old; }, pending.id,
+    controller.signal, async () => {}), /歌词响应不匹配/);
+  assert.equal(reads, 3);
+  reads = 0;
+  await assert.rejects(loadLyricsRequest(async () => { reads++; return old; }, pending.id,
+    controller.signal, async () => controller.abort()), { name: 'AbortError' });
+  assert.equal(reads, 1);
+});
 test('pending lyrics have a bounded total wait', async () => {
   let time = 0;
   await assert.rejects(loadLyricsRequest(async () => pending, pending.id, new AbortController().signal,

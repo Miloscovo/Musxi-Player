@@ -7,6 +7,7 @@ import { isDemoMode } from '../demo/context';
 import { native } from '../native/client';
 import { isMusicSource, type ExtensionPackage, type ExtensionSnapshot, type InstalledPackage,
   type MusicSourceEntry, type PackagePreview } from '../native/extensions';
+import type { ExtensionCatalog } from '../composables/useExtensionCatalog';
 import { prepareLocalExtension } from './localExtensionImport';
 
 const client = native.extensions.packages;
@@ -29,14 +30,17 @@ const musicStates = {
   running: '运行中', stopping: '正在停止', failed: '运行已暂停',
 };
 
-export default function LocalExtensionPackages({ headerActions }: { headerActions: HTMLDivElement | null }) {
+export default function LocalExtensionPackages({ headerActions, catalog }: {
+  headerActions: HTMLDivElement | null;
+  catalog: ExtensionCatalog;
+}) {
   const demo = isDemoMode();
   const [installed, setInstalled] = useState<InstalledPackage[] | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [keepData, setKeepData] = useState(true);
-  const [snapshot, setSnapshot] = useState<ExtensionSnapshot | null>(null);
+  const { snapshot, apply, refresh } = catalog;
   const scope = useRef<AbortController | null>(null);
   const working = useRef(true);
   const stagedTicket = useRef<string | null>(null);
@@ -63,22 +67,8 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
     };
   }, []);
 
-  const hasMusicSources = snapshot?.extensions.some(isMusicSource) ?? false;
-  useEffect(() => {
-    if (!hasMusicSources) return;
-    return native.observeChanges('extensions', async (signal, connected) => {
-      if (working.current) return 1500;
-      await refreshSources(signal);
-      return connected ? 10000 : 1500;
-    });
-  }, [hasMusicSources]);
-
   function applySnapshot(next: ExtensionSnapshot, signal: AbortSignal) {
-    if (!signal.aborted) setSnapshot(current => !current || next.revision >= current.revision ? next : current);
-  }
-
-  async function refreshSources(signal: AbortSignal) {
-    applySnapshot(await native.extensions.list({ signal }), signal);
+    if (!signal.aborted) apply(next);
   }
 
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
@@ -102,7 +92,6 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
   async function read(signal: AbortSignal) {
     const rows = await client.list({ signal });
     if (!signal.aborted) setInstalled(rows);
-    if (rows.length && !signal.aborted) await refreshSources(signal);
   }
 
   function prepare() {
@@ -138,11 +127,11 @@ export default function LocalExtensionPackages({ headerActions }: { headerAction
           : action.kind === 'rollback' ? await client.rollback(action.entry.id)
           : await client.remove(action.entry.id, keepData);
         if (!signal.aborted) setInstalled(rows);
-        if (!signal.aborted) await refreshSources(signal);
+        if (!signal.aborted) refresh();
       } catch (error) {
         if (action.kind === 'install') await client.cancel(action.preview.ticket).catch(() => {});
         // A reply can fail after the host commits a change. Recover the current list.
-        if (!signal.aborted) await read(signal).catch(() => {});
+        if (!signal.aborted) { refresh(); await read(signal).catch(() => {}); }
         throw error;
       }
     });

@@ -4,11 +4,14 @@ import type { Lyrics } from '../native/library.ts';
 export async function loadLyricsRequest(request: () => Promise<Lyrics>, id: string, signal: AbortSignal,
   wait: () => Promise<void>, now: () => number = Date.now, timeoutMs = 20000): Promise<Lyrics> {
   const deadline = now() + timeoutMs;
+  let mismatches = 0;
   while (!signal.aborted) {
     const value = await request();
     signal.throwIfAborted();
-    if (value.id !== id) throw new Error('歌词响应不匹配');
-    if (value.status === 'ready') return value;
+    // A track change can reach the player before the lyrics worker catches up.
+    if (value.id !== id) {
+      if (++mismatches > 2) throw new Error('歌词响应不匹配');
+    } else if (value.status === 'ready') return value;
     if (now() >= deadline) throw new Error('歌词请求超时');
     await wait();
   }

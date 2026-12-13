@@ -20,7 +20,7 @@ import { sampleCoverColor } from './composables/vinylColor';
 import { readLyricsDisplay, lyricsDisplayKey } from './composables/lyricsDisplay';
 import { readLyricsTranslation } from './composables/lyricsTranslation';
 import { native } from './native/client';
-import type { LibraryState } from './native/library';
+import { useTrackMetadata } from './composables/useTrackMetadata';
 import type { PlayerState } from './native/types';
 import './fullscreen-app-overlay.css';
 
@@ -140,22 +140,7 @@ function OverlayTrack({ player, connected, active }: {
   player: PlayerState | null; connected: boolean; active: boolean;
 }) {
   const id = player?.opened ? player.trackId : '';
-  const [track, setTrack] = useState<{ id: string; now: LibraryState['now'] } | null>(null);
-  useEffect(() => {
-    if (!id || !active) return;
-    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      try {
-        const library = await native.library.getState(1, controller.signal);
-        if (!controller.signal.aborted) setTrack(previous => previous?.id === id && previous.now.name === library.now.name && previous.now.artist === library.now.artist && previous.now.cover === library.now.cover
-          ? previous : { id, now: library.now });
-      } catch { /* Keep metadata while a request is retried. */ }
-      if (!controller.signal.aborted) timer = setTimeout(() => void load(), 4000);
-    };
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, active]);
-  const now = track?.id === id ? track.now : null;
+  const now = useTrackMetadata(id, active);
   const times = playbackTimes(!!player?.opened, player?.durationMs ?? 0, player?.positionMs ?? 0);
   return <div className="overlay-track-content">
     <OverlayTrackDetails name={now?.name || ''} artist={now?.artist || ''} cover={now?.cover || ''}

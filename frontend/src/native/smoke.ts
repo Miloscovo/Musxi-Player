@@ -60,6 +60,7 @@ export async function verifyOtherSongLoading(library: ReturnType<typeof useLibra
       rows: discoveryReady && kind === 'songs' ? discoveryRows : []}), search:async()=>{
     searchState={...original,busy:false,playlistId:'musxi:local',search:[],keywords:'',operation:{...original.operation,id:`search-${++searchId}`,kind:'search',status:'pending'}};
     state={...state!,busy:false};render();
+    return searchState.operation.id;
   }},theme:'light'}));
   const navigate=(label:string)=>Array.from(fixture.querySelectorAll<HTMLButtonElement>('.sidebar>button')).find(button=>button.textContent?.trim()===label)!.click();
   try {
@@ -127,10 +128,18 @@ export async function verifyOtherSongLoading(library: ReturnType<typeof useLibra
       throw new Error('Search skeleton exceeded one page');
     state={...state!,busy:false,keywords:'fixture search',search:[],searchMore:false,operation:{...state!.operation,status:'completed'}};render();
     await waitFor(()=>!fixture.querySelector('.track-skeleton') && !!fixture.querySelector('.empty-tracks'));
+    // Complete a fast search before the navigation animation has committed.
+    fixture.querySelector<HTMLFormElement>('.collection-search')!.requestSubmit();
+    state={...searchState!,keywords:'fixture search',searchPage:1,search:[original.tracks[0]],searchMore:false,
+      operation:{...searchState!.operation,status:'completed'}};render();
+    await waitFor(()=>!!fixture.querySelector('.song.track-row'),'Fast search lost its first page');
+    await new Promise(resolve=>setTimeout(resolve,220));
+    if(!fixture.querySelector('.song.track-row'))throw new Error('Navigation erased the completed search');
     for(const status of ['failed','cancelled'] as const) {
       fixture.querySelector<HTMLFormElement>('.collection-search')!.requestSubmit();
       await waitFor(()=>!!fixture.querySelector('.track-skeleton'));
-      state={...searchState!,operation:{...searchState!.operation,status}};render();
+      state={...searchState!,keywords:'fixture search',searchPage:1,search:[original.tracks[0]],
+        operation:{...searchState!.operation,status}};render();
       await waitFor(()=>!fixture.querySelector('.track-skeleton') && !!fixture.querySelector('.empty-tracks'));
     }
     root.render(createElement(QueuePanel,{library:{...library,state:null}}));
@@ -553,7 +562,7 @@ export async function verifyWebPage() {
     recentRemove: async id=>{actions.push(`recentRemove:${id}`);},
     recentClear: async ()=>{actions.push('recentClear');},
     loadNextPage: async () => false, refresh: async () => true,
-    search: async () => {}, sourceCollections: async () => {}, skip: async () => {}, login: async () => {}, logout: async () => {}, pairStart: async () => {}, pairStop: async () => {}, sync: async () => {}, cancel: async () => {},
+    search: async () => null, sourceCollections: async () => {}, skip: async () => {}, login: async () => {}, logout: async () => {}, pairStart: async () => {}, pairStop: async () => {}, sync: async () => {}, cancel: async () => {},
     play: async (source, id) => { actions.push(`play:${id}`, `play:${source}:${id}`); },
   };
   try {
@@ -619,6 +628,12 @@ export async function verifyWebPage() {
     if (songViewport.scrollTop !== 10000 || fixture.querySelector('.song.track-row')!.getAttribute('data-index') !== anchor
       || fixture.querySelector('.song.track-row')!.getBoundingClientRect().height !== rowHeight)
       throw new Error('Playlist completion moved the scroll anchor');
+    fixtureLibrary.state = { ...finished.state, keywords:'late background search',
+      tracks:finished.state.tracks.map((row, index) => index === 0 ? { ...row, name:'Edited before viewport' } : row) };
+    root.render(createElement(SmokeLibraryView, { library: fixtureLibrary, theme: 'light' }));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (songViewport.scrollTop !== 10000 || fixture.querySelector('.song.track-row')!.getAttribute('data-index') !== anchor)
+      throw new Error('A background search or playlist edit moved the visible playlist');
     const fixtureWidth = fixture.getBoundingClientRect().width;
     for (let step = 1; step <= 8; step++) {
       fixture.style.right = 'auto'; fixture.style.width = `${fixtureWidth - step * 3}px`;

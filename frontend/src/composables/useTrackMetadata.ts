@@ -1,0 +1,27 @@
+import { useEffect, useState } from 'react';
+import { native } from '../native/client.ts';
+import type { LibraryState } from '../native/library.ts';
+
+type Metadata = Pick<LibraryState, 'now' | 'queueCurrentId'>;
+
+// Older v1 hosts may omit queueCurrentId. An explicit empty id means no track.
+export function matchingTrack(id: string, library: Metadata | null) {
+  if (!id || !library || (library.queueCurrentId !== undefined && library.queueCurrentId !== id)) return;
+  return library.now;
+}
+
+export function useTrackMetadata(id: string, active: boolean) {
+  const [track, setTrack] = useState<{ id: string; now: Metadata['now'] } | null>(null);
+  useEffect(() => {
+    if (!active || !id) return;
+    return native.observeChanges('library', async (signal, connected) => {
+      const now = matchingTrack(id, await native.library.getState(1, signal));
+      if (signal.aborted) return;
+      if (!now) return 400;
+      setTrack(previous => previous?.id === id && previous.now.name === now.name &&
+        previous.now.artist === now.artist && previous.now.cover === now.cover ? previous : { id, now });
+      return connected ? 10000 : 4000;
+    });
+  }, [id, active]);
+  return track?.id === id ? track.now : undefined;
+}

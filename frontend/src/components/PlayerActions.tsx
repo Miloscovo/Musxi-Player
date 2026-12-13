@@ -30,10 +30,10 @@ export default function PlayerActions({ library, currentId, onNotice, children }
     fetched.current = { track: currentId, update };
     void library.menu(currentId);
   }, [currentId, external, local, update, state, library.pending, library.menu]);
-  const ready = state?.menu.id === currentId;
+  const ready = !!currentId && state?.menu.id === currentId;
   const currentPlatform=state?.now.platform || (currentId.startsWith('netease:')?'netease':currentId.startsWith('qq:')?'qq':'kugou');
   const providers=ready ? state.menu.providers : undefined;
-  const liked=!local && (providers?.some(provider=>provider.liked) || !!state?.now.liked);
+  const liked=!!currentId && !local && (providers?.some(provider=>provider.liked) || !!state?.now.liked);
   useEffect(()=>setFavoriteOpen(false),[currentId]);
   const unavailable = !currentId || library.pending || (!local && ((!external && !state?.connected) || state?.busy));
   const order = orders.find(item => item.id === state?.playbackOrder) || orders[0];

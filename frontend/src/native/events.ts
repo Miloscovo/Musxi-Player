@@ -55,7 +55,7 @@ export function observeChanges(host: CefTransport, domain: ChangeDomain,
     else if (delay !== undefined) timer = setTimeout(refresh, delay);
   }
   const stop = watchChanges(host, domain, online => { connected = online; void refresh(); });
-  return () => { controller.abort(); clearTimeout(timer); stop(); };
+  return Object.assign(() => { controller.abort(); clearTimeout(timer); stop(); }, { refresh });
 }
 
 function stream<T extends { revision?: number }>(host: CefTransport, command: string, params: object,

@@ -1,9 +1,10 @@
 import { AccountDialog, PlatformIcon } from '../components/AccountDialog';
 import { isBuiltinMusicPlatform, musicPlatformName, platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import { isDemoMode } from '../demo/context.ts';
-import { native } from '../native/client';
-import { isMusicSource, type MusicSourceEntry } from '../native/extensions';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCollectionRows } from '../composables/useCollectionRows';
+import { useSearchResults } from '../composables/useSearchResults';
+import { useExtensionCatalog } from '../composables/useExtensionCatalog';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { useLibrary } from '../composables/useLibrary';
@@ -42,12 +43,6 @@ const librarySections: { id: LibrarySection; label: string; icon: string }[] = [
   { id: 'local', label: '本地音乐', icon: 'M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z' },
 ];
 const trashIcon='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7';
-function appendUnique(previous: Track[], incoming?: Track[]) {
-  if (!incoming?.length) return previous;
-  const indices = new Map(previous.map((track,index) => [track.id,index])); const rows = [...previous];
-  for (const track of incoming) { const index=indices.get(track.id); if(index!==undefined)rows[index]=track;else {indices.set(track.id,rows.length);rows.push(track);} }
-  return rows;
-}
 export default function LibraryView({ library: lib, theme, appearance, onAppearance, transparency = 50, onTransparency, updates, showUpdates = 0, shortcuts,
   wallpaper,wallpaperEnabled,onWallpaperEnabled,playerTransparent,onPlayerTransparent,liquidGlass,onLiquidGlass,playback,onResume,overlay,dynamicWallpaper }: {
   library: ReturnType<typeof useLibrary>; theme: Theme; appearance?: Appearance; onAppearance?: (next: Appearance) => void;
@@ -62,22 +57,10 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   dynamicWallpaper:DynamicWallpaperController;
 }) {
   const { state, error, pending, page } = lib;
-  const playlistRows = state?.tracks || [];
-  const [searchRows, setSearchRows] = useState<Track[]>([]);
+  const search = useSearchResults(lib);
   const [view, setView] = useState<'library' | 'search' | 'settings' | 'recent' | 'extensions'>('library');
-  const [musicSources, setMusicSources] = useState<MusicSourceEntry[]>([]);
-  const [searchSource, setSearchSource] = useState('');
-  const submittedSource = useRef('');
-  useEffect(() => {
-    if (view !== 'search' && view !== 'library') return;
-    return native.observeChanges('extensions', async signal => {
-      const snapshot = await native.extensions.list({ signal });
-      if (signal.aborted) return;
-      const enabled = snapshot.extensions.filter(isMusicSource).filter(source => source.enabled);
-      setMusicSources(enabled);
-      setSearchSource(previous => enabled.some(source => source.id === previous) ? previous : '');
-    });
-  }, [view]);
+  const catalog = useExtensionCatalog(view, dynamicWallpaper);
+  const { musicSources, searchSource, setSearchSource } = catalog;
   const [extensionHeaderActions, setExtensionHeaderActions] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState(''); const [showTracks, setShowTracks] = useState(false);
   const [requestedPlaylist, setRequestedPlaylist] = useState('');
@@ -91,8 +74,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   const discoveryHome = view === 'search' && !showTracks;
   const guestPlatform = isBuiltinMusicPlatform(discoveryDetail?.platform) && !state?.accounts?.some(account =>
     account.platform === discoveryDetail.platform && account.connected) ? discoveryDetail.platform : undefined;
-  const [requestedSearch, setRequestedSearch] = useState('');
-  const searchOperationBefore = useRef('');
   const [skeletonPageRows, setSkeletonPageRows] = useState(8);
   const [librarySection, setLibrarySection] = useState<LibrarySection>('created');
   const [settingsSection, setSettingsSection] = useState<'appearance' | 'playback' | 'shortcuts' | 'lyrics' | 'updates'>('appearance');
@@ -118,7 +99,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   const songScroll = useRef<HTMLDivElement>(null);
   const songList = useRef<HTMLDivElement>(null);
   const [listOffset, setListOffset] = useState(0);
-  const previousPlaylist = useRef<string | undefined>(undefined); const previousKeywords = useRef<string | undefined>(undefined);
   const loadingMore = useRef(false); const [scrollbarVisible, setScrollbarVisible] = useState(false);
   const [account, setAccount] = useState(false); const [menuId, setMenuId] = useState('');
   const [accountPlatform, setAccountPlatform] = useState<MusicPlatform | null>(null);
@@ -132,24 +112,15 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   });
   const visiblePlaylists = state?.playlists.filter(list => librarySection === 'created' ? list.editable
     : librarySection === 'saved' ? !list.editable : false).sort((a,b)=>librarySection==='created' ? Number(!!b.favorite)-Number(!!a.favorite) : 0) ?? [];
-  const playlistFilter = playlistQuery.trim().toLocaleLowerCase();
-  const filteredPlaylistRows = useMemo(() => playlistFilter
-    ? playlistRows.filter(song => [song.name, song.artist, song.album || '']
-      .some(value => value.toLocaleLowerCase().includes(playlistFilter)))
-    : playlistRows, [playlistRows, playlistFilter]);
-  const searchSettled = state?.operation.kind === 'search' && state.operation.id !== searchOperationBefore.current
-    && ['completed','failed','cancelled'].includes(state.operation.status);
-  const searchPending = (!!requestedSearch && !searchSettled) || (state?.operation.kind === 'search' && state.operation.status === 'pending');
-  const onlinePlaylist = view === 'library' && showTracks && !isLocal && !discoveryDetail;
-  const waitingForPlaylist = onlinePlaylist && !!requestedPlaylist && state?.playlistId !== requestedPlaylist;
-  const playlistReadFailed = onlinePlaylist && (playlistOpenRejected || waitingForPlaylist || !!state?.playlistIncomplete);
+  const { rows, playlistFilter, waitingForPlaylist } = useCollectionRows({
+    state, view, showTracks, requestedPlaylist, playlistOpenRejected, playlistQuery, searchRows: search.rows,
+  });
+  const playlistReadFailed = !discoveryDetail && view === 'library' && showTracks && (playlistOpenRejected || waitingForPlaylist || !!state?.playlistIncomplete);
   const playlistTitle = waitingForPlaylist
     ? state?.playlists.find(list => list.id === requestedPlaylist)?.name || (requestedPlaylist === 'musxi:cloud-favorites' ? '云端收藏整合' : '歌单')
     : state?.playlistName;
-  const rows = discoveryDetail && state?.playlistId !== discoveryDetail.id ? [] : view === 'recent' ? (state?.recent || []).filter(song=>!playlistFilter || [song.name,song.artist,song.album || ''].some(value=>value.toLocaleLowerCase().includes(playlistFilter))) : view === 'search' ? (requestedSearch && searchPending && state?.keywords !== requestedSearch ? [] : searchRows) :
-    waitingForPlaylist || (requestedPlaylist && busy && !error && state?.playlistId !== requestedPlaylist) ? [] : isLocal && state?.playlistId !== 'musxi:local' && !state?.playlistId.startsWith('local-folder:') ? [] : filteredPlaylistRows;
-  const songsLoading = view !== 'recent' && !error && (!state || (view === 'library' && (busy || state.playlistLoading)) || (view === 'search' && searchPending));
-  const showPlaylistError = playlistReadFailed && (waitingForPlaylist || !state?.trackCount);
+  const songsLoading = view !== 'recent' && !error && (!state || (view === 'library' && (busy || state.playlistLoading)) || (view === 'search' && search.pending));
+  const showPlaylistError = playlistReadFailed && (playlistOpenRejected || waitingForPlaylist || !state?.trackCount);
   const filteringTracks = (view === 'library' || view === 'recent') && !!playlistFilter;
   const searchingMoreTracks = view === 'library' && !!state && page * 50 < state.trackCount && !error;
   const emptyTracksLabel = showPlaylistError ? '歌单加载失败' : filteringTracks
@@ -159,7 +130,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   useEffect(() => {
     if (state) rememberTrackLoadingCount(localStorage, state, pending, error);
   }, [state, pending, error]);
-  useEffect(() => { if (searchSettled || error) setRequestedSearch(''); }, [searchSettled, error]);
   const starting = !!state && !state.connected && !state.accounts?.length &&
     (state.status === '登录后，把收藏带到这里。' || state.status === '正在连接本机接口…');
   const playlistsLoading = !error && (!state || !state.playlists.length &&
@@ -173,7 +143,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     ? <div ref={pageScroll} className={`page-scroll${scrollbarVisible ? ' scrollbar-visible' : ''}`}>{children}</div>
     : children;
   const navigationKey = JSON.stringify([view, view === 'settings' ? settingsSection :
-    view === 'library' ? [librarySection, showTracks, showTracks ? state?.playlistId : ''] : view === 'search' ? showTracks : '']);
+    view === 'library' ? [librarySection, showTracks, showTracks ? requestedPlaylist : ''] : view === 'search' ? showTracks : '']);
   const [navigationRevision, setNavigationRevision] = useState(0);
   const previousNavigation = useRef(navigationKey);
   const transition = useRef<ReturnType<typeof animate> | null>(null);
@@ -243,16 +213,6 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     observer.observe(element);
     return () => observer.disconnect();
   }, [virtualSongs]);
-  useLayoutEffect(() => {
-    const changed = state?.playlistId !== previousPlaylist.current;
-    previousPlaylist.current = state?.playlistId;
-    if (changed) setPlaylistQuery('');
-  }, [state?.playlistId]);
-  useLayoutEffect(() => {
-    const changed = state?.keywords !== previousKeywords.current;
-    previousKeywords.current = state?.keywords;
-    setSearchRows(previous => appendUnique(changed ? [] : previous, state?.search));
-  }, [state?.keywords, state?.search]);
   function resetScroll() { if (content.current) content.current.scrollTop = 0; if (pageScroll.current) pageScroll.current.scrollTop = 0; if (songScroll.current) songScroll.current.scrollTop = 0; setScrollbarVisible(false); }
   useEffect(() => {
     function updateScrollbarVisibility(event: PointerEvent) {
@@ -265,16 +225,16 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     window.addEventListener('pointermove', updateScrollbarVisibility, { passive: true });
     return () => window.removeEventListener('pointermove', updateScrollbarVisibility);
   }, []);
-  useLayoutEffect(resetScroll, [view, state?.playlistId, state?.keywords]);
+  useLayoutEffect(resetScroll, [view, showTracks, view === 'library' && showTracks ? requestedPlaylist : '']);
   async function loadMore() {
     if (loadingMore.current || busy || !state || !content.current?.querySelector('.track-table')) return;
-    if (waitingForPlaylist || (discoveryDetail && state.playlistId !== discoveryDetail.id)) return;
+    if (waitingForPlaylist || (playlistOpenRejected && view === 'library')) return;
     if (view === 'library' && showTracks && page * 50 < state.trackCount) {
       loadingMore.current = true;
       try { await lib.loadNextPage(); } finally { loadingMore.current = false; }
-    } else if (view === 'search' && state.searchMore && state.keywords) {
+    } else if (view === 'search' && showTracks && !search.pending) {
       loadingMore.current = true;
-      try { await lib.search(state.keywords, state.searchPage + 1, submittedSource.current); } finally { loadingMore.current = false; }
+      try { await search.loadMore(); } finally { loadingMore.current = false; }
     }
   }
   function checkLoadMore() {
@@ -285,7 +245,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     const element = songScroll.current;
     if (element && element.scrollHeight - element.scrollTop - element.clientHeight <= 140) void loadMore();
   }
-  useEffect(checkLoadMore, [rows.length, playlistRows.length, busy, playlistFilter, view, showTracks, isLocal]);
+  useEffect(checkLoadMore, [rows.length, state?.tracks.length, busy, search.pending, playlistFilter, view, showTracks, isLocal]);
   async function open(id: string) {
     const request = ++navigationRequest.current;
     transition.current?.cancel();
@@ -302,23 +262,21 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
     void lib.login(platform);
   }
   function clearDiscoverySearch() {
-    resetScroll(); setQuery(''); setRequestedSearch(''); setRequestedPlaylist(''); setShowTracks(false); setDiscoveryPlaylist(null);
+    resetScroll(); setQuery(''); search.clear(); setRequestedPlaylist(''); setShowTracks(false); setDiscoveryPlaylist(null);
   }
   async function openDiscovery(list: Track) {
     const request = ++navigationRequest.current;
     transition.current?.cancel();
-    resetScroll(); setPlaylistQuery(''); setRequestedPlaylist(list.id);
+    resetScroll(); setPlaylistQuery(''); setRequestedPlaylist(list.id); setPlaylistOpenRejected(false);
     setDiscoveryPlaylist(list); setView('library'); setShowTracks(true);
     await lib.open(list.id);
     if (request === navigationRequest.current) resetScroll();
   }
   async function searchSongs() {
     resetScroll();
-    if (!query.trim() || view === 'recent' || (view === 'library' && showTracks)) return;
-    searchOperationBefore.current = state?.operation.id || '';
-    setRequestedSearch(query.trim());
-    submittedSource.current = searchSource;
-    navigate(() => { setSearchRows([]); setView('search'); setShowTracks(true); }); await lib.search(query, 1, searchSource);
+    if (!query.trim() || view !== 'search' || busy || search.pending) return;
+    navigate(() => { setView('search'); setShowTracks(true); });
+    await search.submit(query, searchSource);
   }
   async function menu(id: string) { setMenuId(id); await lib.menu(id); }
 
@@ -368,14 +326,14 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
           }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L19 12z"/></svg><span>播放</span>
         </Button>}
-        {isLocal && showTracks && <Button variant="ghost" className="playlist-play-button" disabled={busy} aria-live="polite" onClick={() => { if(state) { setRescanning(true); void lib.rescanLocal(state.playlistId); } }}>{rescanning && busy ? '扫描中…' : '重新扫描'}</Button>}
+        {isLocal && showTracks && <Button variant="ghost" className="playlist-play-button" disabled={busy || waitingForPlaylist || playlistOpenRejected} aria-live="polite" onClick={() => { if(state) { setRescanning(true); void lib.rescanLocal(state.playlistId); } }}>{rescanning && busy ? '扫描中…' : '重新扫描'}</Button>}
         {(view === 'recent' || view === 'search' || showTracks) && <form className="collection-search" onSubmit={event => { event.preventDefault(); void searchSongs(); }}>
           {view === 'search' && musicSources.length > 0 && <select aria-label="搜索音源" value={searchSource}
             onChange={event => setSearchSource(event.currentTarget.value)}>
             <option value="">内置音源</option>
             {musicSources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
           </select>}
-          <Button variant="unstyled" type="submit" disabled={busy || !(view !== 'search' ? playlistQuery : query).trim()} aria-label="搜索"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" fill="none" stroke="currentColor" strokeWidth="2"/><path d="m16 16 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></Button>
+          <Button variant="unstyled" type="submit" disabled={busy || (view === 'search' && search.pending) || !(view !== 'search' ? playlistQuery : query).trim()} aria-label="搜索"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" fill="none" stroke="currentColor" strokeWidth="2"/><path d="m16 16 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></Button>
           <input value={view !== 'search' ? playlistQuery : query} onChange={event => {
             if (view !== 'search') { resetScroll(); setPlaylistQuery(event.currentTarget.value); }
             else if (!event.currentTarget.value) clearDiscoverySearch();
@@ -452,7 +410,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
           </DialogContent>
         </Dialog>
       </div>}
-      {view === 'extensions' ? <ExtensionsView wallpaper={dynamicWallpaper} headerActions={extensionHeaderActions}/> : view === 'settings' ? settingsSection === 'updates' && updates ? <UpdateSettings updates={updates}/> : settingsSection === 'shortcuts' ? <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled}/> : settingsSection === 'lyrics' ? <><LyricsSettings coverUrl={state?.now?.cover}/><FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={() => navigate(() => { resetScroll(); jumpToFullscreenAppShortcuts.current = true; setSettingsSection('shortcuts'); })}/></> : settingsSection === 'playback' ? <PlaybackSettings/> : <AppearanceSettings appearance={appearance ?? { mode: theme === 'dark' || theme === 'glass' ? 'dark' : 'light', transparent: theme === 'glass' || theme === 'glass-light', tone: 'green' }} onAppearance={onAppearance ?? (() => {})} transparency={transparency} onTransparency={onTransparency ?? (() => {})}
+      {view === 'extensions' ? <ExtensionsView catalog={catalog} wallpaper={dynamicWallpaper} headerActions={extensionHeaderActions}/> : view === 'settings' ? settingsSection === 'updates' && updates ? <UpdateSettings updates={updates}/> : settingsSection === 'shortcuts' ? <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled}/> : settingsSection === 'lyrics' ? <><LyricsSettings coverUrl={state?.now?.cover}/><FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={() => navigate(() => { resetScroll(); jumpToFullscreenAppShortcuts.current = true; setSettingsSection('shortcuts'); })}/></> : settingsSection === 'playback' ? <PlaybackSettings/> : <AppearanceSettings appearance={appearance ?? { mode: theme === 'dark' || theme === 'glass' ? 'dark' : 'light', transparent: theme === 'glass' || theme === 'glass-light', tone: 'green' }} onAppearance={onAppearance ?? (() => {})} transparency={transparency} onTransparency={onTransparency ?? (() => {})}
         wallpaper={wallpaper} wallpaperEnabled={wallpaperEnabled} onWallpaperEnabled={onWallpaperEnabled} playerTransparent={playerTransparent} onPlayerTransparent={onPlayerTransparent} liquidGlass={liquidGlass} onLiquidGlass={onLiquidGlass}
         dynamicWallpaperEnabled={dynamicWallpaper.settings.enabled} onDynamicWallpaper={() => navigate(() => {resetScroll();setView('extensions');setShowTracks(false);dynamicWallpaper.setManager(dynamicWallpaper.settings.enabled);})}/> : view === 'library' && !showTracks ? <>
         {!isLocal && <>
