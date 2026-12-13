@@ -155,7 +155,12 @@ void clearCloudAudioJob() {
     cloudAudioGeneration=-1;
     if(applicationWindow)KillTimer(applicationWindow,PlaybackTick);
 }
+std::uint64_t preparationSessionRevision=0;
+bool changesPlaybackSession(const std::string& op) {
+    return op=="init" || op=="startup" || op=="logout" || op=="import_sessions";
+}
 void cloudConnectionLost() {
+    ++preparationSessionRevision;
     cloudTrackRevision.reset();
     libraryJob.reset();cloudBridge.stop();clearCloudAudioJob();cloudAudioJobsSupported=false;
     cloudInitialized=false;accountState.setConnected(false);startupPending=playlistsRefreshing=false;
@@ -408,11 +413,15 @@ musxi::PlayerService& playerService() {
     });
     return service;
 }
+void cancelLocalPreparation();
 #include "local_music.inc"
 #include "playback_history.inc"
 #include "lyrics.inc"
 #include "lyrics_match.inc"
 #include "gapless.inc"
+void cancelLocalPreparation() {
+    if(gapless.token && !gapless.remote)cancelGapless();
+}
 void advancePlayback() {
     if(gaplessFallback())return;
     if(playbackOrder=="repeat-one" && opened && !cloudQueue.empty()) {
@@ -568,7 +577,8 @@ void cloudRequest(Json request) {
     if(requestOp=="init" || requestOp=="startup" || requestOp=="logout" || requestOp=="sync" || requestOp=="song_update" || requestOp=="import_sessions") {
         playlistIncomplete=playlistLoading || playlistIncomplete;playlistLoading=false;playlistLoadToken.clear();
     }
-    if(requestOp=="audio" || requestOp=="audio_start" || requestOp=="init" || requestOp=="startup" || requestOp=="logout" || requestOp=="import_sessions")cancelGapless();
+    if(changesPlaybackSession(requestOp))++preparationSessionRevision;
+    if(requestOp=="audio" || requestOp=="audio_start" || changesPlaybackSession(requestOp))cancelGapless();
     if(requestOp=="audio_start") {cloudAudioGeneration=cloudGeneration;cloudAudioPollAt=0;}
     if(libraryJob.supports(requestOp))libraryJob.prepare(request);
     if(cloudRequestOverride) {

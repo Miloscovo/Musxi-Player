@@ -1,6 +1,7 @@
 #pragma once
 #include "../../third_party/json.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <utility>
@@ -11,6 +12,7 @@ class PlaybackQueue {
     using Json = nlohmann::json;
     Json rows_ = Json::array();
     int cursor_ = -1;
+    std::uint64_t revision_ = 0;
 
     void eraseAt(int index) {
         rows_.erase(rows_.begin()+index);
@@ -20,9 +22,17 @@ class PlaybackQueue {
 public:
     const Json& rows() const { return rows_; }
     const int& cursor() const { return cursor_; }
-    void replace(Json rows) { rows_=std::move(rows); }
+    std::uint64_t revision() const { return revision_; }
+    void replace(Json rows) {
+        if(rows_==rows)return;
+        rows_=std::move(rows);
+        ++revision_;
+    }
     void select(int index) { cursor_=index; }
-    void clear() { rows_.clear();cursor_=-1; }
+    void clear() {
+        if(!rows_.empty())++revision_;
+        rows_.clear();cursor_=-1;
+    }
 
     int find(const std::string& id) const {
         for(int i=0;i<static_cast<int>(rows_.size());++i)
@@ -30,19 +40,25 @@ public:
         return -1;
     }
     void enqueue(const Json& row) {
-        if(find(row.value("id",""))<0)rows_.push_back(row);
+        if(find(row.value("id",""))>=0)return;
+        rows_.push_back(row);
+        ++revision_;
     }
     template<class Rows>
     void appendPlaylist(const Rows& tracks) {
         std::set<std::string> ids;
         for(const auto& row:rows_)ids.insert(row.value("id",""));
         for(size_t i=0;i<tracks.size();++i)
-            if(ids.insert(tracks[i].value("id","")).second)rows_.push_back(tracks[i]);
+            if(ids.insert(tracks[i].value("id","")).second) {
+                rows_.push_back(tracks[i]);
+                ++revision_;
+            }
     }
     bool remove(const std::string& id) {
         const auto index=find(id);
         if(index<0)return false;
         eraseAt(index);
+        ++revision_;
         return true;
     }
     bool insertNext(Json row,const std::string& playingId) {
@@ -50,8 +66,10 @@ public:
         const int index=find(id);
         if(index>=0) {
             if(id==playingId)return false;
+            if(index==cursor_+1 && rows_[index]==row)return true;
             eraseAt(index);
         }
+        ++revision_;
         rows_.insert(rows_.begin()+std::clamp(cursor_+1,0,static_cast<int>(rows_.size())),std::move(row));
         return true;
     }
@@ -63,17 +81,23 @@ public:
             if(index++<=cursor_ && remove)++removedBefore;
             return remove;
         }),rows_.end());
+        if(index!=static_cast<int>(rows_.size()))++revision_;
         cursor_-=removedBefore;
     }
     void replaceTrack(const std::string& id,const Json& track) {
-        for(auto& row:rows_)if(row.value("id","")==id)row=track;
+        for(auto& row:rows_)if(row.value("id","")==id && row!=track) {
+            row=track;
+            ++revision_;
+        }
     }
     void resolve(const std::string& requestedId,const Json& track) {
         replaceTrack(requestedId,track);
+        const auto previousSize=rows_.size();
         std::set<std::string> ids;
         rows_.erase(std::remove_if(rows_.begin(),rows_.end(),[&](const Json& row){
             return !ids.insert(row.value("id","")).second;
         }),rows_.end());
+        if(rows_.size()!=previousSize)++revision_;
     }
 };
 

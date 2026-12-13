@@ -2,7 +2,10 @@
 struct GaplessPreparation {
     std::uint64_t token=0,sourceGeneration=0;
     int generation=0;
-    std::string currentId,requestedId,fingerprint;
+    std::uint64_t queueRevision=0,sessionRevision=0;
+    int cursor=-1;
+    bool exclusive=false;
+    std::string currentId,requestedId,order,quality,device;
     Json track=nullptr,data=nullptr;
     std::wstring path;
     bool remote=false,started=false,prepared=false,failed=false;
@@ -24,11 +27,6 @@ void collectStoppedPreparations() {
     collectAudioCaches();
 }
 
-std::string gaplessFingerprint() {
-    auto ids=Json::array();for(const auto& row:cloudQueue)ids.push_back(row.value("id",""));
-    return Json{{"queue",ids},{"order",playbackOrder},{"quality",defaultAudioQuality},
-        {"device",preferredOutputDevice}}.dump();
-}
 void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     if(!cloudTempPath.empty() && cloudTempPath!=next.path)retiredAudioCaches.push_back(cloudTempPath);
     const bool local=next.track.value("id","").rfind("local:",0)==0;
@@ -50,7 +48,9 @@ void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     cloudStatus=(libraryPlayPaused?L"已暂停 · ":L"正在播放 · ")+cloudNowTitle;
 }
 void gaplessAdopt() {
-    if(!gapless.token || !gapless.prepared || audioBackend().snapshot().transitionToken!=gapless.token)return;
+    if(!gapless.token || !gapless.prepared)return;
+    const auto audio=audioBackend().snapshot();
+    if(audio.transitionToken!=gapless.token || audio.generation!=gapless.sourceGeneration)return;
     const auto next=gapless;gapless={};gaplessApply(next);
 }
 void cancelGapless() {
@@ -66,8 +66,11 @@ void cancelGapless() {
     gapless={};
 }
 bool gaplessValid(const musxi::AudioState& audio) {
-    return gapless.generation==cloudGeneration && gapless.sourceGeneration==audio.generation &&
-        gapless.currentId==audioTrackId && gapless.fingerprint==gaplessFingerprint();
+    return gapless.token && gapless.generation==cloudGeneration && gapless.sourceGeneration==audio.generation &&
+        gapless.currentId==audioTrackId && gapless.queueRevision==playbackQueue.revision() &&
+        gapless.cursor==cloudCurrent && gapless.order==playbackOrder && gapless.quality==defaultAudioQuality &&
+        gapless.device==preferredOutputDevice && gapless.exclusive==playbackExclusive &&
+        (!gapless.remote || gapless.sessionRevision==preparationSessionRevision);
 }
 void gaplessPrepareOutput() {
     if(gapless.path.empty() || gapless.prepared || gapless.failed)return;
@@ -89,6 +92,7 @@ void gaplessTick() {
     if(applicationClosing || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
        !libraryNextPlay.is_null() || cloudAudioInFlight() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
        !currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=audioTrackId)return;
+    if(cloudBusy() && changesPlaybackSession(cloudOperation))return;
     if(!cloudTempPath.empty()) {
         // A cache can become inaccessible while the current decoder still has
         // it open. Defer speculative preloading, preserving current playback.
@@ -103,7 +107,11 @@ void gaplessTick() {
         if(index<0)return;next=cloudQueue[index];
     }
     gapless.token=++gaplessSequence;gapless.sourceGeneration=audio.generation;gapless.generation=cloudGeneration;
-    gapless.currentId=audioTrackId;gapless.track=next;gapless.requestedId=next.value("id","");gapless.fingerprint=gaplessFingerprint();
+    gapless.currentId=audioTrackId;gapless.track=next;gapless.requestedId=next.value("id","");
+    gapless.queueRevision=playbackQueue.revision();gapless.cursor=cloudCurrent;
+    gapless.order=playbackOrder;gapless.quality=defaultAudioQuality;
+    gapless.device=preferredOutputDevice;gapless.exclusive=playbackExclusive;
+    gapless.sessionRevision=preparationSessionRevision;
     if(next.value("id","").rfind("local:",0)==0) {
         if(const auto* found=findLocalTrack(gapless.requestedId))gapless.path=fs::u8path(found->value("path","")).wstring();
         else gapless.failed=true;
@@ -157,15 +165,21 @@ void gaplessCloudTick() {
 }
 bool gaplessFallback() {
     if(!gapless.token || !gaplessValid(audioBackend().snapshot()))return false;
-    const auto next=gapless;cancelGapless();
+    const auto next=gapless;
+    cancelGapless();
+    // Cancellation may have observed the output crossing the boundary.
+    if(cloudGeneration!=next.generation)return true;
     if(playbackOrder=="repeat-one")return false;
     if(!next.path.empty() && next.data.is_object()) {
         // Keep the claimed file alive while the normal load path takes ownership.
         retiredAudioCaches.erase(std::remove(retiredAudioCaches.begin(),retiredAudioCaches.end(),next.path),retiredAudioCaches.end());
         if(!closeAudio())return true;
         const auto loaded=loadAndPlayAudio(next.path,next.track.value("id",""));
-        gaplessApply(next,true);
-        if(!loaded && !scheduleFailedTrackSkip(next.requestedId,0))notice(L"音频播放失败，请重试");
+        if(loaded)gaplessApply(next,true);
+        else {
+            if(next.remote)retiredAudioCaches.push_back(next.path);
+            if(!scheduleFailedTrackSkip(next.requestedId,0))notice(L"音频播放失败，请重试");
+        }
         return true;
     }
     if(playbackOrder=="repeat-one")return false;
