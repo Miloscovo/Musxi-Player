@@ -59,7 +59,14 @@ export interface ExtensionSnapshot { revision: number; extensions: ExtensionEntr
 export interface ExtensionPackage {
   id: string; name: string; version: string; source: 'verified' | 'unverified'; publisher?: string; permissions: string[];
 }
-export interface InstalledPackage { package: ExtensionPackage; previous: string | null }
+export const pageFeatures = ['ui.menu', 'ui.toolbar', 'playback.events'] as const;
+export type PageFeature = typeof pageFeatures[number];
+export interface ExtensionPage {
+  access?: { identity: string; features: PageFeature[] };
+  filter: boolean;
+  rows: { title: string; detail: string }[];
+}
+export interface InstalledPackage { package: ExtensionPackage; previous: string | null; page?: ExtensionPage }
 export interface PackagePreview {
   package: ExtensionPackage; ticket: string; current: string | null; downgrade: boolean; addedPermissions: string[];
 }
@@ -104,14 +111,42 @@ function isPackage(value: unknown): value is ExtensionPackage {
   return isRecord(value) && isText(value.id) && isText(value.name) && isText(value.version) && isPermissions(value.permissions)
     && (value.source === 'verified' && isText(value.publisher) || value.source === 'unverified' && value.publisher === undefined);
 }
-function isInstalledPackage(value: unknown): value is InstalledPackage {
+function negotiatePage(value: unknown, identity: unknown, permissions: string[]): ExtensionPage | undefined {
+  if (!isRecord(value) || value.version !== 1 || Object.keys(value).length !== 4) return;
+  const { required, optional, rows } = value;
+  const capabilities = (items: unknown): items is string[] => Array.isArray(items) && items.length <= 8 &&
+    items.every(item => typeof item === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(item));
+  if (!capabilities(required) || !capabilities(optional) || !required.includes('list') ||
+      required.some(name => name !== 'list' && name !== 'filter')) return;
+  const all = [...required, ...optional];
+  if (new Set(all).size !== all.length || !Array.isArray(rows) || !rows.length || rows.length > 24) return;
+  const label = (text: unknown, limit: number): text is string => isText(text) &&
+    [...text].length <= limit && !/[\p{C}\p{Zl}\p{Zp}]/u.test(text);
+  const result: ExtensionPage = { filter: all.includes('filter'), rows: [] };
+  // Interactive features are optional in v1. Missing host identity leaves a static page.
+  if (typeof identity === 'string' && /^[a-f0-9]{64}$/.test(identity)) {
+    const features = pageFeatures.filter(name => optional.includes(name) && permissions.includes(name)
+      && (name !== 'ui.menu' || result.filter));
+    if (features.length) result.access = { identity, features };
+  }
+  for (const row of rows) {
+    if (!isRecord(row) || Object.keys(row).length !== 2 || !label(row.title, 64) || !label(row.detail, 160)) return;
+    result.rows.push({ title: row.title, detail: row.detail });
+  }
+  return result;
+}
+
+function isInstalledPackage(value: unknown): value is Omit<InstalledPackage, 'page'> & { page?: unknown; pageIdentity?: unknown } {
   return isRecord(value) && isPackage(value.package) && (value.previous === null || isText(value.previous));
 }
 function parseInstalledPackages(value: unknown): InstalledPackage[] {
   if (!Array.isArray(value) || value.length > 128 || !value.every(isInstalledPackage)
     || new Set(value.map(item => item.package.id)).size !== value.length)
     throw invalidPackageReply();
-  return value;
+  return value.map(({ package: item, previous, page, pageIdentity }) => {
+    const negotiated = item.permissions.includes('ui.page') && negotiatePage(page, pageIdentity, item.permissions);
+    return negotiated ? { package: item, previous, page: negotiated } : { package: item, previous };
+  });
 }
 function isPackagePreview(value: unknown): value is PackagePreview {
   if (!isRecord(value) || !isPackage(value.package)) return false;

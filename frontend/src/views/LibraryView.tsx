@@ -19,6 +19,7 @@ import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } 
 import { SidebarProvider, Sidebar, SidebarRail } from '../components/ui/sidebar';
 import { Tooltip, TooltipTrigger, TooltipProvider, TooltipContent } from '../components/ui/tooltip';
 import LibraryPlaylistGrid from './LibraryPlaylistGrid';
+import { PageSession, PageToolbar } from './PageSession';
 import LibraryTrackRow from './LibraryTrackRow';
 import DiscoveryView, { discoveryPlatforms } from './DiscoveryView';
 
@@ -304,7 +305,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
       <Button variant="unstyled" className={`settings-nav${view === 'settings' ? ' selected' : ''}`} aria-label="设置" onClick={() => navigate(() => { resetScroll(); setView('settings'); setShowTracks(false); })}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.73v.5a2 2 0 0 1-1 1.73l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.73v-.5a2 2 0 0 1 1-1.73l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> 设置</Button>
     </aside>;
-  return <SidebarProvider asChild><section className="library-shell" data-theme={theme}>
+  return <PageSession playback={playback}><SidebarProvider asChild><section className="library-shell" data-theme={theme}>
     <Sidebar asChild>{sidebar}</Sidebar>
     <SidebarRail/>
     <div ref={content} className={`library-content${fixedPageHeader ? ' fixed-page-header' : ''}${scrollbarVisible ? ' scrollbar-visible' : ''}`} onScroll={checkLoadMore}>
@@ -316,6 +317,7 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
         <h1 tabIndex={view === 'extensions' ? -1 : undefined}
           className={view === 'recent' ? 'recent-title' : view === 'search' ? 'discovery-title' : view === 'settings' ? 'settings-title' : view === 'extensions' ? 'extensions-title' : ''}>{view === 'recent' ? '最近播放' : view === 'extensions' ? '扩展' : view === 'settings' ? '设置' : view === 'search' ? '发现' : discoveryDetail ? discoveryDetail.name : showTracks ? (isLocal && state?.playlistId === 'musxi:local' ? '本地歌曲整合' : playlistTitle) : '音乐库'}</h1>
       </div><div className="header-actions" ref={view === 'extensions' ? setExtensionHeaderActions : undefined}>
+        {view === 'library' && !showTracks && <PageToolbar/>}
         {view === 'recent' && <Button variant="ghost" className="playlist-play-button" disabled={pending || !state?.recent?.length} onClick={()=>void lib.recentClear()}>清空记录</Button>}
         {view === 'library' && showTracks && <Button variant="ghost" className="playlist-play-button" aria-label="播放歌单" title="播放歌单"
           disabled={busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete || !state?.trackCount ||
@@ -447,5 +449,5 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
       </>)}
     </div>
     {account && <AccountDialog key={accountPlatform || 'chooser'} open={account} onOpenChange={setAccount} initialPlatform={accountPlatform} library={lib}/>}
-  </section></SidebarProvider>;
+  </section></SidebarProvider></PageSession>;
 }

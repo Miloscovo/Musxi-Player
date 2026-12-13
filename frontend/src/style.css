@@ -939,6 +939,16 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .local-extension-card button:is([data-variant=secondary],[data-variant=ghost]):enabled:hover,
 .local-extension-dialog button[data-variant=secondary]:enabled:hover { background:var(--hover-surface); color:var(--ink) }
 .local-extension-dialog { width:min(480px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto }
+.extension-page-notice { position:fixed; bottom:100px; left:50%; transform:translateX(-50%); z-index:80; background:var(--surface); color:var(--ink); padding:12px 20px; border-radius:12px; border:1px solid var(--line) }
+.queue-panel.page-grants { width:min(320px,calc(100vw - 32px)); overflow-wrap:anywhere }
+.page-grants label { display:flex; align-items:center; gap:8px; padding:8px; font-size:14px; cursor:pointer }
+.page-grants label:hover { background:var(--hover-surface) }
+.extension-playback { color:var(--muted); font-variant-numeric:tabular-nums }
+.extension-page { text-align:left; overflow-wrap:anywhere }
+.extension-page input { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--app-soft) }
+.extension-page ul { list-style:none; margin:12px 0; padding:0 }
+.extension-page li { display:grid; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); font-size:14px }
+.extension-page li span { color:var(--muted) }
 .local-extension-details { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 14px; margin:0 0 20px; overflow-wrap:anywhere; font-size:14px }
 .local-extension-details dt { color:var(--muted) }
 .local-extension-details dd { margin:0 }

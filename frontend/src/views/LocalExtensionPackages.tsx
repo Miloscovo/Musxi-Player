@@ -8,6 +8,7 @@ import { native } from '../native/client';
 import { isMusicSource, type ExtensionPackage, type ExtensionSnapshot, type InstalledPackage,
   type MusicSourceEntry, type PackagePreview } from '../native/extensions';
 import type { ExtensionCatalog } from '../composables/useExtensionCatalog';
+import { PageControls, usePageSession } from './PageSession';
 import { prepareLocalExtension } from './localExtensionImport';
 
 const client = native.extensions.packages;
@@ -35,7 +36,8 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
   catalog: ExtensionCatalog;
 }) {
   const demo = isDemoMode();
-  const [installed, setInstalled] = useState<InstalledPackage[] | null>(null);
+  const { replace, reconcile } = usePageSession();
+  const [installed, updateInstalled] = useState<InstalledPackage[] | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -89,6 +91,11 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
     }
   }
 
+  function setInstalled(rows: InstalledPackage[]) {
+    reconcile(rows);
+    updateInstalled(rows);
+  }
+
   async function read(signal: AbortSignal) {
     const rows = await client.list({ signal });
     if (!signal.aborted) setInstalled(rows);
@@ -123,6 +130,8 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
           applySnapshot(await native.extensions.setEnabled(action.source.id, true, action.source.approval), signal);
           return;
         }
+        // Invalidate before the host changes the active version, even if its reply is lost.
+        replace(action.kind === 'install' ? action.preview.package.id : action.entry.id);
         const rows = action.kind === 'install' ? await client.install(action.preview.ticket)
           : action.kind === 'rollback' ? await client.rollback(action.entry.id)
           : await client.remove(action.entry.id, keepData);
@@ -147,7 +156,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
         onClick={event => { returnFocus.current = event.currentTarget; prepare(); }}>导入本地扩展包</Button>,
       headerActions,
     )}
-    {installed?.map(({ package: item, previous }) => {
+    {installed?.map(({ package: item, previous, page }) => {
       const source = snapshot?.extensions.filter(isMusicSource).find(source => source.id === item.id && source.version === item.version);
       return <article className="local-extension-card" key={item.id}>
         <span className="extension-icon"><ExtensionIcon /></span>
@@ -159,6 +168,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
             {source.reason?.code === 'extension_worker_circuit_open' && ' · 连续运行失败'}</span>}
         </div>
         <div className="local-extension-actions">
+          {page && <PageControls key={item.version} item={item} page={page} disabled={busy}/>}
           {source && <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={source.enabled}
             aria-label={source.enabled ? `停用 ${item.name}` : `启用 ${item.name}`} disabled={busy} onClick={event => {
               if (working.current) return;

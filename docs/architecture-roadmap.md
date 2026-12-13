@@ -47,6 +47,19 @@
 - 兼容限制：旧版宿主省略 queueCurrentId 时沿用原有元数据。桥接没有跨域播放代次，无法仅凭 ID 区分同一首歌的两次播放。播放占用全局操作状态时，搜索在后台空闲后按关键词、页码和音源匹配，无法区分这三项完全相同的历史回包。
 - 5.2 可一并恢复 LibraryView、useLibrary 的搜索返回值和冒烟测试桩。5.3 可单独恢复主窗口与浮窗原有的元数据、歌词和轮询逻辑。两项均无需回退原生协议或迁移用户数据。
 
+## Phase 6 插件（已完成）
+
+1. **6.1 声明式页面与能力协商**。提供 [ExtensionPage v1 样例](../examples/extension-page/README.md)，由宿主渲染静态列表和本地筛选。沿用包管理的安装确认、回滚和卸载流程。若需回退，停止在包清单中返回可选的 `page`，原有音源和包管理继续工作。
+2. **6.2 菜单与工具栏**。[页面会话](../frontend/src/views/PageSession.tsx) 只允许打开当前扩展页或按歌名筛选。用户在扩展卡片逐项授权。宿主打开前重读当前安装身份和能力，升级、回滚、卸载前撤销该包的会话授权。
+3. **6.3 播放事件**。[页面播放订阅](../frontend/src/composables/pageAccess.ts) 复用播放器已有状态，只在授权页面打开时派发。首个状态异步发出，随后每秒最多一次，只保留最新进度。关闭页面释放订阅，消费失败只停用本订阅。没有新增外部执行入口。
+
+### Phase 6 验收与回退
+
+- 前端运行 `npm --prefix frontend test` 和 `npm --prefix frontend run build`。重点见[包协议](../frontend/tests/local-extension-packages.test.ts)和[授权与事件](../frontend/tests/page-access.test.ts)，覆盖能力降级、拒绝未授权操作、身份变化、慢消费、失败隔离和取消。
+- 使用播放器随附 Python 运行 `tests/extension_packages_test.py`，验证真实 ZIP 的安装、摘要检查、重启、升级、回滚与卸载。CEF Release 回归包含 cef-app-smoke、cef-desktop-smoke、cef-dynamic-wallpaper-smoke、extension-sandbox、extension-worker 和 music-source-runtime。
+- 手工界面流程见[样例](../examples/extension-page/README.md)。本轮使用临时档案安装真实 ZIP，在 Edge 模拟桥接返回安装快照，验证逐项授权、筛选、菜单、工具栏、播放、撤销、身份变化及重新加载。未通过 Windows 文件选择器做全链路安装。
+- 可先省略 `pageIdentity` 关闭交互能力，再省略 `page` 关闭静态页面。原有清单、音源授权和 SDK v1 无需迁移。独立 Worker 的播放事件转发、外部服务上报及原生播放控制不在此版本范围。
+
 ## 局部深度重构的判断
 
 允许重写单个模块内部。提出变更时记录复现用例、受影响的调用方、最小修复与重写方案的比较、预期改善、失败条件和回退入口。性能问题需同机同负载对照，稳定性问题需可重放的失败序列，维护性问题可用减少共享写入点、消除循环依赖或可独立测试证明。收益不足或关键行为退化时恢复原实现。

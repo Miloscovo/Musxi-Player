@@ -7,6 +7,7 @@ import CoverImage from '../components/CoverImage';
 import PlayerControl from '../components/PlayerControl';
 import { Button } from '../components/ui/button';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '../components/ui/context-menu';
+import { PageSongMenu } from './PageSession';
 import SongMenuActions from './SongMenuActions';
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
@@ -106,6 +107,7 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
       {songIsLocal ? isLocal ? <ContextMenuItem disabled={busy} onSelect={() => void lib.removeLocalTrack(song.id,state!.playlistId)}>移除</ContextMenuItem>
         : <ContextMenuItem onSelect={() => void lib.play(playSource, song.id)}>播放</ContextMenuItem> : signIn ? <ContextMenuItem onSelect={signIn}>登录后播放</ContextMenuItem> : <SongMenuActions song={song} library={lib} selected={menuSelected}/>}
       {view==='recent' && <ContextMenuItem onSelect={()=>void lib.recentRemove(song.id)}>移除记录</ContextMenuItem>}
+      <PageSongMenu name={song.name}/>
     </ContextMenuContent>
   </ContextMenu>;
 }

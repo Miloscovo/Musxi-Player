@@ -210,14 +210,13 @@ class ExtensionPackagesTest(unittest.TestCase):
                 download_release(Path("unused"))
             build.return_value.open.assert_called_once()
 
-    def archive(self, root, version="1.0.0", extra=None, digest=None, point=None):
+    def archive(self, root, version="1.0.0", extra=None, digest=None, point=None, payload=b"fixture", permissions=None):
         file = root / "extension.zip"
-        payload = b"fixture"
         entry = point["entry"] if point else "data.txt"
         with zipfile.ZipFile(file, "w") as archive:
             archive.writestr("manifest.json", json.dumps({
                 "schemaVersion": 1, "id": "org.example.fixture", "name": "Fixture", "version": version,
-                "minHostVersion": "0.5.0", "permissions": [], "points": [point] if point else [],
+                "minHostVersion": "0.5.0", "permissions": permissions or [], "points": [point] if point else [],
                 "files": [{"path": entry, "size": len(payload),
                            "sha256": digest or hashlib.sha256(payload).hexdigest()}],
             }))
@@ -225,6 +224,48 @@ class ExtensionPackagesTest(unittest.TestCase):
             if extra:
                 archive.writestr(extra, payload)
         return file
+
+    def test_static_page_sample_lifecycle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sample = ROOT / "examples" / "extension-page"
+            archive = root / "sample.zip"
+            runpy.run_path(str(sample / "build.py"))["build"](archive)
+            store = Store(root / "packages", "0.7.1")
+            preview = store.prepare(archive)
+            self.assertEqual(preview["addedPermissions"], ["playback.events", "ui.menu", "ui.page", "ui.toolbar"])
+            self.assertNotIn("page", preview)
+            store.install(preview["ticket"])
+            store = Store(store.root, "0.7.1")
+            self.assertEqual(store.snapshot()[0]["page"], json.loads((sample / "page.json").read_bytes()))
+            self.assertEqual(store.music_sources(), [])
+            item = store.active["org.example.listening"]["active"]
+            (store.versions / item["key"] / "page.json").write_bytes(b"{}")
+            self.assertNotIn("page", store.snapshot()[0])
+            store.change("remove", item["id"])
+            self.assertEqual(store.snapshot(), [])
+
+    def test_page_permission_limits_and_rollback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(root / "packages", "0.7.1")
+            data = (ROOT / "examples" / "extension-page" / "page.json").read_bytes()
+            def install(version, payload, permission=True, protocol=1):
+                path = self.archive(root, version, payload=payload, permissions=["ui.page"] if permission else [],
+                                    point={"type": "ExtensionPage", "version": protocol, "entry": "ui/page.json"})
+                store.install(store.prepare(path)["ticket"])
+                return store.snapshot()[0]
+            self.assertNotIn("page", install("1.0.0", data, False))
+            first = install("1.1.0", data)["pageIdentity"]
+            self.assertRegex(first, r"^[a-f0-9]{64}$")
+            self.assertEqual(Store(store.root, "0.7.1").snapshot()[0]["pageIdentity"], first)
+            self.assertNotIn("page", install("1.2.0", data, protocol=2))
+            store.change("rollback", "org.example.fixture")
+            self.assertNotEqual(first, store.snapshot()[0]["pageIdentity"])
+            for index, bad in enumerate([data + b" " * 4096, b"not json", b"[" * 3000,
+                                         data.replace(b'"version"', b'"version":1,"version"'),
+                                         data.replace(b'"title"', b'"action":"open","title"')]):
+                self.assertNotIn("page", install(f"2.0.{index}", bad))
 
     def test_music_source_registration_identity_changes_after_rollback_and_reinstall(self):
         with tempfile.TemporaryDirectory() as temp:

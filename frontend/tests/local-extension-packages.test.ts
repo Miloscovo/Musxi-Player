@@ -136,3 +136,23 @@ test('demo package listing is available and the picker resolves without a native
   assert.deepEqual(await client.list(), []);
   assert.equal(await client.prepare(), null);
 });
+test('static pages negotiate known features without granting unknown actions', async () => {
+  const { client, reply } = fakeClient();
+  const rows = [{ title: 'Morning', detail: 'Acoustic' }];
+  const page = { version: 1, required: ['list'], optional: ['filter', 'future'], rows };
+  const item = { package: { ...entry, permissions: ['ui.page'] }, previous: null };
+  reply([{ ...item, page }]);
+  assert.deepEqual((await client.list())[0].page, { filter: true, rows });
+  reply([{ ...item, page: { ...page, optional: ['future'] } }]);
+  assert.deepEqual((await client.list())[0].page, { filter: false, rows });
+  reply([{ ...installed[0], page }]);
+  assert.deepEqual(await client.list(), installed);
+  for (const invalid of [
+    { version: 2 }, { required: ['list', 'future'] }, { required: [] }, { optional: ['list'] },
+    { action: 'play' }, { rows: Array(25).fill(rows[0]) }, { rows: [{ ...rows[0], command: 'play' }] },
+    { rows: [{ ...rows[0], title: 'a'.repeat(65) }] }, { rows: [{ ...rows[0], detail: 'x\ny' }] },
+  ]) {
+    reply([{ ...item, page: { ...page, ...invalid } }]);
+    assert.deepEqual(await client.list(), [item]);
+  }
+});

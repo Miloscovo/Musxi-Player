@@ -316,10 +316,60 @@ class Store:
             return summary | {"source": "verified", "publisher": publisher["name"]}
         return unverified
 
+    def page(self, item, directory):
+        # Only the active installation can supply static data. Never expose its path.
+        if "ui.page" not in item["permissions"]:
+            return None
+        try:
+            raw = read_signature_input(no_reparse(directory) / "manifest.json", 64 * 1024)
+            require(hashlib.sha256(raw).hexdigest() == item["digest"])
+            manifest, declared = manifest_data(raw, self.version)
+            require(all(manifest[key] == item[key] for key in PACKAGE_FIELDS))
+            points = [point for point in manifest["points"] if point["type"] == "ExtensionPage"]
+            require(len(points) == 1 and points[0]["version"] == 1)
+            entry = points[0]["entry"]
+            require(entry.endswith(".json"))
+            file = declared[entry.lower()]
+            path = directory
+            for part in entry.split("/"):
+                path = no_reparse(path / part)
+            payload = read_signature_input(path, 4096)
+            require(len(payload) == file["size"] and hashlib.sha256(payload).hexdigest() == file["sha256"])
+            page = strict_json(payload)
+            require(isinstance(page, dict) and set(page) == {"version", "required", "optional", "rows"})
+            require(type(page["version"]) is int and page["version"] == 1)
+            for key in ("required", "optional"):
+                caps = page[key]
+                require(isinstance(caps, list) and len(caps) <= 8 and all(
+                    isinstance(cap, str) and LABEL.fullmatch(cap) for cap in caps))
+            rows = page["rows"]
+            require(isinstance(rows, list) and 0 < len(rows) <= 24)
+            for row in rows:
+                require(isinstance(row, dict) and set(row) == {"title", "detail"})
+                for key, limit in (("title", 64), ("detail", 160)):
+                    text = row[key]
+                    require(isinstance(text, str) and text.strip() and len(text) <= limit and text.isprintable())
+            return page
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, PackageError):
+            return None
+
     def snapshot(self):
-        return [{"package": self.summary(record["active"], self.versions / record["active"]["key"]),
-                 "previous": (record.get("previous") or {}).get("version")}
-                for _, record in sorted(self.active.items())]
+        rows = []
+        for _, record in sorted(self.active.items()):
+            item = record["active"]
+            directory = self.versions / item["key"]
+            row = {"package": self.summary(item, directory),
+                   "previous": (record.get("previous") or {}).get("version")}
+            page = self.page(item, directory)
+            if page is not None:
+                activation = record.get("activation", item["key"])
+                if isinstance(activation, str) and KEY.fullmatch(activation):
+                    # Separate from music source approval. Rollback rotates activation.
+                    identity = ["page-v1", activation, item["digest"], row["package"].get("publisher")]
+                    row["pageIdentity"] = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+                    row["page"] = page
+            rows.append(row)
+        return rows
 
     def music_sources(self):
         result = []

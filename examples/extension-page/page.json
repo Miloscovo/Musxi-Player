@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "required": ["list"],
+  "optional": ["filter", "ui.menu", "ui.toolbar", "playback.events"],
+  "rows": [
+    { "title": "晨间散步", "detail": "轻快的木吉他与钢琴，适合清晨出门时听。" },
+    { "title": "午后书桌", "detail": "节奏平稳的纯音乐，适合阅读和写作。" },
+    { "title": "夜晚归途", "detail": "舒缓的钢琴与弦乐，给一天留一点安静。" }
+  ]
+}
