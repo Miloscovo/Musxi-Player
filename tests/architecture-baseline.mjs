@@ -91,7 +91,7 @@ const report = {
 const native = JSON.parse(run(path.join(build, 'Release', 'library-interface.exe'), '--benchmark'));
 assert.deepEqual(native.map(row => row.tracks), [10000, 50000, 100000]);
 for (const row of native) {
-  for (const key of ['saveMs', 'loadMs', 'lastPageMs', 'withoutFolderCountsMs', 'acceptLastPlayMs', 'trackPageMs', 'compareUnchangedMs']) {
+  for (const key of [...(row.tracks === 10000 ? ['rescan500Ms'] : []), 'localLookupMs', 'saveMs', 'loadMs', 'lastPageMs', 'withoutFolderCountsMs', 'acceptLastPlayMs', 'trackPageMs', 'compareUnchangedMs']) {
     assert.ok(row[key].length >= 5 && row[key].every(ms => Number.isFinite(ms) && ms >= 0));
     row[key] = summarize(row[key]);
   }

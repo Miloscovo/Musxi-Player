@@ -38,6 +38,29 @@ static int benchmarkLibrary() {
             require(localTracks.size()==size_t(count) && localFolders==folders && localIdHighWater==size_t(count) &&
                 localTracks.back().at("id")==last,"catalog round trip failed");
         });
+        measure("localLookupMs",20,[&]{
+            const auto* row=findLocalTrack(last);
+            require(row && row->at("id")==last,"local lookup failed");
+        });
+        if(count==10000) {
+            // Already catalogued files isolate rescan matching from decoder work.
+            const auto root=dir/"scan";
+            require(fs::create_directory(root),"scan fixture already exists");
+            Json known=Json::array();
+            for(int i=0;i<500;++i) {
+                const auto path=root/(std::to_string(i)+".flac");
+                std::ofstream(path,std::ios::binary).close();
+                auto row=localTracks[i];row["path"]=path.u8string();
+                known.push_back(std::move(row));
+            }
+            Json roots=folders;roots[0]["path"]=root.u8string();
+            measure("rescan500Ms",5,[&]{
+                const auto scan=scanLocalFolder(root,known,roots,500,true);
+                require(scan.at("tracks")==known && scan.at("skipped")==0,"rescan changed known files");
+            });
+            for(const auto& row:known)fs::remove(fs::u8path(row.at("path").get<std::string>()));
+            fs::remove(root);
+        }
         localView=true;
         const auto params=Json{{"page",count/50}}.dump();
         std::string snapshot;

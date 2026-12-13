@@ -180,8 +180,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(!trackRemoval && localFolderId==id)localFolderId.clear();
             playbackQueue.removeMatching([&](const std::string& value){return removed.count(value);});
             if(removed.count(unplayableTrackId))cancelUnplayableSkip();
-            localCurrent=-1;
-            for(int index=0;index<(int)localTracks.size();++index)if(localTracks[index].value("id","")==audioTrackId)localCurrent=index;
+            localCurrent=localCatalog.indexOf(audioTrackId);
             savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
             notice(trackRemoval?L"已从歌单移除歌曲，磁盘文件未删除":L"已移除音乐文件夹，磁盘文件未删除");
             return reply({{"id",std::to_string(++libraryOperationId)}});
@@ -426,11 +425,15 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 } else {
                     const auto source=requiredText(p,"source");
                     if(source!="search" && source!="library" && source!="local" && source!="recent" && source!="discovery")return {400,"无效列表",{}};
-                    const auto& list=source=="recent"?recentTracks:source=="local"?localTracks:source=="search"?searchTracks:cloudTracks;
-                    const auto row=std::find_if(list.begin(),list.end(),[&](const Json& value){return value.value("id","")==id;});
-                    const auto* recommended=source=="discovery"?discoveryRow(id,false):nullptr;
-                    if(source=="discovery"?recommended==nullptr:row==list.end())return {404,"歌曲不在当前列表",{}};
-                    if(!playbackQueue.insertNext(recommended?*recommended:*row,opened?audioTrackId:""))
+                    const Json* row=nullptr;
+                    if(source=="local")row=findLocalTrack(id);
+                    else if(source=="discovery")row=discoveryRow(id,false);
+                    else {
+                        const auto& list=source=="recent"?recentTracks:source=="search"?searchTracks:cloudTracks;
+                        for(const auto& entry:list)if(entry.value("id","")==id){row=&entry;break;}
+                    }
+                    if(!row)return {404,"歌曲不在当前列表",{}};
+                    if(!playbackQueue.insertNext(*row,opened?audioTrackId:""))
                         return {409,"这首歌曲正在播放",{}};
                     notice(L"已加入下一首播放");
                 }
@@ -445,10 +448,10 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             if(name=="library.play" && (source=="local" || (queued!=cloudQueue.end() && queued->value("id","").rfind("local:",0)==0))) {
                 if(p.size()!=2)return {400,"无效播放参数",{}};
                 const auto id=requiredText(p,"id");
-                const auto found=std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.value("id","")==id;});
-                if(found==localTracks.end())return {404,"本地歌曲不存在",{}};
-                if(source=="local")enqueuePlayedTrack(*found);
-                playLocal(static_cast<int>(std::distance(localTracks.begin(),found)));
+                const int localIndex=localCatalog.indexOf(id);
+                if(localIndex<0)return {404,"本地歌曲不存在",{}};
+                if(source=="local")enqueuePlayedTrack(localTracks[localIndex]);
+                playLocal(localIndex);
                 return reply({{"id",std::to_string(libraryOperationId)}});
             }
             if(name=="library.play" && !cloudConnected &&
@@ -466,9 +469,9 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
                 const int index=nextQueueIndex(delta,base);
                 if(cloudQueue[index].value("id","").rfind("local:",0)==0) {
                     const auto id=cloudQueue[index].value("id","");
-                    const auto found=std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.value("id","")==id;});
-                    if(found==localTracks.end())return {404,"本地歌曲不存在",{}};
-                    playLocal((int)std::distance(localTracks.begin(),found));return reply({{"id",std::to_string(libraryOperationId)}});
+                    const int localIndex=localCatalog.indexOf(id);
+                    if(localIndex<0)return {404,"本地歌曲不存在",{}};
+                    playLocal(localIndex);return reply({{"id",std::to_string(libraryOperationId)}});
                 }
                 next={{"source","queue"},{"id",cloudQueue[index].value("id","")}};
             } else {

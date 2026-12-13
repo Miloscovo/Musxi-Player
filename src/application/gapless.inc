@@ -37,8 +37,7 @@ void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     audioTrackId=next.track.value("id","");
     if(next.requestedId!=audioTrackId)playbackQueue.resolve(next.requestedId,next.track);
     playbackQueue.select(playbackQueue.find(audioTrackId));
-    localActive=local;localCurrent=-1;
-    if(local)for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==audioTrackId){localCurrent=i;break;}
+    localActive=local;localCurrent=local?localCatalog.indexOf(audioTrackId):-1;
     currentQuality=local?"":next.data.value("quality",currentQuality);
     libraryNowMenu=libraryMenu=Json::object();libraryQualities=Json::object();libraryMenuRequested=false;
     libraryQualityChange=libraryPlatformChange=false;
@@ -106,8 +105,7 @@ void gaplessTick() {
     gapless.token=++gaplessSequence;gapless.sourceGeneration=audio.generation;gapless.generation=cloudGeneration;
     gapless.currentId=audioTrackId;gapless.track=next;gapless.requestedId=next.value("id","");gapless.fingerprint=gaplessFingerprint();
     if(next.value("id","").rfind("local:",0)==0) {
-        const auto found=std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.value("id","")==gapless.requestedId;});
-        if(found!=localTracks.end())gapless.path=fs::u8path(found->value("path","")).wstring();
+        if(const auto* found=findLocalTrack(gapless.requestedId))gapless.path=fs::u8path(found->value("path","")).wstring();
         else gapless.failed=true;
         gapless.data=Json::object();
     } else if(gapless.requestedId==audioTrackId && !cloudTempPath.empty()) {
@@ -172,7 +170,7 @@ bool gaplessFallback() {
     }
     if(playbackOrder=="repeat-one")return false;
     if(next.requestedId.rfind("local:",0)==0) {
-        for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==next.requestedId){playLocal(i);return true;}
+        if(const auto i=localCatalog.indexOf(next.requestedId);i>=0){playLocal(i);return true;}
     } else if(cloudConnected || externalTrack(next.requestedId)) {schedulePlayback({{"source","queue"},{"id",next.requestedId}});return true;}
     return false;
 }

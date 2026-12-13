@@ -697,8 +697,8 @@ void cloudPlay(int index, bool useQueue, bool search) {
     if(index<0 || index>=(int)list.size()) return;
     const auto id=list[index].value("id","");
     if(id.rfind("local:",0)==0) {
-        const auto found=std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.value("id","")==id;});
-        if(found!=localTracks.end())playLocal((int)std::distance(localTracks.begin(),found));
+        const int localIndex=localCatalog.indexOf(id);
+        if(localIndex>=0)playLocal(localIndex);
         return;
     }
     if(cloudBusy()) {notice(L"正在处理请求，请稍候再播放");return;}
@@ -1101,8 +1101,8 @@ void cloudTick() {
         const int index=nextUnplayedQueueIndex();
         if(index>=0 && cloudQueue[index].value("id","").rfind("local:",0)==0) {
             const auto id=cloudQueue[index].value("id","");
-            const auto found=std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.value("id","")==id;});
-            if(found!=localTracks.end())playLocal((int)std::distance(localTracks.begin(),found),false);
+            const int localIndex=localCatalog.indexOf(id);
+            if(localIndex>=0)playLocal(localIndex,false);
             else if(scheduleFailedTrackSkip(id,0))notice(L"本地歌曲不存在，正在尝试下一首");
         } else if(index>=0 && (cloudConnected || externalTrack(cloudQueue[index].value("id","")))) {
             schedulePlayback({{"source","queue"},{"id",cloudQueue[index].value("id","")}},false);

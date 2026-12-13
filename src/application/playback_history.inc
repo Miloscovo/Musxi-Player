@@ -142,9 +142,8 @@ bool restorePlaybackHistory(const fs::path& file) {
         auto path=playbackCachePath(file.parent_path(),saved.at("cache").get<std::string>());
         int localIndex=-1;
         if(current.is_object() && current.value("id","").rfind("local:",0)==0) {
-            path.clear();for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].at("id")==current.at("id")) {
-                localIndex=i;path=fs::u8path(localTracks[i].at("path").get<std::string>());break;
-            }
+            path.clear();localIndex=localCatalog.indexOf(current.at("id").get<std::string>());
+            if(localIndex>=0)path=fs::u8path(localTracks[localIndex].at("path").get<std::string>());
         }
         recentTracks=std::move(recent);playbackQueue.replace(std::move(queue));playbackOrder=mode;currentQuality=quality;currentPlaybackTrack=current;
         playbackQueue.select(-1);audioBackend().setVolume(volume);

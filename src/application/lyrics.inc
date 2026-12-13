@@ -421,10 +421,6 @@ Json refreshTranslation(const Json& refresh) {
         return result;
     }catch(...) {return failed("invalid_data");}
 }
-const Json* findLocalTrack(const std::string& id) {
-    for(const auto& row:localTracks)if(row.value("id","")==id)return &row;
-    return nullptr;
-}
 // Returns a reply for the requested song, starting a lookup when needed.
 Json requestLyrics(const std::string& source,const std::string& id,bool retryTranslation=false) {
     const auto pending=Json{{"status","pending"},{"source",source},{"id",id},{"platform",""},{"origin",""},{"kind","none"},{"lines",Json::array()}};

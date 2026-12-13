@@ -33,6 +33,17 @@ public:
 
 int main(int argc,char** argv) try {
     if(argc==2 && std::string(argv[1])=="--benchmark")return benchmarkLibrary();
+    if(argc==2 && std::string(argv[1])=="--verify-catalog") {
+        // The storage experiment runs this reader in an isolated fixture directory.
+        std::ifstream input("export.json",std::ios::binary);
+        const auto expected=Json::parse(input);
+        loadLocalCatalog("export.json");
+        require(localTracks==expected.at("tracks") && localFolders==expected.at("folders") &&
+            localIdHighWater==expected.at("idHighWater"),"v2 export did not survive native reload");
+        for(size_t i=0;i<localTracks.size();++i)
+            require(localCatalog.indexOf(localTracks[i].at("id"))==static_cast<int>(i),"wrong restored position");
+        return 0;
+    }
     require(argc==1,"unexpected library-interface arguments");
     {
         musxi::takeApplicationChanges();

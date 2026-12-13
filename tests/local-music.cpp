@@ -54,6 +54,15 @@ int main(int argc,char** argv) {
         requireLocal(saveLocalCatalog(overlap["tracks"],catalog,overlap["folders"]),"catalog save failed");
         localLoaded=false;localCatalog.replace(Json::array());loadLocalCatalog(catalog);
         requireLocal(localTracks==overlap["tracks"] && localFolders==overlap["folders"],"catalog did not survive reload");
+        requireLocal(findLocalTrack(sharedId) && *findLocalTrack(sharedId)==*sharedRow,"indexed lookup failed");
+        auto reordered=localTracks;
+        std::reverse(reordered.begin(),reordered.end());
+        localCatalog.replace(reordered,localFolders);
+        requireLocal(localCatalog.indexOf(reordered.front().at("id"))==0 && *findLocalTrack(sharedId)==*sharedRow,
+            "reorder left stale positions");
+        localCatalog.replace(Json::array());
+        requireLocal(!findLocalTrack(sharedId) && localCatalog.indexOf("local:missing")==-1,"removed ID remained indexed");
+        localLoaded=false;loadLocalCatalog(catalog);
         auto olderTracks=localTracks;
         for(auto& row:olderTracks)row["name"]=fs::u8path(row["path"].get<std::string>()).stem().u8string();
         requireLocal(saveLocalCatalog(olderTracks,catalog,localFolders),"older catalog save failed");

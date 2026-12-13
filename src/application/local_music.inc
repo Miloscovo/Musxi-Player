@@ -9,6 +9,10 @@ size_t localIdHighWater=0;
 std::string localFolderId;
 musxi::ScanTask localScan;
 bool savePlaybackHistory(const fs::path& file);
+const Json* findLocalTrack(const std::string& id) {
+    const auto index=localCatalog.indexOf(id);
+    return index<0?nullptr:&localTracks[index];
+}
 bool localFormat(const fs::path& path) {
     auto extension=path.extension().wstring();CharLowerBuffW(extension.data(),static_cast<DWORD>(extension.size()));
     for(const auto* supported:{L".mp3",L".wav",L".flac",L".aac",L".m4a",L".mp4",L".ogg",L".oga",L".opus",L".wma",L".dsf"})
@@ -65,8 +69,12 @@ void loadLocalCatalog(const fs::path& file) {
 }
 bool saveLocalCatalog(const Json& rows,const fs::path& file,const Json& folders=Json::array(),size_t highWater=0) {
     auto temporary=file;temporary+=L".tmp";
-    std::ofstream stream(temporary,std::ios::binary);stream<<Json{{"version",2},{"tracks",rows},{"folders",folders},
-        {"idHighWater",localIdMaximum(rows,folders,std::max(localIdHighWater,highWater))}}.dump(2);stream.close();
+    const auto maximum=localIdMaximum(rows,folders,std::max(localIdHighWater,highWater));
+    // Serialize the existing array directly, without copying it into a second catalog.
+    std::ofstream stream(temporary,std::ios::binary);
+    stream<<R"({"version":2,"idHighWater":)"<<maximum<<R"(,"folders":)"<<folders.dump()
+          <<R"(,"tracks":)"<<rows.dump()<<'}';
+    stream.close();
     return !stream.fail() && MoveFileExW(temporary.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
 }
 Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::array(),size_t number=0,bool rescan=false) {
@@ -80,10 +88,10 @@ Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::arr
         found=std::prev(folders.end());
     }
     const auto folderId=found->at("id").get<std::string>();
-    std::map<std::wstring,bool> seen;
-    for(const auto& row:existing) {
-        seen[localPathKey(fs::u8path(row.at("path").get<std::string>()))]=true;
-    }
+    // Store positions, not references: adding tracks can reallocate the array.
+    std::map<std::wstring,size_t> seen;
+    for(size_t i=0;i<existing.size();++i)
+        seen.emplace(localPathKey(fs::u8path(existing[i].at("path").get<std::string>())),i);
     std::set<std::wstring> foundPaths;
     size_t added=0,skipped=0,removed=0;std::error_code error;
     fs::recursive_directory_iterator it(folder,rescan?fs::directory_options::none:fs::directory_options::skip_permission_denied,error),end;
@@ -94,17 +102,17 @@ Json scanLocalFolder(const fs::path& folder,Json existing,Json folders=Json::arr
         if(!error && entry.is_regular_file(error) && !error && localFormat(entry.path())) {
             const auto key=localPathKey(entry.path());
             foundPaths.insert(key);
-            if(!seen.count(key))try {
+            const auto known=seen.find(key);
+            if(known==seen.end())try {
                 musxi::FfmpegDecoder decoder(&localScan.cancelled);decoder.open(entry.path().wstring());
                 existing.push_back({{"id","local:"+nextId()},{"path",entry.path().u8string()},{"folders",Json::array({folderId})},
                     {"name",entry.path().filename().u8string()},{"artist","未知歌手"},{"album",""},{"cover",""},
                     {"duration",std::max<std::int64_t>(0,decoder.info().durationMs)},{"count",0},{"editable",false}});
-                seen[key]=true;++added;
+                seen.emplace(key,existing.size()-1);++added;
             } catch(...) {++skipped;}
-            else for(auto& row:existing)if(localPathKey(fs::u8path(row.at("path").get<std::string>()))==key) {
-                auto& memberships=row["folders"];if(!memberships.is_array())memberships=Json::array();
+            else {
+                auto& memberships=existing.at(known->second)["folders"];if(!memberships.is_array())memberships=Json::array();
                 if(std::find(memberships.begin(),memberships.end(),folderId)==memberships.end())memberships.push_back(folderId);
-                break;
             }
         }
         if(error && rescan)throw std::runtime_error("无法读取文件夹内容");
@@ -182,7 +190,7 @@ void localTick() {
         }
         localCatalog.replace(std::move(rows),std::move(folders));
         if(result.value("rescan",false)) {
-            localCurrent=-1;for(int i=0;i<(int)localTracks.size();++i)if(localTracks[i].value("id","")==audioTrackId)localCurrent=i;
+            localCurrent=localCatalog.indexOf(audioTrackId);
             savePlaybackHistory(cloud::dataDir()/L"playback-history.json");
             notice(L"重新扫描完成：新增 "+std::to_wstring(result.value("added",size_t{}))+L" 首，移除 "+std::to_wstring(result.value("removed",size_t{}))+L" 首，跳过 "+std::to_wstring(result.value("skipped",size_t{}))+L" 个文件");return;
         }

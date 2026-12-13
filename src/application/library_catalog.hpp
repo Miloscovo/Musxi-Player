@@ -1,6 +1,7 @@
 #pragma once
 #include "../../third_party/json.hpp"
 #include <map>
+#include <unordered_map>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -45,16 +46,27 @@ class LibraryCatalog {
     using Json = nlohmann::json;
     Json tracks_ = Json::array(), folders_ = Json::array();
     std::map<std::string,std::vector<size_t>> members_;
+    std::unordered_map<std::string,int> positions_;
     TrackRevision version_;
 public:
     const TrackRevision& version() const { return version_; }
     const Json& tracks() const { return tracks_; }
     const Json& folders() const { return folders_; }
 
+    int indexOf(const std::string& id) const {
+        const auto found=positions_.find(id);
+        return found==positions_.end()?-1:found->second;
+    }
+
     // Build positions in catalog order, counting repeated membership only once.
     void replace(Json tracks, Json folders = Json::array()) {
         decltype(members_) next;
+        decltype(positions_) nextPositions;
+        nextPositions.reserve(tracks.size());
         for(size_t i=0;i<tracks.size();++i) {
+            const auto key=tracks[i].find("id");
+            if(key!=tracks[i].end() && key->is_string())
+                nextPositions.emplace(key->get_ref<const std::string&>(),static_cast<int>(i));
             const auto it=tracks[i].find("folders");
             if(it==tracks[i].end())continue;
             for(const auto& id:*it) {
@@ -69,6 +81,7 @@ public:
         tracks_.swap(tracks);
         folders_.swap(folders);
         members_.swap(next);
+        positions_.swap(nextPositions);
     }
 
     TrackView view(const std::string& folder) const {
