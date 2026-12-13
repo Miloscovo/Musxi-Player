@@ -180,11 +180,14 @@ int main(int argc,char** argv) {
         const auto originalLocalTracks=localTracks;
         localCatalog.replace(Json::array({{{"id","local:gapless-a"},{"name","A"},{"path",(folder/"gapless.wav").u8string()}},
             {{"id","local:gapless-b"},{"name","B"},{"path",(folder/"gapless-mono.wav").u8string()}}}));
-        playbackQueue.replace(localTracks);playbackOrder="sequential";playLocal(0);
+        Json largeQueue=Json::array();
+        for(int i=0;i<99998;++i)largeQueue.push_back({{"id","local:padding-"+std::to_string(i)}});
+        largeQueue.push_back(localTracks[0]);largeQueue.push_back(localTracks[1]);
+        playbackQueue.replace(std::move(largeQueue));playbackOrder="sequential";playLocal(0);
         waitState([](auto state){return state.playing && !state.pending;});
         const auto continuousGeneration=audioBackend().snapshot().generation;
         waitState([](auto state){return state.trackId=="local:gapless-b" && state.playing;});
-        require(audioBackend().snapshot().generation==continuousGeneration && localCurrent==1,"Application gapless transition reloaded output or lost identity");
+        require(audioBackend().snapshot().generation==continuousGeneration && localCurrent==1 && cloudCurrent==99999,"Application gapless transition reloaded output or lost identity");
         require(musxi::applicationLibrary("library.setPlaybackOrder","{\"order\":\"repeat-one\"}").code==0,"repeat mode rejected");
         for(int cycle=0;cycle<3;++cycle) {
             const auto token=audioBackend().snapshot().transitionToken;

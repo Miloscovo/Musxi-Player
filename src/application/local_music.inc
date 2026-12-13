@@ -190,6 +190,8 @@ void localTick() {
         }
         localCatalog.replace(std::move(rows),std::move(folders));
         if(result.value("rescan",false)) {
+            // Rescanning may replace audio without changing the path or track ID.
+            cancelLocalPreparation();
             localCurrent=localCatalog.indexOf(audioTrackId);
             requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
             notice(L"重新扫描完成：新增 "+std::to_wstring(result.value("added",size_t{}))+L" 首，移除 "+std::to_wstring(result.value("removed",size_t{}))+L" 首，跳过 "+std::to_wstring(result.value("skipped",size_t{}))+L" 个文件");return;

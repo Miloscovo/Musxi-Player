@@ -9,16 +9,26 @@ public:
     std::wstring current,next;
     std::uint64_t token=0;
     int loads=0,cancels=0;
-    musxi::AudioResult load(const std::wstring& path) override {++loads;current=path;state.opened=true;++state.generation;state.transitionToken=0;return {};}
+    bool crossOnCancel=false,rejectLoad=false,rejectUnload=false;
+    musxi::AudioResult load(const std::wstring& path) override {
+        ++loads;
+        if(rejectLoad)return {musxi::AudioError::BackendFailure};
+        current=path;state.opened=true;++state.generation;state.transitionToken=0;return {};}
     musxi::AudioResult play() override {state.playing=state.requestedPlaying=true;state.phase="playing";return {};}
     musxi::AudioResult pause() override {state.playing=state.requestedPlaying=false;return {};}
     musxi::AudioResult resume() override{return play();}
     musxi::AudioResult stop() override{return pause();}
     musxi::AudioResult seek(std::uint32_t ms) override {state.positionMs=ms;++state.generation;return {};}
     musxi::AudioResult setVolume(int volume) override {state.volumePercent=volume;return {};}
-    musxi::AudioResult unload() override {current.clear();next.clear();state={};return {};}
+    musxi::AudioResult unload() override {
+        if(rejectUnload)return {musxi::AudioError::BackendFailure};
+        current.clear();next.clear();state={};return {};}
     musxi::AudioResult prepareNext(const std::wstring& path,std::uint64_t value) override {next=path;token=value;return {};}
-    musxi::AudioResult cancelNext() override {++cancels;next.clear();token=0;return {};}
+    musxi::AudioResult cancelNext() override {
+        ++cancels;
+        if(crossOnCancel)transition();
+        next.clear();token=0;return {};
+    }
     musxi::AudioState snapshot() const override {return state;}
     void poll() override {}
     std::vector<musxi::AudioEvent> takeEvents() override {return {};}
@@ -40,7 +50,20 @@ int main() try {
     playbackQueue.replaceTrack("local:b",{{"id","local:b"},{"name","Updated"},{"path","b.wav"}});
     pollAudio();
     require(gapless.token!=prepared && gapless.prepared,"same-ID metadata change retained stale preparation");
-    output->transition();pollAudio();
+    playbackQueue.select(1);
+    require(!gaplessValid(output->state),"cursor change retained preparation");
+    playbackQueue.select(0);
+    playbackExclusive=!playbackExclusive;
+    require(!gaplessValid(output->state),"exclusive mode change kept preparation");
+    playbackExclusive=!playbackExclusive;
+    output->state.transitionToken=gapless.token;
+    ++output->state.generation;
+    gaplessAdopt();
+    require(gapless.prepared && audioTrackId=="local:a","obsolete output generation adopted successor");
+    output->state.transitionToken=0;pollAudio();
+    output->crossOnCancel=true;
+    require(gaplessFallback(),"boundary during cancellation did not finish fallback");
+    output->crossOnCancel=false;
     require(audioTrackId=="local:b" && localCurrent==1 && cloudCurrent==1 && output->loads==0,"boundary did not adopt local successor without reload");
     cancelGapless();playbackOrder="repeat-one";pollAudio();
     require(gapless.prepared && output->next==L"b.wav","single-track loop did not reuse local path");
@@ -60,6 +83,16 @@ int main() try {
     require(bool(cacheError),"fixture must produce a real filesystem status error");
     require(!gaplessCacheReady(inaccessible) && output->state.playing && audioTrackId=="netease:1",
         "inaccessible cache escaped the preparation check or interrupted playback");
+    pollAudio();
+    require(gapless.remote,"missing remote session fixture");
+    cloudConnectionLost();
+    require(!gaplessValid(output->state),"lost session kept remote preparation");
+    accountState.setConnected(cloudInitialized=true);
+    cloudRequestOverride=[](const Json&){return Json{{"ok",true}};};
+    cloudRequest({{"op","logout"}});
+    gaplessTick();
+    require(!gapless.token,"prepared a successor during logout");
+    cloudFuture.get();cloudOperation.clear();cloudRequestOverride={};
     pollAudio();const auto candidate=gapless.requestedId;gapless.failed=true;
     require(candidate!="netease:1","random candidate repeated current song");
     require(gaplessFallback() && libraryNextPlay["id"]==candidate,"fallback redrew a random successor");
@@ -88,6 +121,11 @@ int main() try {
     output->transition();pollAudio();
     require(audioTrackId=="netease:20" && cloudQueue[1]["id"]=="netease:20" && currentQuality=="netease:hires" && cloudTempPath==file.wstring(),"remote boundary lost resolved identity, quality or cache ownership");
     require(output->loads==0,"remote transition reloaded output");
+    cancelGapless();playbackOrder="repeat-one";gaplessTick();
+    const auto cachedLoop=gapless.token;
+    cancelLocalPreparation();
+    require(cachedLoop && gapless.token==cachedLoop,"local rescan cancelled cached remote loop");
+    playbackOrder="sequential";
     cancelGapless();cloudRequestOverride={};playbackQueue.replace(Json::array());cloudTempPath.clear();output->current.clear();collectAudioCaches();
     currentPlaybackTrack=a;audioTrackId="local:a";playbackIntent.retarget(audioTrackId);localActive=true;playbackQueue.replace(Json::array({a,b}));playbackQueue.select(0);
     libraryPlayGeneration=cloudGeneration;output->current=L"a.wav";output->state.generation++;output->state.transitionToken=0;
@@ -209,6 +247,24 @@ int main() try {
     collectAudioCaches();
     require(!opened && cloudQueue.empty() && !fs::exists(externalFile),"revocation retained playback, queue or cache");
     hostHooks={};
+    playbackOrder="sequential";libraryPlayPaused=false;
+    for(bool rejectUnload:{true,false}) {
+        playbackQueue.replace(Json::array({a,second}));playbackQueue.select(0);
+        currentPlaybackTrack=a;audioTrackId="local:a";localActive=true;
+        output->current=L"a.wav";output->state.opened=true;output->play();
+        gaplessTick();
+        const auto cache=directory/L"rejected.wav";
+        {std::ofstream stream(cache);stream<<"fixture";}
+        gapless.path=cache.wstring();gapless.data=Json::object();gapless.failed=false;
+        gaplessPrepareOutput();
+        output->rejectUnload=rejectUnload;output->rejectLoad=true;
+        require(gapless.remote && gapless.prepared && gaplessFallback(),"rejected fallback fixture");
+        require(currentPlaybackTrack==a && cloudCurrent==0 && audioTrackId==(rejectUnload?"local:a":""),
+            "rejected fallback published the candidate metadata");
+        collectAudioCaches();
+        require(!fs::exists(cache),"failed fallback leaked prepared cache");
+        cancelUnplayableSkip();
+    }
     fs::remove(file);fs::remove(directory);audioBackendStorage().reset();
     std::cout<<"PASS application gapless preparation, boundary identity, loop, cancellation, random fallback and cloud handoff\n";
     return 0;

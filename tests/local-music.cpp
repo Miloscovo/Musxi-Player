@@ -86,7 +86,9 @@ int main(int argc,char** argv) {
             const auto params=Json{{"source","local"},{"id",localTracks[index].at("id")}};
             requireLocal(!musxi::applicationLibrary("library.play",params.dump()).code,"rescan blocked playback");
         }
+        gapless.token=++gaplessSequence;gapless.requestedId=firstId;gapless.remote=false;
         while(localScan.valid()){localTick();Sleep(1);}
+        requireLocal(!gapless.token,"rescan kept same-path preparation");
         requireLocal(audioTrackId==firstId && libraryPlayTrackId==firstId,"scan commit displaced latest selection");
         closeAudio();playbackQueue.clear();
         requireLocal(localTracks.size()==3 && localCatalog.playlists()[1]["count"]==2,"rescan did not publish added track");
