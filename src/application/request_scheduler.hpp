@@ -56,9 +56,9 @@ public:
     }
 };
 
+template<class Result=nlohmann::json>
 class ScanTask {
-    using Json=nlohmann::json;
-    std::future<Json> result_;
+    std::future<std::pair<std::uint64_t,Result>> result_;
     std::uint64_t sequence_=0;
 public:
     std::atomic_bool cancelled{false};
@@ -68,13 +68,13 @@ public:
         if(valid())throw std::logic_error("正在导入音乐，请稍后再试");
         cancelled=false;
         result_=std::async(std::launch::async,[work=std::move(work),id=++sequence_]() mutable {
-            auto result=work();result["scanId"]=id;return result;
+            return std::make_pair(id,work());
         });
     }
-    Json take() {
+    Result take() {
         auto result=result_.get();
-        if(cancelled || result.at("scanId")!=sequence_)throw std::runtime_error("扫描已取消");
-        return result;
+        if(cancelled || result.first!=sequence_)throw std::runtime_error("扫描已取消");
+        return std::move(result.second);
     }
     void stop() {
         cancelled=true;

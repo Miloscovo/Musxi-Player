@@ -53,7 +53,7 @@ bool playlistAccountReady(const std::string& id) {
     return accountState.playlistReady(id,playlistsRefreshing);
 }
 }
-LibraryReply applicationLibrary(const std::string& name,const std::string& parameters) {
+static LibraryReply runLibraryCommand(const std::string& name,const std::string& parameters,LibraryCallback* completion) {
     try {
         (void)applicationPlayerState(); // Assert Application thread affinity.
         const auto p=Json::parse(parameters);
@@ -163,36 +163,27 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             const auto id=requiredText(p,"id");
             const auto folderId=trackRemoval?requiredText(p,"playlistId"):id;
             const bool allFolders=trackRemoval && folderId=="musxi:local";
-            if(localImportPending || localScan.valid() || !libraryNextPlay.is_null())return {409,"正在处理音乐，请稍后重试",{}};
+            if(localBusy() || !libraryNextPlay.is_null())return {409,"正在处理音乐，请稍后重试",{}};
             loadLocalCatalog(cloud::dataDir()/L"local-music.json");
-            auto folders=localFolders,tracks=localTracks;std::set<std::string> removed;
-            const auto folder=std::find_if(folders.begin(),folders.end(),[&](const Json& row){return row.at("id")==folderId;});
-            if(!allFolders && folder==folders.end())return {404,"本地文件夹不存在",{}};
+            if(!allFolders && std::none_of(localFolders.begin(),localFolders.end(),[&](const Json& row){return row.at("id")==folderId;}))
+                return {404,"本地文件夹不存在",{}};
             if(trackRemoval) {
-                if(std::none_of(tracks.begin(),tracks.end(),[&](const Json& row){return row.at("id")==id && (allFolders || inLocalFolder(row,folderId));}))return {404,"歌曲不在该本地歌单中",{}};
-            } else folders.erase(folder);
-            for(auto& row:tracks)if((!trackRemoval || row.at("id")==id) && (allFolders || inLocalFolder(row,folderId))) {
-                auto& memberships=row["folders"];
-                if(allFolders)memberships=Json::array();
-                else memberships.erase(std::remove(memberships.begin(),memberships.end(),Json(folderId)),memberships.end());
-                if(memberships.empty())removed.insert(row.at("id").get<std::string>());
+                const auto* track=findLocalTrack(id);
+                if(!track || (!allFolders && !inLocalFolder(*track,folderId)))return {404,"歌曲不在该本地歌单中",{}};
             }
-            tracks.erase(std::remove_if(tracks.begin(),tracks.end(),[&](const Json& row){return removed.count(row.at("id").get<std::string>());}),tracks.end());
-            if(!saveLocalCatalog(tracks,cloud::dataDir()/L"local-music.json",folders))return {503,"移除记录保存失败，请检查存储空间后重试",{}};
-            localCatalog.replace(std::move(tracks),std::move(folders));
-            cancelGapless();
-            if(!trackRemoval && localFolderId==id)localFolderId.clear();
-            playbackQueue.removeMatching([&](const std::string& value){return removed.count(value);});
-            if(removed.count(unplayableTrackId))cancelUnplayableSkip();
-            localCurrent=localCatalog.indexOf(audioTrackId);
-            requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
-            notice(trackRemoval?L"已从歌单移除歌曲，磁盘文件未删除":L"已移除音乐文件夹，磁盘文件未删除");
-            return reply({{"id",std::to_string(++libraryOperationId)}});
+            auto prepare=[file=cloud::dataDir()/L"local-music.json",id,folderId,trackRemoval,number=localIdHighWater] {
+                return prepareRemoval(file,id,folderId,trackRemoval,number);
+            };
+            if(!completion)return publishLocalUpdate(prepare());
+            localScan.start(std::move(prepare));
+            removalReply=std::move(*completion);
+            *completion={};
+            return {};
         }
         if(name=="library.rescanLocal") {
             if(p.size()!=1)return {400,"无效扫描参数",{}};
             const auto id=requiredText(p,"id");
-            if(localImportPending || localScan.valid() || !libraryNextPlay.is_null())return {409,"正在处理音乐，请稍后重试",{}};
+            if(localBusy() || !libraryNextPlay.is_null())return {409,"正在处理音乐，请稍后重试",{}};
             loadLocalCatalog(cloud::dataDir()/L"local-music.json");
             if(id!="musxi:local" && std::none_of(localFolders.begin(),localFolders.end(),[&](const Json& row){return row.at("id")==id;}))return {404,"本地文件夹不存在",{}};
             startLocalRescan(id);
@@ -200,7 +191,7 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
         }
         if(name=="library.importLocal") {
             if(!p.empty())return {400,"无效导入参数",{}};
-            if(localImportPending || localScan.valid())return {409,"正在导入音乐，请稍后再试",{}};
+            if(localBusy())return {409,"正在导入音乐，请稍后再试",{}};
             if(!applicationWindow)return {503,"文件夹选择器尚未就绪",{}};
             localImportPending=true;
             if(!PostMessageW(applicationWindow,ImportLocalFolder,0,0)) {localImportPending=false;return {500,"无法打开文件夹选择器",{}};}
@@ -208,7 +199,8 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
         }
         if(name=="library.open" && p.size()==1 && p.value("id","")=="musxi:local") {
             libraryNextOpen=nullptr;
-            loadLocalCatalog(cloud::dataDir()/L"local-music.json");localView=true;
+            if(!localRead.valid())loadLocalCatalog(cloud::dataDir()/L"local-music.json");
+            localView=true;
             localFolderId.clear();
             return reply({{"id",std::to_string(++libraryOperationId)}});
         }
@@ -315,14 +307,14 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
             auto playlists=publicRows(cloudPlaylists,0,10000);
             for(const auto& entry:externalCollections)
                 for(auto& row:publicRows(entry.second,0,1000))playlists.push_back(std::move(row));
-            Json state={{"connected",cloudConnected},{"busy",localView?(localImportPending || localScan.valid()):(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
+            Json state={{"connected",cloudConnected},{"busy",localView?localBusy():(foregroundBusy || !libraryNextPlay.is_null() || !libraryNextOpen.is_null())},
                 {"user",utf8(cloudUser)},{"status",utf8(cloudStatus)},{"notice",utf8(toast)},
                 {"accounts",cloudAccounts},{"loginPlatform",loginPlatform},{"qr",libraryQr},{"avatar",libraryAvatar},{"playlists",std::move(playlists)},{"localPlaylists",localCatalog.playlists()},
                 {"pairing",{{"status",pairingState.status},{"mode",pairingState.mode},{"platforms",pairingState.platforms},
                     {"qr",pairingState.qr},{"code",pairingState.code},{"computerName",pairingState.computerName},
                     {"expiresAt",pairingState.expiresAt},{"results",pairingState.results},{"error",pairingState.error}}},
                 {"tracks",publicRows(tracks,(page-1)*50,50)},{"trackCount",tracks.size()},{"favoritesCount",cloudFavoritesCount},
-                {"playlistLoading",!localView && playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
+                {"playlistLoading",localView?localRead.valid():playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
                 {"playlistsRefreshing",playlistsRefreshing},{"favoritesCountKnown",favoritesCountKnown},
                 {"playlistId",visiblePlaylistId()},{"trackSnapshot",trackSnapshot()},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
                 {"search",publicRows(searchTracks,0,searchTracks.size())},{"keywords",searchQuery},{"searchPage",searchPage},
@@ -649,4 +641,12 @@ LibraryReply applicationLibrary(const std::string& name,const std::string& param
         ++libraryOperationId;libraryOperationKind=request.value("op","")=="tracks_start"?"tracks":request.value("op","");libraryOperationStatus="pending";libraryOperationError.clear();
         return reply({{"id",std::to_string(libraryOperationId)}});
     } catch(const std::exception& e) {return {400,e.what(),{}};}
+}
+
+LibraryReply applicationLibrary(const std::string& name,const std::string& parameters) {
+    return runLibraryCommand(name,parameters,nullptr);
+}
+void dispatchLibrary(const std::string& name,const std::string& parameters,LibraryCallback callback) {
+    auto reply=runLibraryCommand(name,parameters,&callback);
+    if(callback)callback(std::move(reply));
 }

@@ -58,6 +58,15 @@ public:
         return found==positions_.end()?-1:found->second;
     }
 
+    // Keep the live catalog's revision and references when publishing a worker-built index.
+    void publish(LibraryCatalog& prepared) {
+        tracks_.swap(prepared.tracks_);
+        folders_.swap(prepared.folders_);
+        members_.swap(prepared.members_);
+        positions_.swap(prepared.positions_);
+        version_.changed();
+    }
+
     // Build positions in catalog order, counting repeated membership only once.
     void replace(Json tracks, Json folders = Json::array()) {
         decltype(members_) next;

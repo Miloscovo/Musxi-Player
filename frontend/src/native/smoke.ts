@@ -454,6 +454,27 @@ export async function verifyWebPage() {
     await new Promise<void>((resolve,reject) => (window as unknown as CefTransport).cefQuery?.({request:JSON.stringify({version:1,command:'test.complete',params:{}}),persistent:false,onSuccess:()=>resolve(),onFailure:(_code,message)=>reject(new Error(message))}));
     return;
   }
+  if (new URLSearchParams(location.search).has('catalogSmoke')) {
+    const selector = 'button[aria-label="播放列表"]';
+    await waitFor(() => !!document.querySelector(selector));
+    document.querySelector<HTMLButtonElement>(selector)!.click();
+    await waitFor(() => !!document.querySelector('.queue-panel-header'));
+    await new Promise(requestAnimationFrame);
+    const interactive = Date.now();
+    let count = 0;
+    for (let i = 0; i < 300 && !count; ++i) {
+      const state = await native.library.getState();
+      count = state.localPlaylists?.[0]?.count ?? 0;
+      if (!count) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (!count) throw new Error('Catalog unavailable');
+    const params = { interactive, observed: Date.now(), count, restored: !!(await native.library.getState()).queueCurrentId };
+    await new Promise<void>((resolve,reject) => (window as unknown as CefTransport).cefQuery?.({
+      request:JSON.stringify({version:1,command:'test.complete',params}),persistent:false,
+      onSuccess:()=>resolve(),onFailure:(_code,message)=>reject(new Error(message))
+    }));
+    return;
+  }
   const updateScenario = new URLSearchParams(location.search).get('updatesSmoke');
   if (updateScenario) { await verifyUpdatesUI(updateScenario); return; }
   if (new URLSearchParams(location.search).has('desktopSmoke')) { await verifyDesktopWindow(); return; }

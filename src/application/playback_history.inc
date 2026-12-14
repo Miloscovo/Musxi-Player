@@ -160,6 +160,10 @@ bool restorePlaybackHistory(const fs::path& file) {
         if(position<0 || position>UINT32_MAX || volume<0 || volume>100)throw std::runtime_error("Invalid playback position");
         const auto current=saved.at("current").is_null()?Json(nullptr):playbackTrack(saved.at("current"));
         auto path=playbackCachePath(file.parent_path(),saved.at("cache").get<std::string>());
+        // Restored local queue entries must be playable before the first command.
+        if(localRead.valid() && ((current.is_object() && current.value("id","").rfind("local:",0)==0) ||
+            std::any_of(queue.begin(),queue.end(),[](const Json& row){return row.value("id","").rfind("local:",0)==0;})))
+            loadLocalCatalog(file.parent_path()/L"local-music.json");
         int localIndex=-1;
         if(current.is_object() && current.value("id","").rfind("local:",0)==0) {
             path.clear();localIndex=localCatalog.indexOf(current.at("id").get<std::string>());

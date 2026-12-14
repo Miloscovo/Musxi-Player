@@ -38,6 +38,49 @@ static int benchmarkLibrary() {
             require(localTracks.size()==size_t(count) && localFolders==folders && localIdHighWater==size_t(count) &&
                 localTracks.back().at("id")==last,"catalog round trip failed");
         });
+        for(int i=-1;i<5;++i) {
+            localCatalog.replace(Json::array());localLoaded=false;localIdHighWater=0;
+            using Clock=std::chrono::steady_clock;
+            auto start=Clock::now();
+            beginLocalRead(file);
+            auto submitted=Clock::now();
+            require(localRead.valid(),"catalog worker unavailable");
+            localRead.wait();
+            auto ready=Clock::now();
+            loadLocalCatalog(file);
+            auto published=Clock::now();
+            require(localCatalog.indexOf(last)==count-1 && localCatalog.view("local-folder:1").size()==size_t(count)
+                && localIdHighWater==size_t(count),"async index mismatch");
+            if(i>=0) {
+                result["submitMs"].push_back(std::chrono::duration<double,std::milli>(submitted-start).count());
+                result["readyMs"].push_back(std::chrono::duration<double,std::milli>(ready-start).count());
+                result["publishMs"].push_back(std::chrono::duration<double,std::milli>(published-ready).count());
+            }
+        }
+        measure("stageAndCommitMs",5,[&]{
+            require(stageLocalCatalog(localTracks,file,folders,localIdHighWater),"stage failed");
+            const auto start=std::chrono::steady_clock::now();
+            require(commitLocalCatalog(file),"commit failed");
+            result["renameMs"].push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+        });
+        result["renameMs"].erase(result["renameMs"].begin());
+        for(int i=-1;i<3;++i) {
+            using Clock=std::chrono::steady_clock;
+            const auto highWater=localIdHighWater;
+            const auto start=Clock::now();
+            localScan.start([=]{return prepareRemoval(file,last,"musxi:local",true,highWater);});
+            const auto submitted=Clock::now();
+            auto update=localScan.take();
+            const auto ready=Clock::now();
+            require(update.summary.at("staged") && update.removed.size()==1 && update.removed.count(last)
+                && update.catalog.tracks().size()==size_t(count-1) && localCatalog.indexOf(last)==count-1,
+                "staged removal changed live catalog");
+            if(i>=0) {
+                result["removeSubmitMs"].push_back(std::chrono::duration<double,std::milli>(submitted-start).count());
+                result["removeReadyMs"].push_back(std::chrono::duration<double,std::milli>(ready-start).count());
+            }
+        }
+        fs::remove(fs::path(file.wstring()+L".tmp"));
         measure("localLookupMs",20,[&]{
             const auto* row=findLocalTrack(last);
             require(row && row->at("id")==last,"local lookup failed");

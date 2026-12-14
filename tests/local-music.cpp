@@ -52,7 +52,30 @@ int main(int argc,char** argv) {
         fs::remove(folder/L"new.wav");fs::copy_file(fs::path(argv[1])/L"source.dsf",nested/L"另一首歌.DSF");
         const auto catalog=folder/L"local-music.json";
         requireLocal(saveLocalCatalog(overlap["tracks"],catalog,overlap["folders"]),"catalog save failed");
-        localLoaded=false;localCatalog.replace(Json::array());loadLocalCatalog(catalog);
+        localLoaded=false;localCatalog.replace(Json::array());
+        beginLocalRead(catalog);
+        requireLocal(localRead.valid() && !localLoaded,"startup joined catalog read");
+        requireLocal(!musxi::applicationLibrary("library.open",R"({"id":"musxi:local"})").code,"open during read failed");
+        auto loading=Json::parse(musxi::applicationLibrary("library.getState","{}").json);
+        requireLocal(loading.at("busy") && loading.at("playlistLoading") && localRead.valid(),"opening joined catalog read");
+        requireLocal(musxi::applicationLibrary("library.rescanLocal",R"({"id":"musxi:local"})").code==409,
+            "rescan raced startup");
+        localRead.wait();localTick();
+        requireLocal(localLoaded && !localRead.valid(),"catalog not published");
+        auto loaded=Json::parse(musxi::applicationLibrary("library.getState","{}").json);
+        requireLocal(!loaded.at("playlistLoading") && loaded.at("trackSnapshot")!=loading.at("trackSnapshot"),
+            "startup left stale pages");
+        localView=false;
+        auto staged=stageLocalScan(scan,catalog);
+        requireLocal(staged.summary.at("staged") && readLocalCatalog(catalog).catalog.tracks()==overlap["tracks"],
+            "unaccepted scan changed live file");
+        const auto blocked=folder/L"missing"/L"catalog.json";
+        requireLocal(!stageLocalScan(scan,blocked).summary.at("staged").get<bool>() && !fs::exists(blocked),
+            "unwritable scan appeared committed");
+        const auto legacy=folder/L"v1.json";
+        {std::ofstream out(legacy);out<<Json{{"version",1},{"tracks",scan["tracks"]}};}
+        auto migrated=std::async(std::launch::async,readLocalCatalog,legacy).get();
+        requireLocal(migrated.catalog.folders().size()==2 && migrated.catalog.tracks().size()==2,"legacy roots lost");
         requireLocal(localTracks==overlap["tracks"] && localFolders==overlap["folders"],"catalog did not survive reload");
         requireLocal(findLocalTrack(sharedId) && *findLocalTrack(sharedId)==*sharedRow,"indexed lookup failed");
         auto reordered=localTracks;
@@ -183,7 +206,12 @@ int main(int argc,char** argv) {
         const auto history=folder/L"playback-history.json";
         requireLocal(savePlaybackHistory(history),"playback history save failed");
         closeAudio();audioBackendStorage().reset();playbackQueue.replace(Json::array());playbackOrder="sequential";currentPlaybackTrack=nullptr;
+        requireLocal(saveLocalCatalog(localTracks,catalog,localFolders),"restart catalog save failed");
+        localCatalog.replace(Json::array());localLoaded=false;
+        beginLocalRead(catalog);
         requireLocal(restorePlaybackHistory(history),"playback history reload failed");
+        requireLocal(localLoaded && !localRead.valid() && localCatalog.indexOf(restoredId)>=0,
+            "local history raced startup read");
         const auto restoreDeadline=GetTickCount64()+8000;
         while(audioBackend().snapshot().pending && GetTickCount64()<restoreDeadline){pollAudio();Sleep(5);}
         const auto restored=audioBackend().snapshot();
@@ -204,7 +232,16 @@ int main(int argc,char** argv) {
         const auto sharedIndex=static_cast<size_t>(std::distance(localTracks.begin(),std::find_if(localTracks.begin(),localTracks.end(),[&](const Json& row){return row.at("id")==restoredId;})));
         playbackQueue.replace(localTracks);playbackQueue.select((int)sharedIndex);localView=true;localFolderId=rootId;
         const auto trackGeneration=audioBackend().snapshot().generation;
-        requireLocal(removeTrack({{"id",restoredId},{"playlistId",rootId}}).code==0,"scoped track removal failed");
+        const auto removal=Json{{"id",restoredId},{"playlistId",rootId}};
+        int callbacks=0,code=-1;
+        musxi::dispatchLibrary("library.removeLocalTrack",removal.dump(),[&](musxi::LibraryReply reply){
+            ++callbacks;code=reply.code;
+        });
+        requireLocal(!callbacks && localScan.valid() && inLocalFolder(localTracks[sharedIndex],rootId),
+            "removal published before storage commit");
+        requireLocal(removeTrack(removal).code==409,"concurrent catalog mutation accepted");
+        while(localScan.valid()){localTick();Sleep(1);}
+        requireLocal(callbacks==1 && code==0,"scoped track removal failed");
         requireLocal(localTracks.size()==2 && !inLocalFolder(localTracks[sharedIndex],rootId) && inLocalFolder(localTracks[sharedIndex],nestedId) && cloudQueue.size()==2,"scoped removal lost shared song or queue entry");
         requireLocal(localCatalog.view(localFolderId).size()==1 && localCatalog.playlists()[0]["count"]==1 && localCatalog.playlists()[1]["count"]==1,"scoped removal did not refresh folder counts");
         requireLocal(removeTrack({{"id",restoredId},{"playlistId",rootId}}).code==404,"scoped removal accepted a song outside that playlist");
@@ -227,6 +264,13 @@ int main(int argc,char** argv) {
         const auto nativeCatalog=cloud::dataDir()/L"local-music.json";
         std::error_code removeError;fs::remove(nativeCatalog,removeError);fs::create_directory(nativeCatalog);
         requireLocal(removeFolder({{"id",parentId}}).code==503 && localTracks==oldTracks && localFolders==oldFolders,"failed save changed the local catalog");
+        callbacks=0;code=-1;
+        musxi::dispatchLibrary("library.removeLocalFolder",Json{{"id",parentId}}.dump(),[&](musxi::LibraryReply reply){
+            ++callbacks;code=reply.code;
+        });
+        while(localScan.valid()){localTick();Sleep(1);}
+        requireLocal(callbacks==1 && code==503 && localTracks==oldTracks && localFolders==oldFolders,
+            "failed background removal changed catalog or lost callback");
         fs::remove(nativeCatalog);
         playbackQueue.replace(localTracks);playbackQueue.select(1);localFolderId=parentId;localView=true;
         const auto removalGeneration=audioBackend().snapshot().generation;

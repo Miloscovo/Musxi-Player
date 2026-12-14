@@ -494,7 +494,8 @@ void ready(void* window) {
     }
     // Match Chromium's UTF-8 escaping before using an exact navigation/IPC allowlist.
     CefURLParts parts;
-    const auto query=!updatesUiSmoke.empty()?"?smoke=1&updatesSmoke="+updatesUiSmoke:
+    const auto query=smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-catalog-smoke")?"?smoke=1&catalogSmoke=1":
+        !updatesUiSmoke.empty()?"?smoke=1&updatesSmoke="+updatesUiSmoke:
         smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-dynamic-wallpaper-smoke")?"?smoke=1&dynamicWallpaperSmoke=1":
         desktopSmoke?"?smoke=1&desktopSmoke=1":smoke?"?smoke=1":"";
     if(!CefParseURL(CefString(buffer).ToString()+query,parts)) {
@@ -606,13 +607,20 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     settings.windowless_rendering_enabled=!preview;
     wchar_t local[MAX_PATH]{};
     if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,local)))return 2;
-    const auto data=std::filesystem::path(local)/(preview?L"MusxiPlayer-Preview":testApp?L"MusxiPlayer-Test":L"MusxiPlayer");
+    const bool catalogSmoke=smoke && command->HasSwitch("cef-catalog-smoke");
+    if(catalogSmoke && !testApp)return 2;
+    const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
+    const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
+        std::filesystem::path(local)/(preview?L"MusxiPlayer-Preview":testApp?L"MusxiPlayer-Test":L"MusxiPlayer");
     std::error_code ec;std::filesystem::create_directories(data,ec);if(ec)return 2;
     if(!preview && !updateFixture){loadDesktopSettings(data);loadFullscreenAppOverlaySettings(data);loadMainWindow(data);}
     initShortcuts(data);
     CefString(&settings.root_cache_path)=(data/(updateFixture?L"cef-update-fixture-cache":smoke?L"cef-smoke-cache":L"cef-cache")).wstring();
     CefString(&settings.log_file)=(data/L"cef.log").wstring();
     settings.log_severity=LOGSEVERITY_WARNING;
+    // Overlap catalog parsing with CEF startup, including sessions restoring local audio.
+    if((catalogSmoke && !serial) || (!smoke && !preview && !updateFixture))
+        musxi::prefetchLocalCatalog((data/L"local-music.json").wstring());
     // CEF Browser UI uses the application's main thread; Renderer uses IPC.
     // A singleton redirect/early exit is not a successful IPC smoke test.
     if(!CefInitialize(CefMainArgs(instance),settings,app,sandbox))
@@ -635,6 +643,9 @@ int run(HINSTANCE instance,int show,void* sandbox) {
         hooks.takeMusicSourceInvalidations=musxi::cef_adapter::takeMusicSourceInvalidations;
         hooks.stopMusicSources=musxi::cef_adapter::shutdownExtensionRegistry;
     }
+    if(catalogSmoke && std::filesystem::exists(data/L"playback-history.json"))
+        hooks.catalogSmokeHistory=(data/L"playback-history.json").wstring();
+    if(serial)musxi::prefetchLocalCatalog((data/L"local-music.json").wstring(),true);
     musxi::setHostHooks(hooks);
     const int result=musxi::runApplication(instance);
     musxi::setHostHooks({});

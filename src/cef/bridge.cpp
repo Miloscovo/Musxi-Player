@@ -476,9 +476,10 @@ public:
                 callback->Success(Json{{"version",1},{"result",{{"enabled",testWindow_!=nullptr},{"maximized",testWindow_ && IsZoomed(testWindow_)},{"compact",mainWindowCompact()}}}}.dump());return true;
             }
             if(command.rfind("library.",0)==0) {
-                const auto reply=applicationLibrary(command,params.dump());
-                if(reply.code) callback->Failure(reply.code,reply.message);
-                else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                dispatchLibrary(command,params.dump(),[callback](LibraryReply reply) {
+                    if(reply.code) callback->Failure(reply.code,reply.message);
+                    else callback->Success(Json{{"version",1},{"result",Json::parse(reply.json)}}.dump());
+                });
                 return true;
             }
             if(smoke_ && testWindow_ && command=="test.resizeWindow") {
@@ -531,6 +532,14 @@ public:
                     callback->Failure(400,"Invalid command parameters");return true;
                 }
                 value=params[key].get<std::uint32_t>();
+            } else if(smoke_ && command=="test.complete" && url_.find("catalogSmoke=1")!=std::string::npos) {
+                if(params.size()!=4 || !params.at("restored").is_boolean() || !params.at("interactive").is_number_unsigned() ||
+                   !params.at("observed").is_number_unsigned() || !params.at("count").is_number_unsigned()) {
+                    callback->Failure(400,"Invalid catalog timings");return true;
+                }
+                const auto timing=params.dump()+"\n";
+                DWORD written=0;
+                WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),timing.data(),static_cast<DWORD>(timing.size()),&written,nullptr);
             } else if(!params.empty()) {callback->Failure(400,"Unexpected parameters");return true;}
             if(command=="player.getState") {
                 // The CEF Browser UI and Application share the native main thread.

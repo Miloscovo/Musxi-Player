@@ -1233,6 +1233,10 @@ ApplicationChanges takeApplicationChanges() {
     pendingChanges={};
     return changes;
 }
+void prefetchLocalCatalog(const std::wstring& file,bool synchronous) {
+    if(synchronous)loadLocalCatalog(fs::path(file));
+    else beginLocalRead(fs::path(file));
+}
 void setHostHooks(HostHooks hooks){hostHooks=hooks;}
 PlayerState applicationPlayerState(){return playerService().state();}
 bool applicationHasQueuedTracks(){return !cloudQueue.empty();}
@@ -1306,7 +1310,9 @@ LRESULT CALLBACK wndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
         applicationClosing=true;
         appUpdates.reset();
         if(hostHooks.connectCloud)savePlaybackHistory(cloud::dataDir()/L"playback-history.json",true);
-        localScan.stop();stopMatch();stopLyrics();applicationWindow=nullptr;
+        if(localRead.valid())localRead={};
+        localScan.stop();removalReply={};retiredCatalog={};
+        stopMatch();stopLyrics();applicationWindow=nullptr;
         KillTimer(hwnd,HostTick);KillTimer(hwnd,Tick);KillTimer(hwnd,PlaybackTick);
         if(hostHooks.stopMusicSources)hostHooks.stopMusicSources();
         cloudStop();closeAudio();
@@ -1338,10 +1344,12 @@ int runApplication(void* nativeInstance){
         appUpdates->setDownloader(std::make_unique<updates::Downloader>(cloud::dataDir()/L"update-downloads"));
     const auto session=hostHooks.connectCloud?cloud::readSession():Json(nullptr);
     if(hostHooks.connectCloud) {
-        loadLocalCatalog(cloud::dataDir()/L"local-music.json");
+        beginLocalRead(cloud::dataDir()/L"local-music.json");
         restorePlaybackHistory(cloud::dataDir()/L"playback-history.json");playbackSaveAt=GetTickCount64()+5000;
         if(hasCloudCredentials(session))cloudPlaylists=playlistSnapshots.load(cloud::dataDir()/L"online-playlists.json",session);
     }
+    if(!hostHooks.connectCloud && hostHooks.testProfile && !hostHooks.catalogSmokeHistory.empty())
+        restorePlaybackHistory(fs::path(hostHooks.catalogSmokeHistory));
     if(hostHooks.ready)hostHooks.ready(hwnd);
     if(hostHooks.tick)SetTimer(hwnd,HostTick,10,nullptr);
     if(hostHooks.connectCloud)cloudConnect(session);
