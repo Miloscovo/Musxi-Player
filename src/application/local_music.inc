@@ -306,7 +306,13 @@ void localTick() {
 }
 void playLocal(int index,bool resetFailures=true) {
     if(index<0 || index>=static_cast<int>(localTracks.size()))return;
-    if(!closeAudio()){notice(L"无法释放上一首歌曲，请重试");return;}
+    // A prepared boundary may have just changed the active track and cache owner.
+    cancelGapless();
+    // load() replaces the source. A separate unload can race ahead and destroy
+    // the shared client before the new local request reaches the output thread.
+    const bool replace=localActive && cloudTempPath.empty() && !playbackExclusive &&
+        preferredOutputDevice.empty() && audioBackend().snapshot().playing;
+    if(!replace && !closeAudio()){notice(L"无法释放上一首歌曲，请重试");return;}
     ++cloudGeneration;++libraryOperationId;playbackIntent.cancelPending();cloudAutoNext=false;playbackQueue.select(-1);
     if(resetFailures)cancelUnplayableSkip();else unplayableSkipAt=0;
     libraryQualityChange=false;currentQuality.clear();

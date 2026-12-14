@@ -163,7 +163,23 @@ int main(int argc,char** argv) {
         require(player.snapshot().phase==OutputPhase::Failed,"decode error not propagated");
         events=player.takeEvents();require(events.size()==1 && !events[0].ended && !events[0].error.empty(),"error event missing");
         player.load((folder/"source.wav").wstring());player.play();
-        waitFor(player,[](auto s){return s.positionMs>50;});player.unload();
+        waitFor(player,[](auto s){return s.positionMs>50;});
+        const auto before=player.snapshot();
+        player.prepareNext((folder/"source.mp3").wstring(),42);
+        player.load((folder/"source.flac").wstring());
+        const auto replacement=waitFor(player,[](auto s){return s.metadataReady;});
+        require(replacement.phase==OutputPhase::Ready && replacement.positionMs==0 &&
+            replacement.generation==before.generation+1 && replacement.outputDeviceId==before.outputDeviceId &&
+            replacement.volumePercent==before.volumePercent && !replacement.transitionToken &&
+            player.takeEvents().empty(),"shared replacement retained old track state");
+        player.play();waitFor(player,[](auto s){return s.positionMs>50;});
+        for(const auto& device:devices)if(device.id!=initial.outputDeviceId) {
+            player.load((folder/"source.wav").wstring(),device.id);
+            require(player.snapshot().outputDeviceId==device.id,"replacement ignored endpoint change");
+            std::cout<<"PASS alternate shared endpoint selection without autoplay\n";
+            break;
+        }
+        player.unload();
         player.load((folder/"long.wma").wstring());waitFor(player,[](auto s){return s.durationMs>0;});
         player.seek(170000);player.play();
         const auto cancelStart=std::chrono::steady_clock::now();player.unload();

@@ -319,15 +319,65 @@ struct WasapiPlayer::Impl {
         // Already submitted next-track frames must be flushed when the queue changes.
         if(boundaryToken)resetTo(state.positionMs);
     }
+    enum class Replacement { Reused, Disabled, NoClient, Ineligible, Stopped, Changed, Residual, DeviceError };
+    Replacement resetSharedClient() {
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+        if(!timing::enableReuse)return Replacement::Disabled;
+#endif
+        if(!client)return Replacement::NoClient;
+        if(exclusive || !preferredDevice.empty() || !usingDefault || !volume)return Replacement::Ineligible;
+        if(!running || !source)return Replacement::Stopped;
+        try {
+            auto endpoint=currentDevice();
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+            if(timing::fault==timing::Fault::Changed)endpoint.clear();
+#endif
+            if(endpoint!=deviceId)return Replacement::Changed;
+            check(client->Stop(),"Stop before replacement");
+            running=false;
+            cancelDecode();
+            check(client->Reset(),"Flush before replacement");
+            UINT32 padding=0;
+            UINT64 ticks=0;
+            check(client->GetCurrentPadding(&padding),"Check flushed padding");
+            check(clock->GetPosition(&ticks,nullptr),"Check reset clock");
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+            if(timing::fault==timing::Fault::Invalidated)check(AUDCLNT_E_DEVICE_INVALIDATED,"Simulated disconnect");
+            if(timing::fault==timing::Fault::Padding)padding=1;
+#endif
+            if(padding || ticks)return Replacement::Residual;
+            applyVolume();
+            deviceCheck=std::chrono::steady_clock::now();
+            return Replacement::Reused;
+        } catch(const OutputError&) {
+            return Replacement::DeviceError;
+        }
+    }
     void loadFile(const std::wstring& file) {
-        release();path=file;wanted=false;submitted=baseFrame=trackStart=0;
-        const auto generation=state.generation+1;const auto gain=state.volumePercent;
-        state={};state.generation=generation;state.volumePercent=gain;events.clear();
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+        const auto begin=timing::now();
+#endif
+        const auto decision=resetSharedClient();
+        const bool reuse=decision==Replacement::Reused;
+        if(!reuse)release();
+        path=file;wanted=false;submitted=baseFrame=trackStart=0;
+        OutputSnapshot fresh;
+        fresh.generation=state.generation+1;
+        fresh.volumePercent=state.volumePercent;
+        if(reuse) {
+            fresh.format=state.format;
+            fresh.capacityFrames=state.capacityFrames;
+            fresh.outputDeviceId=deviceId;
+        }
+        state=std::move(fresh);events.clear();
 #ifdef MUSXI_PLAYBACK_BENCHMARK
         timing::reset();
-        timing::first(timing::deviceBegin);
+        constexpr const char* reasons[]={"reused","disabled","no_client","ineligible","stopped","changed","residual","device_error"};
+        timing::decision=reasons[static_cast<int>(decision)];
+        timing::reused=reuse;
+        timing::deviceBegin=reuse?begin:timing::now();
 #endif
-        if(!exclusive)openDevice();
+        if(!exclusive && !reuse)openDevice();
 #ifdef MUSXI_PLAYBACK_BENCHMARK
         timing::first(timing::deviceReady);
 #endif

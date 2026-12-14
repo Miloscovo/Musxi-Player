@@ -265,6 +265,26 @@ int main() try {
         require(!fs::exists(cache),"failed fallback leaked prepared cache");
         cancelUnplayableSkip();
     }
+    output->rejectLoad=false;
+    playbackQueue.replace(Json::array({a,b}));localCatalog.replace(cloudQueue);
+    playLocal(0);
+    output->rejectUnload=true;
+    playLocal(1);
+    require(audioTrackId=="local:b" && output->current==L"b.wav" && cloudCurrent==1,
+        "shared local replacement issued an intermediate unload");
+    playbackExclusive=true;
+    playLocal(0);
+    require(audioTrackId=="local:b" && output->current==L"b.wav","exclusive replacement bypassed unload");
+    playbackExclusive=false;
+    output->rejectUnload=false;
+    const auto activeCache=directory/L"active.wav";
+    {std::ofstream stream(activeCache);stream<<"fixture";}
+    cloudTempPath=output->current=activeCache.wstring();
+    localActive=false;audioTrackId="netease:1";
+    playLocal(0);
+    collectAudioCaches();
+    require(!fs::exists(activeCache) && cloudTempPath.empty() && audioTrackId=="local:a",
+        "local replacement retained cloud cache");
     fs::remove(file);fs::remove(directory);audioBackendStorage().reset();
     std::cout<<"PASS application gapless preparation, boundary identity, loop, cancellation, random fallback and cloud handoff\n";
     return 0;
