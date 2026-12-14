@@ -323,13 +323,23 @@ struct WasapiPlayer::Impl {
         release();path=file;wanted=false;submitted=baseFrame=trackStart=0;
         const auto generation=state.generation+1;const auto gain=state.volumePercent;
         state={};state.generation=generation;state.volumePercent=gain;events.clear();
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+        timing::reset();
+        timing::first(timing::deviceBegin);
+#endif
         if(!exclusive)openDevice();
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+        timing::first(timing::deviceReady);
+#endif
         state.phase=OutputPhase::Ready;startDecode(0);
     }
     void position() {
         if(!clock)return;
         UINT64 ticks=0;check(clock->GetPosition(&ticks,nullptr),"Read output clock");
         const auto frames=std::min(submitted,static_cast<UINT64>(static_cast<long double>(ticks)*state.format.sampleRate/frequency));
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+        if(running && frames)timing::first(timing::clockAdvance);
+#endif
         if(boundaryToken && frames>=boundaryFrame) {
             trackStart=boundaryFrame;baseFrame=0;path=boundaryPath;state.durationMs=boundaryDuration;
             state.transitionToken=boundaryToken;boundaryToken=0;boundaryPath.clear();
@@ -425,9 +435,15 @@ struct WasapiPlayer::Impl {
             write(data,current->pcm.data()+current->head,first);
             if(first<samples)write(data+first*(bits/8),current->pcm.data(),samples-first);
             check(render->ReleaseBuffer(frames,muted?AUDCLNT_BUFFERFLAGS_SILENT:0),"Submit output buffer");
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+            timing::first(timing::submit);
+#endif
             current->head=(current->head+samples)%current->pcm.size();current->count-=samples;submitted+=frames;padding+=frames;current->space.notify_one();
             lock.unlock();
             if(!running){check(client->Start(),"Start output");running=true;state.phase=OutputPhase::Playing;}
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+            if(running)timing::first(timing::start);
+#endif
             if(padding>=endpointFrames)return;
         }
     }

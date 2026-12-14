@@ -1,5 +1,8 @@
 #pragma once
 #include "ffmpeg_decoder.hpp"
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+#include "playback-timing.hpp"
+#endif
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
@@ -25,6 +28,9 @@ struct DecodedSource {
     DecodedSource(std::wstring file,PcmFormat format,std::int64_t ms=0):pcm(static_cast<std::size_t>(format.sampleRate/2)*format.channels),outputFormat(format),path(std::move(file)) {
         worker=std::thread([this,format,ms]{
             try {
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+                timing::first(timing::open);
+#endif
                 FfmpegDecoder decoder(&cancelled);decoder.open(path,format.sampleRate?format:PcmFormat{});
                 const auto& info=decoder.info();
                 {
@@ -41,7 +47,13 @@ struct DecodedSource {
                 if(ms)decoder.seek(ms);
                 {std::lock_guard<std::mutex> lock(mutex);duration=decoder.info().durationMs;replayGain=decoder.info().replayGain;ready=true;}
                 while(!cancelled) {
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+                    timing::first(timing::read);
+#endif
                     auto block=decoder.read(4096);
+#ifdef MUSXI_PLAYBACK_BENCHMARK
+                    if(!block.samples.empty())timing::first(timing::pcm);
+#endif
                     if(block.endOfStream){std::lock_guard<std::mutex> lock(mutex);eof=true;break;}
                     std::size_t at=0;
                     while(at<block.samples.size()) {

@@ -204,6 +204,16 @@ if(BUILD_TESTING AND MUSXI_ENABLE_FFMPEG)
     target_link_libraries(audio-gapless PRIVATE music_audio_wasapi)
     add_custom_command(TARGET audio-gapless POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${FFmpeg_RUNTIME_FILES} "$<TARGET_FILE_DIR:audio-gapless>" COMMAND_EXPAND_LISTS)
+    # Compile probes into a separate executable only. The shipping backend stays uninstrumented.
+    add_executable(playback-latency EXCLUDE_FROM_ALL tests/playback-latency.cpp
+      src/audio/wasapi_player.cpp src/audio/ffmpeg_backend.cpp)
+    musxi_standard(playback-latency 17)
+    target_compile_definitions(playback-latency PRIVATE MUSXI_PLAYBACK_BENCHMARK)
+    target_include_directories(playback-latency PRIVATE tests)
+    target_link_libraries(playback-latency PRIVATE music_core music_lyrics music_updates music_audio_decoder
+      music_playlist_snapshot shell32 ole32 crypt32 uuid)
+    add_custom_command(TARGET playback-latency POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${FFmpeg_RUNTIME_FILES} "$<TARGET_FILE_DIR:playback-latency>" COMMAND_EXPAND_LISTS)
     add_executable(audio-application tests/audio-application.cpp)
     musxi_standard(audio-application 17)
     add_executable(local-music tests/local-music.cpp)
