@@ -182,7 +182,7 @@ void recoverySamples(const fs::path& folder,Json& report) {
 
 void serviceSamples(const fs::path& folder,Json& report) {
     accountState.setConnected(cloudInitialized=true);
-    cloudAudioJobsSupported=true;
+    audioJob.observeCapabilities({{"ok",true},{"data",{{"audioJobs",true}}}});
     const Json track={{"id","netease:1"},{"name","Fixture"}};
     const auto path=folder/("benchmark-"+std::to_string(GetCurrentProcessId())+".flac");
     for(int trial=0;trial<=5;++trial)for(const std::string scenario:{"rejected","cached","delayed"}) {

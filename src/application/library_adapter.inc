@@ -218,7 +218,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             const auto currentId=visiblePlaylistId();
             if(id!=currentId)return {409,"歌单已切换，请重试",{}};
             if(!localView && !cloudConnected && !externalTrack(id))return {409,"请先扫码登录",{}};
-            if(!localView && (playlistLoading || playlistIncomplete))return {409,"请等待歌单完整加载后播放整个歌单",{}};
+            if(!localView && !playlistJob.complete())return {409,"请等待歌单完整加载后播放整个歌单",{}};
             if(!libraryNextPlay.is_null() || (cloudBusy() && cloudOperation!="audio" && !cloudPlaybackMessage()))return {409,"正在处理请求，请稍后重试",{}};
             const auto tracks=localView?localCatalog.view(localFolderId):TrackView(cloudTracks);
             if(!tracks.size())return {409,"歌单中暂无歌曲",{}};
@@ -303,7 +303,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
                 const auto external=externalMusicPlatform(audioTrackId);
                 if(!external.empty())platforms.push_back(external);
             }
-            const bool foregroundBusy=libraryJob.active() || cloudAudioInFlight() || (cloudBusy() && !cloudPlaybackMessage() && cloudOperation!="audio_prepare" && cloudOperation!="audio_prepared" && cloudOperation!="audio_cancel" && cloudOperation!="tracks_progress" && cloudOperation!="tracks_start" && cloudOperation!="startup" && cloudOperation!="startup_state" && cloudOperation!="discovery");
+            const bool foregroundBusy=libraryJob.active() || cloudAudioInFlight() || (cloudBusy() && !cloudPlaybackMessage() && cloudOperation!="audio_prepare" && cloudOperation!="audio_prepared" && cloudOperation!="audio_cancel" && !playlistJob.isMessage(cloudOperation) && cloudOperation!="startup" && cloudOperation!="startup_state" && cloudOperation!="discovery");
             auto playlists=publicRows(cloudPlaylists,0,10000);
             for(const auto& entry:externalCollections)
                 for(auto& row:publicRows(entry.second,0,1000))playlists.push_back(std::move(row));
@@ -314,7 +314,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
                     {"qr",pairingState.qr},{"code",pairingState.code},{"computerName",pairingState.computerName},
                     {"expiresAt",pairingState.expiresAt},{"results",pairingState.results},{"error",pairingState.error}}},
                 {"tracks",publicRows(tracks,(page-1)*50,50)},{"trackCount",tracks.size()},{"favoritesCount",cloudFavoritesCount},
-                {"playlistLoading",localView?localRead.valid():playlistLoading},{"playlistIncomplete",!localView && playlistIncomplete},
+                {"playlistLoading",localView?localRead.valid():playlistJob.loading()},{"playlistIncomplete",!localView && playlistJob.incomplete()},
                 {"playlistsRefreshing",playlistsRefreshing},{"favoritesCountKnown",favoritesCountKnown},
                 {"playlistId",visiblePlaylistId()},{"trackSnapshot",trackSnapshot()},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
                 {"search",publicRows(searchTracks,0,searchTracks.size())},{"keywords",searchQuery},{"searchPage",searchPage},
@@ -520,13 +520,13 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
                 for(const auto& entry:externalCollections)for(const auto& row:entry.second)
                     if(row.at("id")==id)collection=&row;
                 if(!collection)return {404,"找不到外置音源歌单，请重新加载",{}};
-                localView=false;playlistLoading=false;playlistIncomplete=false;playlistLoadToken.clear();
+                localView=false;playlistJob.reset();
                 requestMusicSource({{"op","tracks"},{"id",id},{"name",collection->at("name")}});
             } else return {400,"无效外置音源参数",{}};
             ++libraryOperationId;libraryOperationKind=cloudOperation;libraryOperationStatus="pending";libraryOperationError.clear();
             return reply({{"id",std::to_string(libraryOperationId)}});
         }
-        if(name=="library.open" && cloudBusy() && (cloudOperation=="tracks_progress" || cloudOperation=="tracks_start" || cloudOperation=="startup" || cloudOperation=="startup_state" || cloudOperation=="discovery")) {
+        if(name=="library.open" && cloudBusy() && (playlistJob.isMessage(cloudOperation) || cloudOperation=="startup" || cloudOperation=="startup_state" || cloudOperation=="discovery")) {
             if(p.size()!=1)return {400,"无效歌单参数",{}};
             const auto id=requiredText(p,"id");
             if(!discoveryRow(id,true)) {
@@ -565,8 +565,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             localView=false;
             resetCloudPlaylist(id);cloudPlaylistName=recommended?cloudText(*recommended,"name"):L"云端收藏整合";
             for(const auto& row:cloudPlaylists)if(row.value("id","")==id)cloudPlaylistName=cloudText(row,"name");
-            playlistLoadToken=std::to_string(++playlistLoadSequence);playlistRevision=-1;playlistLoading=true;playlistIncomplete=false;playlistPollAt=0;
-            request={{"op","tracks_start"},{"id",id},{"token",playlistLoadToken}};
+            request=playlistJob.start(id);
         } else if(name=="library.menu" || name=="library.favorite" || name=="library.add") {
             auto id=requiredText(p,"id");if(!knownTrack(id)) return {404,"歌曲不存在",{}};
             if(externalTrack(id)) {

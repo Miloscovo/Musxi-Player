@@ -232,7 +232,7 @@ int main() try {
         require(!libraryBusy() && audioTrackId==selected && cloudStatus==status && libraryOperationStatus=="completed",
             "background completion changed playback");
         require(operation=="sync"?cloudPlaylists==Json::array({second}):searchQuery=="done","background result lost");
-        closeAudio();playbackQueue.clear();cloudRequestOverride=nullptr;cloudAudioJobsSupported=false;startupRevision=-1;
+        closeAudio();playbackQueue.clear();cloudRequestOverride=nullptr;audioJob.disconnect();startupRevision=-1;
     }
     const auto drain=[&]{
         const auto start=GetTickCount64();
@@ -282,7 +282,8 @@ int main() try {
         const auto identity="ext:org.example.synthetic:00000000000000000000000000000000:61";
         const auto track=Json{{"id",identity},{"name","Synthetic"}};
         if(externalResult==ExternalResult::Exception)throw std::runtime_error("synthetic transport exception");
-        if(op=="search")return {0,{},Json{{"tracks",Json::array({track})},{"keywords","tone"},{"page",1}}.dump()};
+        // An extension cannot advertise the built-in service's audio protocol.
+        if(op=="search")return {0,{},Json{{"tracks",Json::array({track})},{"keywords","tone"},{"page",1},{"audioJobs",true}}.dump()};
         const auto path=fs::temp_directory_path()/L"musxi-application-gapless"/(replayCache?L"replay.audio":L"external.audio");
         if(op=="audio_prepare")return {0,{},Json{{"status","ready"},{"data",{{"path",path.u8string()},{"track",track}}}}.dump()};
         if(op=="audio" && externalResult==ExternalResult::Failure)return {503,"obsolete",{}};
@@ -293,6 +294,9 @@ int main() try {
         "external search required a built-in account");
     drain();
     require(searchTracks.size()==1 && searchTracks[0].at("id")==externalId,"external search did not reach results");
+    Json legacyRequest={{"op","audio"}};
+    audioJob.prepare(legacyRequest,cloudGeneration);
+    require(legacyRequest["op"]=="audio","extension changed built-in audio capability");
     require(!musxi::applicationLibrary("library.play",Json{{"source","search"},{"id",externalId}}.dump()).code,
         "external playback required a built-in account");
     drain();

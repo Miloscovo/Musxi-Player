@@ -11,7 +11,81 @@ void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
 }
 
+void checkAudioJob() {
+    musxi::AudioJob job;
+    Json request={{"op","audio"},{"id","a"}};
+    job.observeCapabilities({{"ok",false},{"data",{{"audioJobs",true}}}});
+    job.prepare(request,1);
+    check(request["op"]=="audio" && !request.contains("token") && !job.poll(0),"legacy audio changed");
+    job.observeCapabilities({{"ok",true},{"data",{{"audioJobs",true}}}});
+    job.prepare(request,2);
+    check(request["op"]=="audio_start" && request["token"]=="2" && job.owns(2),"job dispatch");
+    std::string op="audio_start";
+    Json reply={{"ok",true},{"data",{{"token","2"},{"status","pending"}}}};
+    check(!job.consume(op,reply,2) && op.empty() && job.owns(2),"pending job ended");
+    check(job.poll(100)==Json{{"op","audio_result"},{"token","2"}} &&
+        !job.poll(114) && job.poll(115).has_value(),"audio poll deadline");
+
+    request={{"op","audio"},{"id","a"}};
+    job.prepare(request,3);
+    op="audio_result";
+    reply={{"ok",true},{"data",{{"token","2"},{"status","ready"},{"data",{{"path","old"}}}}}};
+    check(!job.consume(op,reply,2) && op=="audio" && reply["data"]["path"]=="old" &&
+        job.owns(3) && job.poll(116).value()["token"]=="3","late cache or new job lost");
+    check(!job.cancelSuperseded(3) && job.cancelSuperseded(4)==Json{{"op","audio_job_cancel"},{"token","3"}} &&
+        !job.cancelSuperseded(4) && !job.poll(500),"cancel must release once");
+
+    request={{"op","audio"}};
+    job.prepare(request,4);
+    op="audio_result";
+    reply={{"ok",true},{"data",{{"token","wrong"},{"status","pending"}}}};
+    check(job.consume(op,reply,4) && op=="audio" && !reply.at("ok").get<bool>() &&
+        !job.owns(4),"malformed reply kept job alive");
+    request={{"op","audio"}};
+    job.prepare(request,5);
+    job.disconnect();
+    request={{"op","audio"}};
+    job.prepare(request,6);
+    check(!job.owns(5) && !job.poll(600) && request["op"]=="audio","stale capability after disconnect");
+}
+
+void checkPlaylistJob() {
+    using Result=musxi::PlaylistJob::Result;
+    musxi::PlaylistJob job;
+    const auto first=job.start("list");
+    check(job.loading() && !job.complete() && !job.incomplete(),"initial playlist state");
+    Json data={{"token",first.at("token")},{"revision",1},{"status","pending"}};
+    check(job.consume(data)==Result::Accepted && job.poll(100).value().at("revision")==1 &&
+        !job.poll(299) && job.poll(300).has_value(),"playlist poll deadline");
+    const auto second=job.start("list");
+    check(job.consume(data)==Result::Stale && job.loading() &&
+        job.poll(301).value().at("revision")==-1,"reopen inherited previous job");
+    data["token"]=second.at("token");
+    data["revision"]=5;
+    check(job.consume(data)==Result::Accepted,"missing pending metadata");
+    data["revision"]=3;data["status"]="completed";
+    check(job.consume(data)==Result::Stale && job.loading(),"late completion closed a newer revision");
+    data["revision"]=6;data["playlist"]={{"id","other"}};data["tracks"]=Json::array();
+    check(job.consume(data)==Result::Invalid && job.incomplete() && !job.poll(800),
+        "wrong playlist accepted");
+    data["playlist"]["id"]="list";
+    data["token"]=job.start("list").at("token");
+    data["warnings"]=Json::array({"partial"});
+    check(job.consume(data)==Result::Accepted && !job.loading() && job.incomplete(),
+        "warnings allowed incomplete snapshot");
+    data["token"]=job.start("list").at("token");
+    job.interrupt();
+    check(job.consume(data)==Result::Stale && !job.complete() && !job.poll(900),"interrupted job revived");
+    job.reset();
+    check(job.complete() && job.start("list").at("token")!=first.at("token"),"reused playlist token");
+    data["token"]=job.start("list").at("token");
+    data["status"]="unknown";
+    check(job.consume(data)==Result::Invalid && job.incomplete(),"unknown playlist status accepted");
+}
+
 int main() try {
+    checkAudioJob();
+    checkPlaylistJob();
     musxi::LibraryJob job;
     Json request={{"op","sync"}};
     job.prepare(request);

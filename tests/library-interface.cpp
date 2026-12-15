@@ -115,7 +115,7 @@ int main(int argc,char** argv) try {
             "guest could access personalized song recommendations");
         require(invoke("library.open",{{"id",recommended["id"]}}).code==0 && dispatched["op"]=="tracks_start",
             "guest could not open a recommended playlist");
-        (void)cloudFuture.get();playlistLoading=false;playlistLoadToken.clear();cloudPlaylistId.clear();
+        (void)cloudFuture.get();playlistJob.reset();cloudPlaylistId.clear();
         require(invoke("library.discover",{{"platform","netease"},{"kind","playlists"},{"token","next-view"}}).code==0
             && dispatched["op"]=="discovery","second discovery request did not start");
         require(invoke("library.login",{{"platform","netease"}}).code==0 && dispatched["op"]=="discovery",
@@ -303,19 +303,18 @@ int main(int argc,char** argv) try {
             dispatch=request;
             return Json{{"ok",true},{"data",{{"token",request.value("token","")},{"status","pending"}}}};
         };
-        cloudAudioJobsSupported=true;
+        audioJob.observeCapabilities({{"ok",true},{"data",{{"audioJobs",true}}}});
         const auto oldGeneration=++cloudGeneration;
         cloudRequest({{"op","audio"},{"id","0"}});
         require(dispatch["op"]=="audio_start" && dispatch["token"]==std::to_string(oldGeneration),
             "audio job capability did not select the short request path");
-        cloudAudioPollAt=GetTickCount64()+60000;
         cloudTick();
-        require(cloudAudioInFlight() && !cloudBusy(),"background point playback held the IPC response slot");
+        require(cloudAudioInFlight() && cloudPlaybackMessage() && dispatch["op"]=="audio_result",
+            "pending audio did not yield to a short poll");
         require(invoke("library.play",{{"source","library"},{"id","1"}}).code==0,"a pending audio job blocked the next selection");
         cloudTick();
         require(dispatch["op"]=="audio_start" && dispatch["id"]=="1" && libraryPlayTrackId=="1","the next song waited for the old audio job");
         (void)cloudFuture.get();
-        cloudAudioPollAt=GetTickCount64()+60000;
         const auto currentStatus=cloudStatus;
         std::promise<Json> late;cloudFuture=late.get_future();cloudOperation="audio_result";requestGeneration=oldGeneration;
         late.set_value({{"ok",true},{"data",{{"token",std::to_string(oldGeneration)},{"status","failed"},{"error","late fixture failure"}}}});
@@ -326,7 +325,7 @@ int main(int argc,char** argv) try {
         cloudTick();
         require(dispatch["op"]=="audio_job_cancel","cancel did not release the pending service job");
         (void)cloudFuture.get();
-        cloudAudioJobsSupported=false;
+        audioJob.disconnect();
         cloudRequestOverride=nullptr;playbackQueue.replace(previousQueue);cloudStatus=previousStatus;
     }
     cloudTracks[0]["cover"]="https://example.com/known";
@@ -367,7 +366,7 @@ int main(int argc,char** argv) try {
         require(invoke("library.open",{{"id","netease:ready"}}).code==0,"ready platform waited for slow startup work");
         require(invoke("library.open",{{"id","qq:cached"}}).code==409,"unverified cached playlist was interactive");
         cloudFuture.get();cloudRequestOverride=nullptr;
-        startupPending=playlistsRefreshing=playlistLoading=false;favoritesCountKnown=true;startupRevision=-1;
+        startupPending=playlistsRefreshing=false;playlistJob.reset();favoritesCountKnown=true;startupRevision=-1;
         accountState.update(beforeAccounts,cloudConnected);cloudPlaylists=beforeLists;cloudTracks=beforeTracks;cloudPlaylistId=beforeId;cloudInitialized=beforeInitialized;
     }
     complete("search",{{"ok",true},{"data",{{"tracks",Json::array()},{"keywords","needle"},{"page",2},{"total",0},{"hasMore",false}}}});
@@ -383,9 +382,13 @@ int main(int argc,char** argv) try {
     require(libraryOperationStatus=="failed","malformed response reported success");
     {
         const auto previousTracks=cloudTracks,previousQueue=cloudQueue;const auto previousId=cloudPlaylistId;
-        accountState.setConnected(true);playlistLoadToken="fixture";playlistLoading=true;playlistPollAt=GetTickCount64()+60000;
+        accountState.setConnected(true);
+        const auto start=playlistJob.start("list");
+        // Simulate an already-dispatched poll without allowing network access.
+        const auto poll=playlistJob.poll(GetTickCount64()+60000);
+        require(poll && poll->at("token")==start.at("token"),"progress token mismatch");
         cloudPlaylistId="list";cloudTracks=Json::array();
-        auto progress=Json{{"token","fixture"},{"status","pending"},{"playlist",{{"id","list"},{"name","Fixture"}}},
+        auto progress=Json{{"token",start.at("token")},{"status","pending"},{"playlist",{{"id","list"},{"name","Fixture"}}},
             {"tracks",Json::array({{{"id","partial"},{"name","First"}}})}};
         complete("tracks_progress",{{"ok",true},{"data",progress}});
         const auto partial=Json::parse(invoke("library.getState").json);
@@ -393,6 +396,17 @@ int main(int argc,char** argv) try {
         progress["revision"]=2;
         complete("tracks_progress",{{"ok",true},{"data",progress}});
         require(Json::parse(invoke("library.getState").json).at("trackSnapshot")==partial.at("trackSnapshot"),"identical tracks invalidated cached pages");
+        auto stale=progress;
+        stale["revision"]=1;
+        stale["tracks"]=Json::array();
+        stale["playlists"]=Json::array();
+        stale["favoritesCount"]=123456u;
+        const auto beforeLists=cloudPlaylists;
+        const auto beforeFavorites=cloudFavoritesCount;
+        complete("tracks_progress",{{"ok",true},{"data",stale}});
+        require(cloudPlaylists==beforeLists && cloudFavoritesCount==beforeFavorites &&
+            Json::parse(invoke("library.getState").json).at("trackSnapshot")==partial.at("trackSnapshot"),
+            "stale playlist metadata changed published state");
         progress["tracks"].push_back({{"id","extra"},{"name","Second"}});
         complete("tracks_progress",{{"ok",true},{"data",progress}});
         const auto appended=Json::parse(invoke("library.getState").json);
@@ -413,17 +427,36 @@ int main(int argc,char** argv) try {
         invoke("library.cancel");
         progress["status"]="failed";progress["error"]="Incomplete";
         complete("tracks_progress",{{"ok",true},{"data",progress}});
-        require(!playlistLoading && playlistIncomplete && cloudTracks.size()==1,"failed playlist lost its partial/incomplete state");
+        require(!playlistJob.loading() && playlistJob.incomplete() && cloudTracks.size()==1,"failed playlist lost its partial/incomplete state");
         require(invoke("library.playPlaylist",{{"id","list"}}).code==409,"failed partial list was queued as complete");
-        progress.erase("playlist");playlistLoading=true;
+        progress.erase("playlist");progress["token"]=playlistJob.start("list").at("token");
         complete("tracks_progress",{{"ok",true},{"data",progress}});
-        require(!playlistLoading && playlistIncomplete,"malformed progress left the playlist loading forever");
-        playlistIncomplete=false;playlistLoadToken.clear();
+        require(!playlistJob.loading() && playlistJob.incomplete(),"malformed progress left the playlist loading forever");
+        playlistJob.reset();
         cloudTracks=previousTracks;playbackQueue.replace(previousQueue);cloudPlaylistId=previousId;
+        const auto previousStart=playlistJob.start("old");
         std::promise<Json> polling;cloudFuture=polling.get_future();cloudOperation="tracks_progress";
         require(invoke("library.open",{{"id","p"}}).code==0 && libraryNextOpen.value("id","")=="p","progress polling rejected the next playlist selection");
         require(invoke("library.open",{{"id","missing"}}).code==404,"queued playlist selection bypassed validation");
-        libraryNextOpen=nullptr;polling.set_value(Json::object());cloudFuture.get();
+        Json dispatched;
+        cloudRequestOverride=[&](const Json& request)->Json {
+            dispatched=request;
+            return {{"ok",true},{"data",{{"token",request.at("token")},{"status","completed"},
+                {"revision",1},{"playlist",{{"id","p"},{"name","Next"}}},{"tracks",Json::array()}}}};
+        };
+        stale["token"]=previousStart.at("token");
+        stale["playlist"]["id"]="old";
+        polling.set_value({{"ok",true},{"data",stale}});
+        cloudTick();
+        require(dispatched["op"]=="tracks_start" && dispatched["id"]=="p" &&
+            dispatched["token"]!=previousStart.at("token") && cloudPlaylists==beforeLists &&
+            cloudFavoritesCount==beforeFavorites && libraryOperationStatus=="pending",
+            "old response displaced the queued playlist");
+        cloudTick();
+        require(playlistJob.complete() && cloudPlaylistId=="p" && libraryOperationStatus=="completed",
+            "new playlist did not finish");
+        cloudRequestOverride=nullptr;
+        cloudTracks=previousTracks;cloudPlaylistId=previousId;
     }
     libraryMenuRequested=true;
     complete("song_menu",{{"ok",true},{"data",{{"id","0"},{"liked",true},{"canFavorite",true},{"playlists",Json::array()}}}});
