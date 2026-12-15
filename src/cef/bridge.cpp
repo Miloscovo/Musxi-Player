@@ -532,6 +532,16 @@ public:
                     callback->Failure(400,"Invalid command parameters");return true;
                 }
                 value=params[key].get<std::uint32_t>();
+            } else if(smoke_ && command=="test.complete" && url_.find("resourceSmoke=1")!=std::string::npos) {
+                if(params.size()!=5 || !testWindow_ || IsWindowVisible(testWindow_)) {
+                    callback->Failure(400,"Invalid tray measurement");return true;
+                }
+                for(const auto key:{"idle","playing","trayPlaying","trayIdle","end"}) {
+                    if(!params.at(key).is_number_unsigned()){callback->Failure(400,"Invalid sample time");return true;}
+                }
+                const auto timing=params.dump()+"\n";
+                DWORD written=0;
+                WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),timing.data(),static_cast<DWORD>(timing.size()),&written,nullptr);
             } else if(smoke_ && command=="test.complete" && url_.find("catalogSmoke=1")!=std::string::npos) {
                 if(params.size()!=4 || !params.at("restored").is_boolean() || !params.at("interactive").is_number_unsigned() ||
                    !params.at("observed").is_number_unsigned() || !params.at("count").is_number_unsigned()) {

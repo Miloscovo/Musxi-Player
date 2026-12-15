@@ -49,6 +49,7 @@ void pumpCefMessages() {
 HWND testWindow=nullptr;
 HWND recoveryText=nullptr,retryButton=nullptr,exitButton=nullptr;
 bool smoke=false,createFailed=false,testApp=false,preview=false,hostClosing=false,desktopSmoke=false;
+bool resourceSmoke=false;
 COLORREF frameColor=RGB(255,255,255);
 ULONGLONG startTick=0;
 CompositionSurface surface;
@@ -494,7 +495,8 @@ void ready(void* window) {
     }
     // Match Chromium's UTF-8 escaping before using an exact navigation/IPC allowlist.
     CefURLParts parts;
-    const auto query=smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-catalog-smoke")?"?smoke=1&catalogSmoke=1":
+    const auto query=resourceSmoke?"?smoke=1&resourceSmoke=1":
+        smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-catalog-smoke")?"?smoke=1&catalogSmoke=1":
         !updatesUiSmoke.empty()?"?smoke=1&updatesSmoke="+updatesUiSmoke:
         smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-dynamic-wallpaper-smoke")?"?smoke=1&dynamicWallpaperSmoke=1":
         desktopSmoke?"?smoke=1&desktopSmoke=1":smoke?"?smoke=1":"";
@@ -530,6 +532,7 @@ void ready(void* window) {
     if(browser && !preview) {
         shortcutRegistry.restore();
         SendMessageW(testWindow,WM_SIZE,0,0);
+        if(resourceSmoke)ShowWindow(testWindow,SW_SHOWNOACTIVATE);
         if(!smoke) {
             ShowWindow(testWindow,mainMaximized?SW_SHOWMAXIMIZED:SW_SHOW);
             addTray(testWindow);
@@ -609,6 +612,8 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,local)))return 2;
     const bool catalogSmoke=smoke && command->HasSwitch("cef-catalog-smoke");
     if(catalogSmoke && !testApp)return 2;
+    resourceSmoke=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="resources";
+    if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
         std::filesystem::path(local)/(preview?L"MusxiPlayer-Preview":testApp?L"MusxiPlayer-Test":L"MusxiPlayer");

@@ -448,6 +448,40 @@ async function checkFixedPageHeader(root: ParentNode) {
 
 // Invoked only by the real CEF --cef-smoke run (cloud startup is disabled).
 export async function verifyWebPage() {
+  if (new URLSearchParams(location.search).has('resourceSmoke')) {
+    await waitFor(() => !!document.querySelector('.library-shell'));
+    const sample = async (stage: string, playing: boolean) => {
+      const deadline = Date.now() + 5000;
+      let start = await native.player.getState();
+      while ((!start.opened || start.playing !== playing || start.pending) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        start = await native.player.getState();
+      }
+      if (!start.opened || start.playing !== playing || start.pending)
+        throw new Error(`Playback did not settle during ${stage} (${start.phase})`);
+      const time = Date.now();
+      await new Promise(resolve => setTimeout(resolve, 10000));
+      const finish = await native.player.getState();
+      const advance = finish.positionMs - start.positionMs;
+      if (!finish.opened || finish.playing !== playing || finish.trackId !== start.trackId ||
+          (playing ? advance < 9000 : Math.abs(advance) > 100))
+        throw new Error(`Unexpected playback during ${stage} (${finish.phase}, ${advance} ms)`);
+      return time;
+    };
+    const idle = await sample('idle', false);
+    await native.player.resume();
+    const playing = await sample('playing', true);
+    await native.window.minimizeToTray();
+    const trayPlaying = await sample('trayPlaying', true);
+    await native.player.pause();
+    const trayIdle = await sample('trayIdle', false);
+    const params = { idle, playing, trayPlaying, trayIdle, end: Date.now() };
+    await new Promise<void>((resolve, reject) => (window as unknown as CefTransport).cefQuery?.({
+      request: JSON.stringify({ version: 1, command: 'test.complete', params }), persistent: false,
+      onSuccess: () => resolve(), onFailure: (_code, message) => reject(new Error(message))
+    }));
+    return;
+  }
   if(new URLSearchParams(location.search).has('dynamicWallpaperSmoke')) {
     await waitFor(() => !!document.querySelector('.library-shell'));
     await verifyDynamicWallpaperUI();

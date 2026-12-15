@@ -29,6 +29,8 @@ foreach ($source in $sources) {
 
 # Exercise both entry points without accounts, network requests or a pairing listener.
 $node = Join-Path (Split-Path -Parent $Deployed) 'runtime/node.exe'
+& $node --no-global-search-paths "$PSScriptRoot/test-service-dependencies.cjs" $Deployed
+if ($LASTEXITCODE -ne 0) { throw 'Unexpected deployed dependencies. Refresh services/node_modules from a clean staging directory.' }
 $probe = @"
 const {spawnSync} = require('node:child_process');
 const cwd = process.argv[1];

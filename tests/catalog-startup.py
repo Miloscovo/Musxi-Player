@@ -9,13 +9,13 @@ import time
 import wave
 
 
-def fixture(path, count, restore):
+def fixture(path, count, restore, seconds=2):
     if restore:
         audio = path.parent / "resume.wav"
         with wave.open(str(audio), "wb") as stream:
             stream.setparams((1, 2, 44100, 0, "NONE", ""))
-            stream.writeframes(bytes(44100 * 4))
-        current = dict(id=f"local:{count}", name=audio.name, duration=2000)
+            stream.writeframes(bytes(44100 * 2 * seconds))
+        current = dict(id=f"local:{count}", name=audio.name, duration=seconds * 1000)
         history = dict(version=1, current=current, queue=[current], cache="", recent=[],
                        positionMs=400, mode="sequential", quality="", volume=10)
         (path.parent / "playback-history.json").write_text(json.dumps(history), encoding="utf-8")
@@ -27,7 +27,7 @@ def fixture(path, count, restore):
             row = dict(id=f"local:{i}", name=name, path="fixture/" + name, duration=180000,
                        artist="Artist", album="Album", folders=[folder["id"]], cover="", count=0, editable=False)
             if restore and i == count:
-                row.update(name=audio.name, path=str(audio), duration=2000)
+                row.update(name=audio.name, path=str(audio), duration=seconds * 1000)
             if i > 1:
                 output.write(",")
             output.write(json.dumps(row, separators=(",", ":")))
@@ -57,7 +57,12 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--counts", type=int, nargs="+", default=[10000, 50000, 100000])
     parser.add_argument("--restore", action="store_true")
+    parser.add_argument("--resource-fixture", type=Path)
     args = parser.parse_args()
+    if args.resource_fixture:
+        args.resource_fixture.mkdir()
+        fixture(args.resource_fixture / "local-music.json", 1, True, seconds=60)
+        raise SystemExit
     for size in args.counts:
         for trial in range(args.runs):
             modes = ["serial", "parallel"]

@@ -19,6 +19,8 @@ try {
         & $npm.Source ci --ignore-scripts --no-audit --no-fund --cache "$PSScriptRoot/build/npm-cache"
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     }
+    & $node.Source --no-global-search-paths "$PSScriptRoot/scripts/test-service-dependencies.cjs"
+    if ($LASTEXITCODE -ne 0) { throw 'Service dependency verification failed.' }
     & $npm.Source test
     if ($LASTEXITCODE -ne 0) { throw 'Cloud adapter tests failed.' }
 } finally { Pop-Location }
