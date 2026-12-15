@@ -94,6 +94,7 @@ std::wstring cloudNowTitle,cloudNowArtist,cloudTempPath;
 std::string cloudNowCover,libraryQr,libraryAvatar,searchQuery,cloudPlaylistId,cloudOperation;
 std::string libraryOperationStatus="idle",libraryOperationError,libraryOperationKind;
 bool libraryMenuRequested=false,libraryPlayPaused=false,searchMore=false;
+// The request that supplied the accepted output. Dispatch alone cannot claim a decoder.
 int libraryPlayGeneration=-1;
 std::uint64_t libraryOperationId=0;
 musxi::ApplicationChanges pendingChanges;
@@ -253,6 +254,10 @@ void collectAudioCaches(bool shutdown=false) {
     }),retiredAudioCaches.end());
 }
 std::string audioTrackId;
+bool revokedAudioOpen=false;
+bool playbackOwnsAudio() {
+    return libraryPlayGeneration==cloudGeneration && !audioTrackId.empty() && audioTrackId==libraryPlayTrackId;
+}
 void syncAudioView() {
     const auto state=audioBackend().snapshot();
     opened=state.opened;playing=state.playing;
@@ -275,15 +280,24 @@ bool closeAudio() {
     cancelGapless();
     const auto result=audioBackend().unload();syncAudioView();
     if(!result) {notice(L"无法释放音频，请重试");return false;}
+    revokedAudioOpen=false;
     audioTrackId.clear();
     if (!cloudTempPath.empty()) {retiredAudioCaches.push_back(cloudTempPath);cloudTempPath.clear();collectAudioCaches();}
     return true;
+}
+void closeRevokedAudio() {
+    cloudAutoNext=false;
+    if(!closeAudio()) {
+        // A rejected unload leaves the backend holding the cache.
+        revokedAudioOpen=true;
+        audioBackend().pause();syncAudioView();
+    }
 }
 musxi::AudioResult loadAndPlayAudio(const std::wstring& path,const std::string& trackId) {
     cancelGapless();
     auto result=audioBackend().load(path);
     if(result && !(libraryOperationStatus=="pending" && libraryOperationKind=="audio" && libraryPlayPaused))result=audioBackend().play();
-    if(result)audioTrackId=trackId;
+    if(result){audioTrackId=trackId;libraryPlayGeneration=cloudGeneration;revokedAudioOpen=false;}
     else {audioBackend().unload();audioTrackId.clear();}
     syncAudioView();return result;
 }
@@ -310,11 +324,15 @@ bool restorePlatformSource() {
     libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);
     return true;
 }
+bool waitingForRevocationHandoff();
 musxi::PlayerResult setPlaying(bool requested) {
+    if(requested && revokedAudioOpen && !waitingForRevocationHandoff() &&
+       !(libraryOperationKind=="audio" && libraryOperationStatus=="pending"))return {musxi::PlayerError::NotReady};
     cancelUnplayableSkip();
     libraryPlayPaused=!requested;
-    const bool retry=requested && audioBackend().snapshot().phase=="failed" &&
-        libraryOperationKind=="audio" && libraryOperationStatus=="failed" && audioTrackId==libraryPlayTrackId;
+    if(requested && revokedAudioOpen)return {}; // Resume only the confirmed successor.
+    const bool retry=requested && audioBackend().snapshot().phase=="failed" && playbackOwnsAudio() &&
+        libraryOperationKind=="audio" && libraryOperationStatus=="failed";
     if(retry && !cloudTempPath.empty() && (fs::exists(cloudTempPath+L".failed") || fs::exists(cloudTempPath+L".download"))) {
         const auto reply=musxi::applicationLibrary("library.play",Json{{"source","queue"},{"id",audioTrackId}}.dump());
         return reply.code?musxi::PlayerResult{musxi::PlayerError::BackendFailure}:musxi::PlayerResult{};
@@ -362,9 +380,9 @@ void schedulePlayback(Json next,bool resetFailures=true) {
     if(playPreparedTrack(next))return;
     cancelGapless();
     if(libraryOperationStatus=="pending" && libraryOperationKind=="audio" &&
-       audioTrackId==libraryPlayTrackId && audioBackend().snapshot().pending)closeAudio();
+       playbackOwnsAudio() && audioBackend().snapshot().pending)closeAudio();
     ++cloudGeneration;++libraryOperationId;libraryOperationKind="audio";
-    libraryPlayPaused=false;libraryOperationStatus="pending";libraryOperationError.clear();libraryPlayGeneration=-1;
+    libraryPlayPaused=false;libraryOperationStatus="pending";libraryOperationError.clear();
     playbackIntent.schedule(std::move(next));cloudAutoNext=false;
     if(resetFailures)cancelUnplayableSkip();
     if(applicationWindow)PostMessageW(applicationWindow,PlaybackWake,0,0);
@@ -382,13 +400,12 @@ bool scheduleFailedTrackSkip(const std::string& id,ULONGLONG delay) {
     if(libraryOperationStatus=="pending" && libraryOperationKind=="audio")libraryOperationStatus="cancelled";
     return true;
 }
-musxi::PlayerResult seekMilliseconds(std::uint32_t milliseconds) {
-    cancelGapless();
-    cancelUnplayableSkip();
+musxi::PlayerResult seekOutput(std::uint32_t milliseconds) {
     auto result=audioBackend().seek(milliseconds);syncAudioView();
     if(!result && result.error!=musxi::AudioError::NotReady)notice(L"此音频暂不支持跳转到该位置");
     return playerResult(result);
 }
+musxi::PlayerResult seekMilliseconds(std::uint32_t milliseconds);
 musxi::PlayerService& playerService() {
     static musxi::PlayerService service([] {
         const auto audio=audioBackend().snapshot();
@@ -434,9 +451,9 @@ void pollAudio() {
     gaplessTick();
     collectAudioCaches();
     const auto audio=audioBackend().snapshot();
-    if(audio.opened && audio.playing && !audio.pending && audio.phase!="failed" && libraryPlayGeneration==cloudGeneration &&
+    if(!revokedAudioOpen && audio.opened && audio.playing && !audio.pending && audio.phase!="failed" && playbackOwnsAudio() &&
        libraryNextPlay.is_null() && !cloudAudioInFlight() &&
-       audioTrackId==libraryPlayTrackId && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
+       currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
         cancelUnplayableSkip();
         if(recentRecordedGeneration!=cloudGeneration) {
             if(!libraryQualityChange || audioTrackId!=recentLastPlayedId) {
@@ -451,23 +468,24 @@ void pollAudio() {
         discardPlatformRollback();
     }
     if(libraryOperationStatus=="pending" && libraryOperationKind=="audio" && libraryNextPlay.is_null() && !cloudBusy() && !cloudAudioInFlight() &&
-       libraryPlayGeneration==cloudGeneration && audioTrackId==libraryPlayTrackId && audio.opened && !audio.pending) {
+       playbackOwnsAudio() && audio.opened && !audio.pending) {
         libraryOperationStatus=audio.phase=="failed"?"failed":"completed";
         libraryOperationError=audio.error;
         cloudStatus=audio.phase=="failed"?L"音频播放失败，请重试":audio.playing?L"正在播放 · "+cloudNowTitle:L"已暂停 · "+cloudNowTitle;
     }
     for(const auto& event:audioBackend().takeEvents()) {
-        if(event.generation!=audioBackend().snapshot().generation)continue;
+        const auto eventAudio=audioBackend().snapshot();
+        if(!eventAudio.opened || revokedAudioOpen || event.generation!=eventAudio.generation)continue;
         if(event.kind==musxi::AudioEventKind::Ended) {
-            if(!libraryNextPlay.is_null() || (cloudAudioInFlight() && !libraryQualityChange))continue;
+            if(eventAudio.phase!="ended" || !libraryNextPlay.is_null() || (cloudAudioInFlight() && !libraryQualityChange))continue;
             if(!cloudQueue.empty() && cloudBusy())cloudAutoNext=true;
             else advancePlayback();
         } else {
-            if(audio.error.rfind("WASAPI 独占模式：",0)==0) {
-                cancelUnplayableSkip();notice(cloud::toWide(audio.error));continue;
+            if(eventAudio.phase!="failed" || (libraryOperationKind=="audio" && libraryOperationStatus=="pending" && !playbackOwnsAudio()))continue;
+            if(eventAudio.error.rfind("WASAPI 独占模式：",0)==0) {
+                cancelUnplayableSkip();notice(cloud::toWide(eventAudio.error));continue;
             }
-            const bool skipFailed=audio.phase=="failed" && audio.requestedPlaying &&
-                libraryPlayGeneration==cloudGeneration && audioTrackId==libraryPlayTrackId &&
+            const bool skipFailed=eventAudio.requestedPlaying && playbackOwnsAudio() &&
                 scheduleFailedTrackSkip(audioTrackId,0);
             notice(skipFailed?L"该歌曲播放失败，正在尝试下一首":L"音频播放中断，请重新播放或选择其他歌曲");
         }
@@ -538,7 +556,10 @@ void coverTick(ULONGLONG now=GetTickCount64()) {
 std::function<Json(const Json&)> cloudRequestOverride;
 musxi::PlaylistSnapshots playlistSnapshots;
 std::map<std::string,Json> externalCollections;
-std::string externalRequest;
+struct ExternalRequest {
+    std::string extensionId;
+    bool revoked=false;
+} externalRequest;
 bool externalTrack(const std::string& id) {
     return hostHooks.musicSource && id.rfind("ext:",0)==0 && !musicPlatformOf(id).empty();
 }
@@ -547,15 +568,18 @@ void requestMusicSource(Json request) {
     cloudOperation=request.at("op").get<std::string>();
     const auto id=request.at("id").get<std::string>();
     const auto platform=musxi::externalMusicPlatform(id);
-    externalRequest=platform.empty()?id:std::string(platform.substr(4,platform.rfind(':')-4));
-    requestGeneration=cloudGeneration;
     const auto call=hostHooks.musicSource;
     cloudFuture=std::async(std::launch::async,[call,params=request.dump(),wake=applicationWindow] {
-        const auto reply=call(params);
+        Json result;
+        try {
+            const auto reply=call(params);
+            result=reply.code?Json{{"ok",false},{"error",reply.message}}:Json{{"ok",true},{"data",Json::parse(reply.json)}};
+        } catch(...) {result={{"ok",false},{"error","外置音源请求失败"}};}
         if(wake)PostMessageW(wake,PlaybackWake,0,0);
-        return reply.code?Json{{"ok",false},{"error",reply.message},{"external",true}}:
-            Json{{"ok",true},{"data",Json::parse(reply.json)},{"external",true}};
+        return result;
     });
+    externalRequest={platform.empty()?id:std::string(platform.substr(4,platform.rfind(':')-4))};
+    requestGeneration=cloudGeneration;
 }
 void cloudRequest(Json request) {
     if(cloudBusy()) return;
@@ -679,14 +703,14 @@ void cloudStop() {
             if(cloudOperation=="audio" && result.value("ok",false)) {
                 auto path=cloudText(result.at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
             } else if((cloudOperation=="audio_prepared" || cloudOperation=="audio_result" ||
-                (cloudOperation=="audio_prepare" && result.value("external",false))) &&
+                (cloudOperation=="audio_prepare" && !externalRequest.extensionId.empty())) &&
                 result.value("ok",false) && result.at("data").value("status","")=="ready") {
                 const auto path=cloudText(result.at("data").at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
             }
         } catch(...) {}
     }
     cloudBridge.stop();collectStoppedPreparations();clearQr();libraryAvatar.clear();
-    externalRequest.clear();
+    externalRequest={};
     clearCloudAudioJob();cloudAudioJobsSupported=false;
     gaplessCancelled.clear();
 }
@@ -736,20 +760,38 @@ void cloudTick() {
         const auto belongs=[&](const std::string& value){return value.rfind(prefix,0)==0;};
         const auto prune=[&](Json& rows){rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Json& row){
             return belongs(row.value("id",""));}),rows.end());};
+
+        // Cancelling a prepared source can acknowledge an output handoff.
+        // Inspect the owner after that handoff and prune any rows it resolved.
+        if(belongs(gapless.requestedId) || belongs(audioTrackId))cancelGapless();
+        const bool revokedOutput=belongs(audioTrackId);
+        for(auto& retired:gaplessRetired)if(belongs(retired.requestedId))retired.revoked=true;
+        const bool queued=!libraryNextPlay.is_null() && belongs(libraryPlayTrackId);
+        const bool inFlight=externalRequest.extensionId==id && !externalRequest.revoked;
+        const bool currentAudio=inFlight && cloudOperation=="audio" && requestGeneration==cloudGeneration;
+        const bool currentLibrary=inFlight && cloudOperation!="audio" && cloudOperation==libraryOperationKind;
+        const bool pendingPlayback=libraryOperationStatus=="pending" && libraryOperationKind=="audio";
+        const bool waitingForOutput=pendingPlayback && revokedOutput && playbackOwnsAudio();
+        auto* handoff=revokedOutput && !queued && !currentAudio?revocationHandoff():nullptr;
+        if(inFlight)externalRequest.revoked=true;
+        if(queued)playbackIntent.cancelPending();
+        if(queued || currentAudio || waitingForOutput)++cloudGeneration;
+        if(handoff)handoff->generation=cloudGeneration;
+        if(libraryOperationStatus=="pending" && (currentLibrary || (pendingPlayback && (queued || currentAudio || waitingForOutput)))) {
+            libraryOperationStatus="failed";
+            libraryOperationError="外置音源已停用或版本已变更";
+        }
+
         externalCollections.erase(id);
         prune(searchTracks);playbackQueue.removeMatching(belongs);
         if(belongs(cloudPlaylistId)){resetCloudPlaylist();}
         if(belongs(libraryMenu.value("id","")))libraryMenu=Json::object();
+        if(belongs(libraryNowMenu.value("id","")))libraryNowMenu=Json::object();
         if(belongs(lyricsTrackId))cancelLyrics();
-        if(belongs(gapless.requestedId))cancelGapless();
-        if(belongs(audioTrackId))closeAudio();
-        playbackQueue.select(playbackQueue.find(audioTrackId));
-        if(externalRequest==id){
-            externalRequest.clear();
-            ++cloudGeneration;
-            if(libraryOperationStatus=="pending"){
-                libraryOperationStatus="failed";libraryOperationError="外置音源已停用或版本已变更";
-            }
+        // removeMatching already adjusted the cursor, including a removed row's predecessor.
+        if(revokedOutput && !handoff) {
+            closeRevokedAudio();
+            playbackQueue.select(playbackQueue.find(audioTrackId));
         }
     }
     if(cloudFuture.valid() && cloudFuture.wait_for(std::chrono::milliseconds(0))==std::future_status::ready) {
@@ -757,9 +799,8 @@ void cloudTick() {
         if(progressive)op="tracks";
         Json result;bool applied=false;
         try {result=cloudFuture.get();} catch(...) {result={{"ok",false},{"error","本机接口请求失败"}};}
-        const bool external=result.is_object() && result.value("external",false);
-        const bool revoked=external && externalRequest.empty();
-        externalRequest.clear();
+        const auto source=std::exchange(externalRequest,{});
+        const bool external=!source.extensionId.empty();
         if(!result.is_object() || !result.contains("ok") || !result["ok"].is_boolean() ||
            (result.contains("fatal") && !result["fatal"].is_boolean()))
             result={{"ok",false},{"error","接口数据格式不兼容，请重新同步"}};
@@ -787,7 +828,7 @@ void cloudTick() {
         }
         // Empty operations are pending job polls, not committed library results.
         if(!op.empty() || result.value("fatal",false))pendingChanges.library=true;
-        if(op=="audio" && requestGeneration==cloudGeneration && result.value("ok",false)) {
+        if(op=="audio" && !source.revoked && requestGeneration==cloudGeneration && result.value("ok",false)) {
             const auto data=result.find("data");
             if(data==result.end() || !data->is_object() || !data->contains("track") ||
                !data->at("track").is_object() || !data->at("track").contains("id") ||
@@ -800,11 +841,11 @@ void cloudTick() {
                 result={{"ok",false},{"error","播放响应与所选歌曲不匹配"}};
             }
         }
-        if(revoked && op!="audio" && op!="audio_prepare") {
+        if(source.revoked && op!="audio" && op!="audio_prepare") {
             // The application already cleared the revoked source's rows and status.
         } else if(op.empty() || op=="audio_job_cancel") {
             if(result.value("fatal",false))cloudConnectionLost();
-        } else if(op=="audio" && requestGeneration!=cloudGeneration) {
+        } else if(op=="audio" && (source.revoked || requestGeneration!=cloudGeneration)) {
             if(result.value("ok",false) && result.contains("data") && result["data"].is_object()) {
                 const auto path=cloudText(result.at("data"),"path");if(!path.empty())retiredAudioCaches.push_back(path);
             }
@@ -822,7 +863,7 @@ void cloudTick() {
             }
             if(result.value("fatal",false))cloudConnectionLost();
         }
-        else if(op=="audio_prepare" || op=="audio_prepared" || op=="audio_cancel")gaplessCloudReply(op,result);
+        else if(op=="audio_prepare" || op=="audio_prepared" || op=="audio_cancel")gaplessCloudReply(op,result,external,source.revoked);
         else {
         const bool preservePlayback=libraryJob.supports(op) && libraryOperationKind=="audio";
         const auto playbackStatus=preservePlayback?cloudStatus:std::wstring{};
@@ -1029,11 +1070,10 @@ void cloudTick() {
             applied=true;
         } catch(...) {if(op=="startup" || op=="startup_state")startupPending=playlistsRefreshing=false;if(progressive){playlistLoading=false;playlistIncomplete=true;}cloudStatus=L"接口数据格式不兼容，请重新同步";if(op=="import_sessions"){pairingState.status="failed";pairingState.error=utf8(cloudStatus);}cloudPolling=false;notice(cloudStatus);}
         if(libraryOperationStatus=="pending" && op==libraryOperationKind &&
-           (op!="audio" || requestGeneration==libraryPlayGeneration)) {
+           (op!="audio" || requestGeneration==cloudGeneration)) {
             bool success=result.value("ok",false) && applied;
-            if(op=="audio") success=success && requestGeneration==cloudGeneration && opened && (playing || libraryPlayPaused) && audioTrackId==libraryPlayTrackId;
-            const bool audioPending=op=="audio" && result.value("ok",false) && applied && requestGeneration==cloudGeneration &&
-                audioTrackId==libraryPlayTrackId && audioBackend().snapshot().pending;
+            const bool audioPending=op=="audio" && success && playbackOwnsAudio() && audioBackend().snapshot().pending;
+            if(op=="audio")success=success && playbackOwnsAudio() && opened && (playing || libraryPlayPaused);
             if(progressive)success=success && !playlistIncomplete;
             libraryOperationStatus=(audioPending || (progressive && playlistLoading))?"pending":success?"completed":"failed";
             libraryOperationError=(success || audioPending)?"":utf8(cloudStatus);
@@ -1057,7 +1097,6 @@ void cloudTick() {
             std::find_if(list.begin(),list.end(),[&](const Json& row){return row.value("id","")==id;})));
         if(index>=0 && index<static_cast<int>(list.size()) && (cloudConnected || externalTrack(id))) {
             cloudPlay(index,useQueue,next.value("source","")=="search");
-            libraryPlayGeneration=cloudGeneration;
             if(!cloudBusy()) {libraryOperationStatus="failed";libraryOperationError=utf8(cloudStatus);}
         } else {libraryOperationStatus="failed";libraryOperationError="歌曲已不在当前列表中，请刷新后重试";}
     }

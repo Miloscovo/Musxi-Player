@@ -196,6 +196,8 @@ int main(int argc,char** argv) {
         }
         closeAudio();localCatalog.replace(originalLocalTracks);playbackQueue.replace(Json::array());
         std::cout<<"PASS real Application continuous queue and repeated gapless loop\n";
+        // Leave repeat-one before playback so a second decoder cannot race the history marker.
+        playbackOrder="random";
         const auto profile=folder/("history-check-"+std::to_string(GetCurrentProcessId()));
         fs::create_directories(profile/"cloud-cache");
         const auto retained=profile/"cloud-cache"/"saved.wav";
@@ -205,7 +207,7 @@ int main(int argc,char** argv) {
         waitState([](auto s){return s.playing;});audioBackend().pause();audioBackend().seek(400);
         waitState([](auto s){return !s.pending && !s.playing && s.positionMs==400;});
         audioBackend().resume();waitState([](auto s){return s.playing && s.positionMs>410;});
-        playbackQueue.replace(Json::array({currentPlaybackTrack}));currentQuality="flac";playbackOrder="random";
+        playbackQueue.replace(Json::array({currentPlaybackTrack}));currentQuality="flac";
         const auto history=profile/"playback-history.json";
         {std::ofstream marker(retained.wstring()+L".download");marker<<fs::file_size(retained);}
         require(savePlaybackHistory(history),"partial history save failed");

@@ -8,7 +8,8 @@ struct GaplessPreparation {
     bool exclusive=false;
     Json track=nullptr,data=nullptr;
     std::wstring path;
-    bool remote=false,started=false,prepared=false,failed=false;
+    bool remote=false,started=false,prepared=false,failed=false,revoked=false,stopRevokedCurrent=false;
+    std::optional<std::uint32_t> deferredSeek;
     ULONGLONG pollAt=0;
 } gapless;
 std::uint64_t gaplessSequence=0,gaplessCloudToken=0;
@@ -33,6 +34,7 @@ void gaplessApply(const GaplessPreparation& next,bool pending=false) {
     cloudTempPath=local?L"":next.path;
     currentPlaybackTrack=next.track;
     audioTrackId=next.track.value("id","");
+    revokedAudioOpen=false;
     if(next.requestedId!=audioTrackId)playbackQueue.resolve(next.requestedId,next.track);
     playbackQueue.select(playbackQueue.find(audioTrackId));
     localActive=local;localCurrent=local?localCatalog.indexOf(audioTrackId):-1;
@@ -65,6 +67,29 @@ void cancelGapless() {
     if(gapless.remote && !gapless.path.empty() && gapless.path!=cloudTempPath)retiredAudioCaches.push_back(gapless.path);
     gapless={};
 }
+GaplessPreparation* revocationHandoff() {
+    // FFmpeg publishes the output token asynchronously. While the cancelled
+    // candidate is still referenced, it can be the actual source at the device.
+    const auto audio=audioBackend().snapshot();
+    const auto candidate=std::find_if(gaplessRetired.rbegin(),gaplessRetired.rend(),[&](const auto& retired){
+        return !retired.revoked && retired.generation==cloudGeneration && retired.sourceGeneration==audio.generation &&
+            retired.currentId==audioTrackId && retired.path!=cloudTempPath && !audioBackend().sourceReleased(retired.path);
+    });
+    if(candidate==gaplessRetired.rend())return nullptr;
+    if(!revokedAudioOpen) {
+        libraryPlayPaused=!audio.requestedPlaying;
+        if(!audioBackend().pause())return nullptr;
+        syncAudioView();
+    }
+    candidate->stopRevokedCurrent=true;
+    revokedAudioOpen=true;
+    return &*candidate;
+}
+bool waitingForRevocationHandoff() {
+    return std::any_of(gaplessRetired.begin(),gaplessRetired.end(),[](const auto& next){
+        return next.stopRevokedCurrent && !next.revoked && next.generation==cloudGeneration;
+    });
+}
 bool gaplessValid(const musxi::AudioState& audio) {
     return gapless.generation==cloudGeneration && gapless.sourceGeneration==audio.generation &&
         gapless.currentId==audioTrackId && gapless.queueRevision==playbackQueue.revision() &&
@@ -77,20 +102,71 @@ void gaplessPrepareOutput() {
     const auto result=audioBackend().prepareNext(gapless.path,gapless.token);
     if(result)gapless.prepared=true;else gapless.failed=true;
 }
-void gaplessTick() {
-    gaplessAdopt();
+void settleRetiredOutputs() {
+    if(gaplessRetired.empty())return;
     const auto audio=audioBackend().snapshot();
     for(auto it=gaplessRetired.begin();it!=gaplessRetired.end();) {
-        if(audio.transitionToken==it->token && audio.generation==it->sourceGeneration &&
-           cloudGeneration==it->generation && libraryNextPlay.is_null()) {
+        const bool crossed=audio.transitionToken==it->token && audio.generation==it->sourceGeneration;
+        const bool canAdopt=cloudGeneration==it->generation && libraryNextPlay.is_null();
+        if(crossed && (it->revoked || (it->stopRevokedCurrent && !canAdopt))) {
+            gaplessRetired.erase(it);
+            cancelGapless();
+            const auto current=audioBackend().snapshot();
+            if(current.generation!=audio.generation || current.transitionToken!=audio.transitionToken)return;
+            closeRevokedAudio();
+            playbackQueue.select(playbackQueue.find(audioTrackId));
+            return;
+        }
+        if(crossed && canAdopt) {
+            if(it->deferredSeek)seekOutput(*it->deferredSeek);
+            // The temporary pause belongs to the revoked predecessor. Only a user pause survives.
+            if(it->stopRevokedCurrent && !libraryPlayPaused && !audio.requestedPlaying) {
+                if(!audioBackend().resume())notice(L"无法恢复播放，请重试");
+                syncAudioView();
+            }
             gaplessApply(*it);it=gaplessRetired.erase(it);
-        } else if(audio.generation!=it->sourceGeneration || audio.transitionToken>it->token || audioBackend().sourceReleased(it->path))it=gaplessRetired.erase(it);
+        } else if((it->stopRevokedCurrent && it->revoked) || audio.generation!=it->sourceGeneration ||
+                  audio.transitionToken>it->token || audioBackend().sourceReleased(it->path)) {
+            const bool stop=it->stopRevokedCurrent && revokedAudioOpen && audioTrackId==it->currentId;
+            if(!stop && it->deferredSeek && canAdopt && audio.generation==it->sourceGeneration &&
+               audio.transitionToken<it->token && audioTrackId==it->currentId)seekOutput(*it->deferredSeek);
+            it=gaplessRetired.erase(it);
+            if(stop) {
+                closeRevokedAudio();
+                playbackQueue.select(playbackQueue.find(audioTrackId));
+                return;
+            }
+        }
         else ++it;
     }
+}
+musxi::PlayerResult seekMilliseconds(std::uint32_t milliseconds) {
+    cancelGapless();
+    cancelUnplayableSkip();
+    // Seek changes the output generation. Settle the old token before that evidence is lost.
+    settleRetiredOutputs();
+    const auto audio=audioBackend().snapshot();
+    if(!audio.opened)return {musxi::PlayerError::NotReady};
+    for(auto& next:gaplessRetired) {
+        if((next.revoked || next.stopRevokedCurrent) && next.sourceGeneration==audio.generation &&
+           next.currentId==audioTrackId) {
+            // A new request can supersede the intent before it replaces this output.
+            if(next.generation!=cloudGeneration)return {musxi::PlayerError::NotReady};
+            next.deferredSeek=milliseconds;
+            return {};
+        }
+    }
+    if(revokedAudioOpen)return {musxi::PlayerError::NotReady};
+    return seekOutput(milliseconds);
+}
+void gaplessTick() {
+    gaplessAdopt();
+    settleRetiredOutputs();
+    const auto audio=audioBackend().snapshot();
     if(gapless.token && !gaplessValid(audio))cancelGapless();
     if(gapless.token) {gaplessPrepareOutput();return;}
     if(cloudBusy() && changesPlaybackSession(cloudOperation))return;
-    if(applicationClosing || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
+    if(applicationClosing || revokedAudioOpen || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
        !libraryNextPlay.is_null() || cloudAudioInFlight() || libraryQualityChange || libraryPlatformChange || unplayableSkipAt ||
        !currentPlaybackTrack.is_object() || currentPlaybackTrack.value("id","")!=audioTrackId)return;
     if(!cloudTempPath.empty()) {
@@ -123,19 +199,19 @@ void gaplessTick() {
     }
     gaplessPrepareOutput();
 }
-void gaplessCloudReply(const std::string& op,const Json& result) {
+void gaplessCloudReply(const std::string& op,const Json& result,bool external=false,bool revoked=false) {
     const auto token=gaplessCloudToken;
     if(result.value("fatal",false))cloudConnectionLost();
     try {
         const auto data=result.value("data",Json::object());
-        const bool active=gapless.token==token && gaplessValid(audioBackend().snapshot());
-        if((op=="audio_prepared" || result.value("external",false)) && result.value("ok",false) && data.value("status","")=="ready") {
+        const bool active=!revoked && gapless.token==token && gaplessValid(audioBackend().snapshot());
+        if((op=="audio_prepared" || external) && result.value("ok",false) && data.value("status","")=="ready") {
             const auto audio=data.at("data");const auto path=cloud::toWide(audio.at("path").get<std::string>());
             if(!active) {if(!path.empty())retiredAudioCaches.push_back(path);return;}
             if(path.empty() || !audio.at("track").is_object())throw std::runtime_error("Invalid prepared audio");
             gapless.data=audio;gapless.path=path;gapless.track=audio.at("track");gaplessPrepareOutput();
         } else if(active && (!result.value("ok",false) || data.value("status","")=="failed"))gapless.failed=true;
-    } catch(...) {if(gapless.token==token)gapless.failed=true;}
+    } catch(...) {if(!revoked && gapless.token==token)gapless.failed=true;}
 }
 void gaplessCloudTick() {
     if(applicationClosing || cloudBusy() || !libraryNextPlay.is_null() || cloudAutoNext || unplayableSkipAt)return;
