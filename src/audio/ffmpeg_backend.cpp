@@ -23,7 +23,7 @@ class FfmpegBackend final:public IAudioBackend {
     bool exiting_=false;
     AudioState state_;
     std::vector<AudioEvent> events_;
-    std::wstring activePath_,inflightPath_,preferredDevice_,preparedPath_;
+    std::wstring activePath_,inflightPath_,preferredDevice_,preparedPath_,inflightNextPath_;
     WasapiPlayer player_;
     std::thread worker_;
     void clearNext() {desired_.nextPath.clear();desired_.nextToken=0;++desired_.nextRevision;}
@@ -48,7 +48,9 @@ class FfmpegBackend final:public IAudioBackend {
             {std::unique_lock<std::mutex> lock(mutex_);
                 wake_.wait_for(lock,std::chrono::milliseconds(15),[&]{return exiting_ || revision!=desired_.revision;});
                 if(exiting_)break;request=desired_;revision=request.revision;
-                if(request.source!=source || request.seek!=preparedSeek)inflightPath_=request.path;}
+                if(request.source!=source || request.seek!=preparedSeek)inflightPath_=request.path;
+                // cancelNext can clear desired_ while this copy is still waiting to reach WASAPI.
+                if(request.nextRevision!=nextRevision)inflightNextPath_=request.nextPath;}
             try {
                 if(request.source!=source || request.seek!=preparedSeek) {
                     if(request.path.empty())player_.unload();else player_.load(request.path,request.device,request.exclusive);
@@ -69,7 +71,6 @@ class FfmpegBackend final:public IAudioBackend {
                 }
                 if(request.nextRevision!=nextRevision) {
                     if(request.nextToken && !request.path.empty()) {
-                        {std::lock_guard<std::mutex> lock(mutex_);preparedPath_=request.nextPath;}
                         try {player_.prepareNext(request.nextPath,request.nextToken);}
                         catch(...) {std::lock_guard<std::mutex> lock(mutex_);if(desired_.nextToken==request.nextToken)clearNext();}
                     } else player_.cancelNext();
@@ -77,12 +78,16 @@ class FfmpegBackend final:public IAudioBackend {
                 }
                 player_.takeEvents(); // Terminal state is observed below, never on a CEF thread.
                 std::lock_guard<std::mutex> lock(mutex_);
+                // Transfer references even when a newer command superseded the state publication.
+                const bool crossed=output.transitionToken && output.transitionToken!=state_.transitionToken;
+                if(crossed)activePath_=output.sourcePath;
+                preparedPath_=request.nextPath;
+                inflightNextPath_.clear();
                 if(request.revision!=desired_.revision)continue;
-                if(output.transitionToken && output.transitionToken!=state_.transitionToken) {
-                    desired_.path=request.path=output.sourcePath;activePath_=desired_.path;
+                if(crossed) {
+                    desired_.path=request.path=output.sourcePath;
                     if(output.transitionToken==desired_.nextToken)clearNext();
                 }
-                preparedPath_=request.nextPath;
                 const auto previous=state_.phase;
                 state_.opened=!request.path.empty();state_.playing=output.phase==OutputPhase::Playing;
                 state_.positionMs=request.seek!=seek?request.position:
@@ -103,7 +108,7 @@ class FfmpegBackend final:public IAudioBackend {
                 std::lock_guard<std::mutex> lock(mutex_);
                 // Mark the request handled; another explicit command may retry it.
                 source=request.source;preparedSeek=seek=request.seek;intent=request.intent;
-                if(released){activePath_.clear();inflightPath_.clear();preparedPath_.clear();}
+                if(released){activePath_.clear();inflightPath_.clear();preparedPath_.clear();inflightNextPath_.clear();}
                 if(request.revision==desired_.revision) {
                     state_.playing=false;state_.pending=false;state_.phase="failed";state_.error=e.what();
                     events_.push_back({AudioEventKind::Error,state_.generation,{AudioError::BackendFailure,0}});
@@ -177,7 +182,9 @@ public:
     void poll() override {}
     std::vector<AudioEvent> takeEvents() override {std::lock_guard<std::mutex> lock(mutex_);std::vector<AudioEvent> result;result.swap(events_);return result;}
     bool sourceReleased(const std::wstring& path) const override {
-        std::lock_guard<std::mutex> lock(mutex_);return desired_.path!=path && activePath_!=path && inflightPath_!=path && desired_.nextPath!=path && preparedPath_!=path;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return desired_.path!=path && activePath_!=path && inflightPath_!=path &&
+            desired_.nextPath!=path && preparedPath_!=path && inflightNextPath_!=path;
     }
 };
 }

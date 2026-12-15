@@ -122,7 +122,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             const auto dir=cloud::dataDir()/L"cloud-cache"/std::to_wstring(GetCurrentProcessId());
             cancelGapless();
             cancelUnplayableSkip();
-            ++cloudGeneration;libraryPlayGeneration=cloudGeneration;playbackIntent.retarget(id);
+            ++cloudGeneration;playbackIntent.retarget(id);
             libraryPlayPaused=!audioBackend().snapshot().requestedPlaying;libraryQualityChange=true;libraryPlatformChange=true;cloudAutoNext=false;
             cloudRequest({{"op","audio"},{"id",id},{"platform",platform},{"track",currentPlaybackTrack},{"cacheDir",dir.u8string()}});
             if(!cloudBusy())return {503,"无法请求播放源切换",{}};
@@ -149,7 +149,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
                 libraryPlatformChange=false;
                 cancelGapless();
                 request={{"op","audio"},{"id",id},{"quality",quality},{"cacheDir",dir.u8string()}};
-                ++cloudGeneration;libraryPlayGeneration=cloudGeneration;playbackIntent.retarget(id);
+                ++cloudGeneration;playbackIntent.retarget(id);
                 libraryPlayPaused=!audioBackend().snapshot().requestedPlaying;libraryQualityChange=true;cloudAutoNext=false;
             } else libraryQualities=Json::object();
             cloudRequest(request);
@@ -396,7 +396,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             cancelUnplayableSkip();
             if(libraryOperationStatus=="pending" && libraryOperationKind=="audio") {
                 if(!platformRollback.path.empty())restorePlatformSource();
-                else if(audioTrackId==libraryPlayTrackId && audioBackend().snapshot().pending)closeAudio();
+                else if(playbackOwnsAudio() && audioBackend().snapshot().pending)closeAudio();
                 libraryPlatformChange=false;
                 ++cloudGeneration;playbackIntent.cancelPending();libraryOperationStatus="cancelled";
             }
