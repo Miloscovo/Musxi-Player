@@ -11,6 +11,171 @@ void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
 }
 
+void checkQueueEntries() {
+    musxi::PlaybackQueue queue;
+    const Json a={{"id","a"},{"name","A"}}, b={{"id","b"}}, c={{"id","c"}}, d={{"id","d"}};
+    const auto rows=Json::array({a,b,c,d});
+    check(!queue.entryAt(-1) && !queue.entryAt(0) && queue.find("a")==-1,"empty queue lookup");
+    queue.appendPlaylist(rows);
+    const auto first=queue.entryAt(0).value(), second=queue.entryAt(1).value();
+    const auto third=queue.entryAt(2).value(), fourth=queue.entryAt(3).value();
+    const auto initial=queue.revision();
+    queue.select(2);
+    queue.appendPlaylist(rows);
+    check(queue.rows()==rows && queue.revision()==initial && queue.findEntry(first)==0 && queue.findEntry(fourth)==3,
+        "duplicate playlist changed entries or revision");
+    auto renamed=a;
+    renamed["name"]="Edited A";
+    check(queue.insertNext(renamed,"c") && queue.rows()==Json::array({b,c,renamed,d}) && queue.cursor()==1 &&
+        queue.findEntry(first)==2 && queue.findEntry(third)==1,"move before cursor or metadata lost the instance");
+    check(queue.insertNext(d,"c") && queue.rows()==Json::array({b,c,d,renamed}) && queue.cursor()==1 &&
+        queue.findEntry(fourth)==2 && queue.findEntry(first)==3,"move after cursor lost the instance");
+    const auto beforeMove=queue.revision();
+    check(!queue.insertNext(c,"c") && queue.revision()==beforeMove && queue.findEntry(third)==1,"moving the playing row changed the queue");
+    check(queue.insertNext(d,"c") && queue.findEntry(fourth)==2,"moving the immediate successor lost its instance");
+    const auto added=Json{{"id","e"}};
+    check(queue.insertNext(added,"c") && queue.findEntry(queue.entryAt(2).value())==2 && queue.findEntry(fourth)==3,
+        "inserting new successor corrupted existing entries");
+    const auto inserted=queue.entryAt(2).value();
+    const auto snapshot=queue.revision();
+    check(queue.snapshotRow(snapshot,4,[](const Json& row){return row;})==renamed,"snapshot row leaked identity or wrong metadata");
+    renamed["cover"]="cover.png";
+    queue.replaceTrack("a",renamed);
+    check(queue.findEntry(first)==4 && queue.revision()!=snapshot && queue.rows()[4]==renamed,"same-ID data edit retired entry");
+    bool oldSnapshotRejected=false;
+    try {queue.snapshotRow(snapshot,4,[](const Json& row){return row;});}
+    catch(const std::runtime_error&) {oldSnapshotRejected=true;}
+    check(oldSnapshotRejected,"old version read after metadata change");
+
+    // A throwing filter used to leave the first surviving row partially moved.
+    const auto beforeFilter=queue.rows();
+    const auto beforeFilterVersion=queue.revision();
+    bool filterThrew=false;
+    try {
+        queue.removeMatching([](const std::string& id) {
+            if(id=="d")throw std::runtime_error("fixture filter failure");
+            return id=="b";
+        });
+    } catch(const std::runtime_error&) {filterThrew=true;}
+    check(filterThrew && queue.rows()==beforeFilter && queue.cursor()==1 && queue.revision()==beforeFilterVersion &&
+        queue.findEntry(second)==0 && queue.findEntry(third)==1 && queue.findEntry(inserted)==2,
+        "throwing filter changed queue state");
+    queue.removeMatching([](const std::string& id){return id=="c" || id=="e";});
+    check(queue.rows()==Json::array({b,d,renamed}) && queue.cursor()==0 && queue.findEntry(third)==-1 &&
+        queue.findEntry(inserted)==-1 && queue.findEntry(fourth)==1,"batch removal lost survivors or predecessor");
+    check(queue.detached() && queue.selection()==-1,"batch removal selected the predecessor");
+    queue.truncate(2);
+    check(queue.findEntry(first)==-1 && queue.findEntry(second)==0 && queue.findEntry(fourth)==1,"truncate lost entry alignment");
+    const auto noChange=queue.revision();
+    queue.truncate(2);
+    check(!queue.remove("absent") && queue.revision()==noChange && !queue.entryAt(2),"no-op invalidated queue");
+
+    queue.clear();
+    const auto cleared=queue.revision();
+    queue.clear();
+    check(queue.revision()==cleared && queue.cursor()==-1 && queue.findEntry(second)==-1,"clear or repeated clear failed");
+    queue.enqueue(a);
+    const auto pending=queue.entryAt(0).value();
+    check(queue.remove("a"),"remove pending selection");
+    queue.enqueue(renamed);
+    check(queue.find("a")==0 && queue.findEntry(pending)==-1 && queue.findEntry(queue.entryAt(0).value())==0,
+        "late selection attached to same-ID replacement");
+    const auto reinserted=queue.entryAt(0).value();
+    queue.select(0);
+    queue.replace(queue.rows());
+    check(queue.cursor()==0 && queue.selection()==-1 && queue.findEntry(reinserted)==-1,"identical queue replacement reused a handle");
+    musxi::PlaybackQueue fresh,another;
+    fresh.enqueue(renamed);
+    another.enqueue(renamed);
+    check(another.findEntry(fresh.entryAt(0).value())==-1 && fresh.findEntry(another.entryAt(0).value())==-1,"queue handle crossed owners");
+    const auto beforeRekey=queue.entryAt(0).value();
+    queue.resolve("a",b);
+    const auto intermediate=queue.entryAt(0).value();
+    queue.resolve("b",a);
+    check(queue.findEntry(beforeRekey)==-1 && queue.findEntry(intermediate)==-1 && queue.findEntry(queue.entryAt(0).value())==0,
+        "A to B to A revived an old handle");
+
+    queue.replace(Json::array({a,b}));
+    const auto earlier=queue.entryAt(0).value(), later=queue.entryAt(1).value();
+    queue.select(1);
+    auto resolvedA=a;
+    resolvedA["name"]="resolved A";
+    resolvedA["cover"]="new.png";
+    resolvedA["sources"]=Json::array({{{"id","resolved:a"}}});
+    const auto earlierRevision=queue.revision();
+    queue.resolve("b",resolvedA);
+    check(queue.rows()==Json::array({a}) && queue.cursor()==0 && queue.revision()==earlierRevision+2 &&
+        queue.findEntry(earlier)==0 && queue.findEntry(later)==-1,
+        "collision retired the earlier existing target");
+    queue.replace(Json::array({a,b}));
+    const auto source=queue.entryAt(0).value(), removedTarget=queue.entryAt(1).value();
+    auto resolvedB=b;
+    resolvedB["name"]="resolved B";
+    resolvedB["cover"]="new.png";
+    resolvedB["sources"]=Json::array({{{"id","resolved:b"}}});
+    const auto sourceRevision=queue.revision();
+    queue.resolve("a",resolvedB);
+    check(queue.rows()==Json::array({resolvedB}) && queue.cursor()==0 && queue.revision()==sourceRevision+2 &&
+        queue.findEntry(source)==-1 && queue.findEntry(removedTarget)==-1 &&
+        queue.findEntry(queue.entryAt(0).value())==0,"collision assigned a deleted handle to the survivor");
+
+    const auto previous=queue.entryAt(0).value();
+    const auto revision=queue.revision();
+    bool malformedRejected=false;
+    try {queue.replace(Json::object());} catch(const std::invalid_argument&) {malformedRejected=true;}
+    check(malformedRejected && queue.revision()==revision && queue.findEntry(previous)==0,"invalid replace changed the queue");
+    bool badAppendRejected=false;
+    try {queue.appendPlaylist(Json::array({a,{{"id",123}}}));} catch(const Json::exception&) {badAppendRejected=true;}
+    check(badAppendRejected && queue.rows()==Json::array({resolvedB,a}) && queue.revision()==revision+1 &&
+        queue.findEntry(previous)==0 && queue.findEntry(queue.entryAt(1).value())==1,"failed batch append misaligned completed entries");
+    queue.select(1);
+    queue.replace(Json::array({a}));
+    check(queue.cursor()==-1 && !queue.entryAt(1),"short replacement retained an invalid cursor");
+    queue.select(10);
+    check(queue.cursor()==-1,"out-of-range selection accepted");
+}
+
+void checkBulkQueueEntries() {
+    musxi::PlaybackQueue queue;
+    const Json first={{"id","a"},{"name","First"}}, other={{"id","a"},{"name","Other"}}, b={{"id","b"}};
+    queue.replace(Json::array({first,other,b}));
+    const auto original=queue.entryAt(0).value();
+    check(!queue.entryAt(1),"unindexed duplicate received a handle");
+    queue.select(2);
+    check(queue.insertNext(first,"b") && queue.rows()==Json::array({other,b,first}) && queue.find("a")==0 &&
+        queue.findEntry(original)==2,"moving behind a duplicate hid the original entry");
+    const auto promoted=queue.entryAt(0).value();
+    check(queue.remove("a") && queue.findEntry(promoted)==-1 && queue.findEntry(original)==1 &&
+        queue.rows()==Json::array({b,first}),"removing a duplicate retired the wrong entry");
+    queue.replace(Json::array({first,other,b}));
+    check(queue.findEntry(original)==-1 && queue.findEntry(promoted)==-1,"duplicate lookup revived a retired entry");
+    const auto removed=queue.entryAt(0).value();
+    check(queue.remove("a") && queue.findEntry(removed)==-1 && queue.rows()[0]==other &&
+        queue.findEntry(queue.entryAt(0).value())==0,"duplicate inherited the removed handle");
+
+    for(const auto& invalid:Json::array({nullptr,Json::object(),{{"id",123}},{{"id",""}}})) {
+        queue.replace(Json::array({first,invalid,b}));
+        const auto version=queue.revision();
+        const auto tail=queue.entryAt(2).value();
+        check(!queue.entryAt(1) && queue.find("")==-1 && queue.find("a")==0 && queue.findEntry(tail)==2 &&
+            queue.revision()==version,"invalid row blocked neighboring entries");
+        queue.removeMatching([](const std::string& id){return id=="a";});
+        check(queue.rows()==Json::array({invalid,b}) && queue.findEntry(tail)==1 && !queue.entryAt(0),
+            "invalid row broke batch removal or reindexing");
+    }
+    queue.replace(Json::array({first}));
+    const auto valid=queue.entryAt(0).value();
+    const auto version=queue.revision();
+    const Json empty={{"id",""}};
+    const auto rejectsEmpty=[&](auto write) {
+        try {write();} catch(const std::invalid_argument&) {return true;}
+        return false;
+    };
+    check(rejectsEmpty([&]{queue.enqueue(empty);}) && rejectsEmpty([&]{queue.insertNext(empty,"a");}) &&
+        rejectsEmpty([&]{queue.resolve("a",empty);}) && queue.revision()==version && queue.findEntry(valid)==0 &&
+        queue.rows()==Json::array({first}),"empty ID changed the queue");
+}
+
 void checkAudioJob() {
     musxi::AudioJob job;
     Json request={{"op","audio"},{"id","a"}};
@@ -84,6 +249,8 @@ void checkPlaylistJob() {
 }
 
 int main() try {
+    checkQueueEntries();
+    checkBulkQueueEntries();
     checkAudioJob();
     checkPlaylistJob();
     musxi::LibraryJob job;
@@ -155,12 +322,15 @@ int main() try {
     check(queue.rows().size()==1 && queue.find("a")==-1 && queue.find("b")==0,"resolved duplicate index");
 
     musxi::PlaybackIntent intent;
-    intent.schedule(a);
-    intent.schedule(b);
-    check(intent.take()==b && intent.pending().is_null() && intent.target()=="b","latest selection");
-    intent.schedule(c);
+    intent.schedule(a,std::nullopt);
+    const auto selected=queue.entryAt(0);
+    intent.schedule(b,selected);
+    const auto [choice,entry]=intent.take();
+    check(choice==b && intent.pending().is_null() && intent.target()=="b","latest selection");
+    check(entry && entry==selected && !intent.pendingEntry(),"selection lost its instance on dispatch");
+    intent.schedule(b,selected);
     intent.cancelPending();
-    check(intent.take().is_null(),"cancelled selection");
+    check(intent.take().first.is_null() && !intent.pendingEntry(),"cancelled selection");
 
     musxi::AccountState accounts;
     accounts.setConnected(true);

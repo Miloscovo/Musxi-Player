@@ -279,7 +279,7 @@ musxi::LibraryReply publishLocalUpdate(CatalogUpdate update) {
         const bool track=result.at("trackRemoval").get<bool>();
         if(!track && localFolderId==result.at("removeId"))localFolderId.clear();
         notice(track?L"已从歌单移除歌曲，磁盘文件未删除":L"已移除音乐文件夹，磁盘文件未删除");
-        return {0,{},Json{{"id",std::to_string(++libraryOperationId)}}.dump()};
+        return {0,{},Json{{"id",libraryCommandReceipt()}}.dump()};
     }
     if(rescan) {
         notice(L"重新扫描完成：新增 "+std::to_wstring(result.value("added",size_t{}))+L" 首，移除 "+std::to_wstring(result.value("removed",size_t{}))+L" 首，跳过 "+std::to_wstring(result.value("skipped",size_t{}))+L" 个文件");
@@ -306,24 +306,38 @@ void localTick() {
 }
 void playLocal(int index,bool resetFailures=true) {
     if(index<0 || index>=static_cast<int>(localTracks.size()))return;
+    const auto row=localTracks[index];
+    const auto id=row.at("id").get<std::string>();
+    const auto entry=playbackQueue.entryAt(playbackQueue.find(id));
+    const auto path=fs::u8path(row.at("path").get<std::string>()).wstring();
     // A prepared boundary may have just changed the active track and cache owner.
+    const auto beforeCancel=cloudGeneration;
     cancelGapless();
+    if(beforeCancel!=cloudGeneration && entry && ordinaryOutput && ordinaryOutput->entry()==*entry &&
+       ordinaryOutput->matches(audioBackend().snapshot()))return;
     // load() replaces the source. A separate unload can race ahead and destroy
     // the shared client before the new local request reaches the output thread.
     const bool replace=localActive && cloudTempPath.empty() && !playbackExclusive &&
         preferredOutputDevice.empty() && audioBackend().snapshot().playing;
-    if(!replace && !closeAudio()){notice(L"无法释放上一首歌曲，请重试");return;}
-    ++cloudGeneration;++libraryOperationId;playbackIntent.cancelPending();cloudAutoNext=false;playbackQueue.select(-1);
+    const auto generation=++cloudGeneration;
+    libraryOperationId=++libraryReceiptSequence;playbackIntent.cancelPending();deferredAdvance.reset();
     if(resetFailures)cancelUnplayableSkip();else unplayableSkipAt=0;
-    libraryQualityChange=false;currentQuality.clear();
-    playbackQueue.select(playbackQueue.find(localTracks[index].value("id","")));
-    localActive=true;localCurrent=index;const auto& row=localTracks[index];
-    currentPlaybackTrack=row;
+    libraryQualityChange=false;discardPlatformRollback();
     libraryPlayPaused=false;libraryOperationKind="audio";libraryOperationStatus="pending";libraryOperationError.clear();
-    libraryPlayGeneration=cloudGeneration;playbackIntent.retarget(row.at("id").get<std::string>());
-    cloudNowTitle=cloud::toWide(row.value("name",""));cloudNowArtist=cloud::toWide(row.value("artist",""));cloudNowCover.clear();
-    if(!loadAndPlayAudio(fs::u8path(row.at("path").get<std::string>()).wstring(),libraryPlayTrackId)) {
-        libraryOperationStatus="failed";libraryOperationError="无法打开本地歌曲，文件可能已移动或删除";
-        if(scheduleFailedTrackSkip(libraryPlayTrackId,0))notice(L"本地歌曲播放失败，正在尝试下一首");
+    if(!replace && !closeAudio()) {if(generation==cloudGeneration)failPlayback("无法释放上一首歌曲，请重试");return;}
+    if(generation!=cloudGeneration)return;
+    if(entry && playbackQueue.findEntry(*entry)<0) {failPlayback("歌曲已不在当前列表中，请刷新后重试");return;}
+    playbackQueue.select(-1);
+    playbackIntent.retarget(id);
+    if(!loadAudioSource(path,id)) {
+        if(generation==cloudGeneration) {
+            failPlayback("无法打开本地歌曲，文件可能已移动或删除");
+            if(entry && playbackQueue.findEntry(*entry)>=0 && scheduleFailedTrackSkip(id,0))notice(L"本地歌曲播放失败，正在尝试下一首");
+        }
+        return;
     }
+    if(generation!=cloudGeneration)return;
+    if(entry)commitPlaybackSelection({id,*entry},row,false);
+    localActive=true;localCurrent=localCatalog.indexOf(id);currentQuality.clear();currentPlaybackTrack=row;
+    cloudNowTitle=cloud::toWide(row.value("name",""));cloudNowArtist=cloud::toWide(row.value("artist",""));cloudNowCover.clear();
 }

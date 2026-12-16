@@ -479,17 +479,21 @@ int main(int argc,char** argv) try {
         audioTrackId="retry";playbackIntent.retarget(audioTrackId);cloudTempPath=cache.wstring();
         switched->state.phase="failed";libraryOperationStatus="failed";libraryOperationKind="audio";
         playbackQueue.replace(Json::array({{{"id","retry"}}}));
+        playbackQueue.select(0);
         require(bool(setPlaying(true)) && libraryNextPlay.value("id","")=="retry" && libraryOperationStatus=="pending",
             "retry reopened the failed partial file instead of requesting audio again");
         invoke("library.cancel");cloudTempPath.clear();fs::remove(cache.wstring()+L".failed");
     }
     const auto seed=[&] {
         switched->state={};switched->state.opened=true;switched->state.positionMs=42000;
-        opened=true;audioTrackId="original";cloudTempPath=L"original-cache";currentQuality="320";
+        ordinaryOutput.reset();accountState.update(Json::array(),true);
+        opened=true;audioTrackId="original";cloudTempPath=(fs::temp_directory_path()/L"original-cache").wstring();currentQuality="320";
+        {std::ofstream file(cloudTempPath);file<<"original";}
         currentPlaybackTrack={{"id","original"},{"name","Song"},{"artist","Artist"},{"album","Album"}};
         currentPlaybackTrack["sources"]=Json::array({currentPlaybackTrack});
         playbackQueue.replace(Json::array({currentPlaybackTrack}));playbackIntent.retarget("original");
-        libraryPlayPaused=true;libraryQualityChange=libraryPlatformChange=true;libraryPlayGeneration=requestGeneration=cloudGeneration;
+        playbackQueue.select(0);libraryPlayGeneration=cloudGeneration;
+        require(beginSourceSwitch("original","qq"),"switch setup failed");requestGeneration=cloudGeneration;
     };
     const auto audioReply=Json{{"ok",true},{"data",{{"path","new-cache"},{"quality","128"},{"requestedId","original"},{"track",{{"id","qq:song"},{"name","Song"},{"artist","Artist"},{"album","Album"},{"platform","qq"}}}}}};
     seed();complete("audio",audioReply);
@@ -527,14 +531,16 @@ int main(int argc,char** argv) try {
             playbackQueue.replace(Json::array({{{"id","played"}},{{"id","locked"}},{{"id","free"}}}));
             playbackQueue.select(0);playbackOrder="sequential";libraryPlayPaused=false;
             libraryOperationStatus="completed";libraryOperationKind="audio";
-            cloudPlay(1,true);cloudTick();require(unplayableSkipAt!=0,"failed song did not schedule skip");
+            require(!invoke("library.play",{{"source","queue"},{"id","locked"}}).code,"failed-song play rejected");
+            cloudTick();cloudTick();require(unplayableSkipAt!=0,"failed song did not schedule skip");
         };
         failAgain();invoke("library.cancel");cloudTick();
         require(!unplayableSkipAt && requested.size()==1,"cancel retained automatic skip");
         failAgain();setPlaying(false);cloudTick();
         require(!unplayableSkipAt && requested.size()==1,"pause retained automatic skip");
         setPlaying(true);require(!libraryPlayPaused,"resume kept stale paused intent");
-        cloudPlay(1,true);cloudTick();require(unplayableSkipAt!=0,"resume disabled future failure skipping");
+        require(!invoke("library.play",{{"source","queue"},{"id","locked"}}).code,"retry play rejected");
+        cloudTick();cloudTick();require(unplayableSkipAt!=0,"resume disabled future failure skipping");
         failAgain();invoke("library.setPlaybackOrder",{{"order","repeat-one"}});cloudTick();
         require(!unplayableSkipAt && requested.size()==1,"single repeat retained automatic skip");
         failAgain();invoke("library.queueRemove",{{"id","played"}});
@@ -544,13 +550,15 @@ int main(int argc,char** argv) try {
         require(!unplayableSkipAt,"removing failed song retained automatic skip");
         failAgain();invoke("library.queueClear");require(!unplayableSkipAt,"queue clear retained automatic skip");
         requested.clear();playbackQueue.replace(Json::array({{{"id","a"}},{{"id","b"}},{{"id","c"}}}));
-        playbackOrder="random";unplayableTrackId="b";unplayableTracks={"a","b"};
+        playbackOrder="random";
+        require(scheduleFailedTrackSkip("a",0) && scheduleFailedTrackSkip("b",0),"random failure fixture");
         for(int n=0;n<20;++n)require(nextUnplayedQueueIndex()==2,"random skip retried a failed song");
         cancelUnplayableSkip();
         cloudRequestOverride=[&](const Json& request) {
             requested.push_back(request.value("id",""));return Json{{"ok",false},{"error","no rights"}};
         };
-        cloudPlay(0,true);cloudTick();
+        require(!invoke("library.play",{{"source","queue"},{"id","a"}}).code,"random failed-song play rejected");
+        cloudTick();cloudTick();
         for(int n=0;n<4 && unplayableSkipAt;++n){unplayableSkipAt=1;cloudTick();cloudTick();cloudTick();}
         require(requested.size()==3 && std::set<std::string>(requested.begin(),requested.end()).size()==3 && !unplayableSkipAt,
             "random failure pass did not visit each song exactly once");
@@ -665,17 +673,30 @@ int main(int argc,char** argv) try {
         libraryQualityChange=true;cloudOperation="audio";requestGeneration=cloudGeneration;
         libraryOperationKind="audio";libraryOperationStatus="pending";
         std::promise<Json> qualityFailure;cloudFuture=qualityFailure.get_future();finish();
-        require(cloudAutoNext,"EOF during a quality download was lost");
+        require(deferredAdvance.has_value(),"EOF during a quality download was lost");
         qualityFailure.set_value({{"ok",false},{"error","Quality unavailable"}});
         for(int i=0;i<5;++i)pump();
         require(audioTrackId=="good" && switched->state.playing,"failed quality download swallowed natural next playback");
         seedQueue({"played","good"},{});
         cloudOperation="song_menu";requestGeneration=cloudGeneration;
         std::promise<Json> menuResult;cloudFuture=menuResult.get_future();finish();
-        require(cloudAutoNext && requested.empty(),"busy menu request lost or duplicated automatic next");
+        require(deferredAdvance && requested.empty(),"busy menu request lost or duplicated automatic next");
         menuResult.set_value({{"ok",true},{"data",Json::object()}});
         for(int i=0;i<5;++i)pump();
         require(audioTrackId=="good" && requested==std::vector<std::string>{"good"},"deferred next did not play exactly once");
+        for(const std::string action:{"pause","seek","generation","transition"}) {
+            seedQueue({"played","good"},{});
+            cloudOperation="song_menu";requestGeneration=cloudGeneration;
+            std::promise<Json> reply;cloudFuture=reply.get_future();finish();
+            require(deferredAdvance.has_value(),"EOF was not deferred");
+            if(action=="pause")require(bool(musxi::applicationPlayerCommand(musxi::PlayerCommand::Pause,0)),"pause failed");
+            if(action=="seek")require(bool(musxi::applicationPlayerCommand(musxi::PlayerCommand::Seek,100)),"seek failed");
+            if(action=="generation")++switched->state.generation;
+            if(action=="transition")++switched->state.transitionToken;
+            reply.set_value({{"ok",true},{"data",Json::object()}});
+            for(int i=0;i<4;++i)pump();
+            require(!deferredAdvance && requested.empty() && audioTrackId=="played","stale EOF advanced playback");
+        }
         seedQueue({"played","good"},{});playbackOrder="repeat-one";finish();
         require(requested.empty() && audioTrackId=="played" && switched->state.playing,"natural EOF broke single repeat");
         seedQueue({"played","bad"},{});
@@ -731,7 +752,7 @@ int main(int argc,char** argv) try {
             "disabled extension retained readable pages");
     }
     recentTracks=Json::array();recentRecordedGeneration=0;playbackSaveAt=GetTickCount64()+5000;
-    seed();libraryQualityChange=false;switched->state.playing=switched->state.requestedPlaying=true;
+    seed();discardPlatformRollback();switched->state.playing=switched->state.requestedPlaying=true;
     ++cloudGeneration;pollAudio();require(recentTracks.empty(),"old audio recorded while new request pending");
     libraryPlayGeneration=cloudGeneration;pollAudio();
     require(recentTracks.size()==1 && recentTracks[0]["id"]=="original","successful playback not recorded");

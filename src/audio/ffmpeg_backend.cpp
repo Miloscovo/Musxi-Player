@@ -99,7 +99,9 @@ class FfmpegBackend final:public IAudioBackend {
                 state_.phase=request.path.empty()?"empty":failed?"failed":state_.pending?(request.seek!=seek?"seeking":"buffering"):
                     output.phase==OutputPhase::Playing?"playing":output.phase==OutputPhase::Ended?"ended":"paused";
                 state_.error=output.error;
-                state_.transitionToken=output.transitionToken;
+                // Seek and device restarts reopen the decoder for the same adopted source.
+                // Only an explicit load/unload resets its identity.
+                if(crossed)state_.transitionToken=output.transitionToken;
                 if(failed && previous!="failed")events_.push_back({AudioEventKind::Error,state_.generation,{AudioError::BackendFailure,static_cast<std::uint32_t>(output.errorCode)}});
                 if(state_.phase=="ended" && previous!="ended")events_.push_back({AudioEventKind::Ended,state_.generation,{}});
             } catch(const std::exception& e) {
