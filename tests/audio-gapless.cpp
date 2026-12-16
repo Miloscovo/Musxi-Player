@@ -75,7 +75,17 @@ int main(int argc,char** argv) {
         while(backend->snapshot().pending && std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(2ms);
         require(bool(backend->prepareNext((folder/"gapless.flac").wstring(),99)),"Backend prepare rejected");
         while(backend->snapshot().transitionToken!=99 && std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(2ms);
-        require(backend->snapshot().transitionToken==99,"Backend lost transition token");backend->unload();
+        const auto adopted=backend->snapshot();
+        require(adopted.transitionToken==99,"Backend lost transition token");
+        require(bool(backend->seek(0)),"Backend rejected seek after transition");
+        const auto seekDeadline=std::chrono::steady_clock::now()+4s;
+        while(backend->snapshot().pending && std::chrono::steady_clock::now()<seekDeadline)std::this_thread::sleep_for(2ms);
+        const auto resumed=backend->snapshot();
+        require(!resumed.pending && resumed.phase!="failed" && resumed.generation!=adopted.generation &&
+            resumed.transitionToken==99,"Seek lost the adopted source identity");
+        require(bool(backend->load((folder/"gapless.wav").wstring())) && !backend->snapshot().transitionToken,
+            "New load inherited an old transition token");
+        backend->unload();
         if(argc==3) {
             const auto cloud=std::filesystem::u8path(argv[2]).wstring();p.load(cloud);
             const auto info=wait(p,[](auto s){return s.metadataReady && s.durationMs>200;});

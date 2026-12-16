@@ -273,10 +273,14 @@ int main(int argc,char** argv) {
             "failed background removal changed catalog or lost callback");
         fs::remove(nativeCatalog);
         playbackQueue.replace(localTracks);playbackQueue.select(1);localFolderId=parentId;localView=true;
+        const auto selectedBeforeRemoval=playbackQueue.entryAt(cloudCurrent).value();
         const auto removalGeneration=audioBackend().snapshot().generation;
         requireLocal(removeFolder({{"id",parentId}}).code==0,"parent import removal failed");
         requireLocal(localFolders.size()==1 && localTracks.size()==1 && inLocalFolder(localTracks[0],nestedId),"shared nested song was removed");
-        requireLocal(cloudQueue.size()==1 && cloudCurrent==0 && localFolderId.empty(),"folder removal did not update queue/current view");
+        requireLocal(cloudQueue.size()==1 && playbackQueue.cursor()==0 && localFolderId.empty(),"folder removal did not update queue/current view");
+        const bool selectionSurvived=playbackQueue.entryAt(0)==selectedBeforeRemoval;
+        requireLocal(cloudCurrent==(selectionSurvived?0:-1) && playbackQueue.detached()==!selectionSurvived,
+            "folder removal confused the surviving row with a detached playback cursor");
         requireLocal(removeFolder({{"id",nestedId}}).code==0 && localFolders.empty() && localTracks.empty() && cloudQueue.empty(),"last folder retained orphan catalog/queue entries");
         requireLocal(opened && audioTrackId==restoredId && localActive && localCurrent==-1 && audioBackend().snapshot().generation==removalGeneration,"folder removal interrupted current playback");
         requireLocal(fs::exists(folder/L"测试音乐.WAV") && fs::exists(nested/L"另一首歌.DSF"),"folder removal deleted disk files");

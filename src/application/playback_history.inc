@@ -100,7 +100,8 @@ bool savePlaybackHistory(const fs::path& file,bool shutdown=false) {
         if(historyStore::committed.matches(file) && historyStore::committed.oversized)return false;
         const auto audio=audioBackend().snapshot();
         Json current=nullptr;std::string cache;
-        if(audio.opened && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
+        // The backend can still hold a discarded output after a rejected unload.
+        if(!blockedAudioOpen && audio.opened && currentPlaybackTrack.is_object() && currentPlaybackTrack.value("id","")==audioTrackId) {
             current=playbackTrack(currentPlaybackTrack);
             if(audioTrackId.rfind("ext:",0)!=0 && !cloudTempPath.empty() &&
                 !fs::exists(cloudTempPath+L".download") && !fs::exists(cloudTempPath+L".failed")) {
@@ -171,7 +172,7 @@ bool restorePlaybackHistory(const fs::path& file) {
         }
         recentTracks=std::move(recent);playbackQueue.replace(std::move(queue));playbackOrder=mode;currentQuality=quality;currentPlaybackTrack=current;
         historyStore::committed={file,playbackQueue.revision(),saved.at("version")==2?saved.at("snapshot"):Json(nullptr)};
-        playbackQueue.select(-1);audioBackend().setVolume(volume);
+        ordinaryOutput.reset();playbackQueue.select(-1);audioBackend().setVolume(volume);
         if(current.is_null())return true;
         cloudNowTitle=cloud::toWide(current.value("name",""));cloudNowArtist=cloud::toWide(current.value("artist",""));cloudNowCover=current.value("cover","");
         if(current.value("id","").rfind("ext:",0)==0)return true;
@@ -179,12 +180,17 @@ bool restorePlaybackHistory(const fs::path& file) {
         localActive=localIndex>=0;localCurrent=localIndex;
         audioTrackId=current.at("id").get<std::string>();
         if(!localActive)retainedPlaybackCache=cloudTempPath=path.wstring();
-        playbackQueue.select(playbackQueue.find(current.at("id").get<std::string>()));
-        playbackIntent.retarget(audioTrackId);libraryPlayGeneration=++cloudGeneration;libraryPlayPaused=true;
+        const auto entry=playbackQueue.entryAt(playbackQueue.find(audioTrackId));
+        const auto generation=++cloudGeneration;
+        playbackIntent.retarget(audioTrackId);libraryPlayGeneration=generation;libraryPlayPaused=true;
         libraryOperationKind="audio";libraryOperationStatus="pending";libraryOperationError.clear();
         const auto loaded=audioBackend().load(path.wstring());
-        if(loaded)audioBackend().seek(static_cast<std::uint32_t>(position));
-        else {libraryOperationStatus="failed";libraryOperationError="无法恢复上次播放的音频";}
+        if(generation!=cloudGeneration)return true;
+        if(loaded) {
+            audioBackend().seek(static_cast<std::uint32_t>(position));
+            // Seek can advance the output generation. Bind the row captured before load.
+            if(generation==cloudGeneration && entry)commitPlaybackSelection({audioTrackId,*entry},current,false);
+        } else {libraryOperationStatus="failed";libraryOperationError="无法恢复上次播放的音频";}
         syncAudioView();return true;
     } catch(...) {notice(L"播放记录读取失败，已跳过损坏的记录");return false;}
 }
