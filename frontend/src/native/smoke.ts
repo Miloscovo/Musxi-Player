@@ -1291,10 +1291,14 @@ export async function verifyWebPage() {
       slider.dispatchEvent(new Event('input', { bubbles: true }));
     };
     const pixel = (x: number, y: number) => request(window as unknown as CefTransport, 'test.pixelAlpha', { x, y });
+    // Exercise repeated alpha transitions only in the guarded paint smoke test.
+    const levels = new URLSearchParams(location.search).has('verifyPaint')
+      ? Array.from({ length: 5 }, () => [0, 25, 50, 75, 100, 75, 50, 25]).flat()
+      : [0, 50, 100];
     for (const themeCard of [cards[0], cards[1]]) {
       themeCard.click();
       await waitFor(() => document.documentElement.dataset.theme === (themeCard === cards[0] ? 'glass-light' : 'glass'));
-      for (const value of [0, 50, 100]) {
+      for (const value of levels) {
         setRange(value);
         await waitFor(() => document.documentElement.style.getPropertyValue('--background-opacity') === String(1 - value / 100));
         const end = Date.now() + 3000; const expected = Math.round(255 * (1 - value / 100));

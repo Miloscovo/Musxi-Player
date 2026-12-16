@@ -34,6 +34,7 @@ inline void uploadCompositionPixels(ID3D11DeviceContext* context,ID3D11Texture2D
 class CompositionSurface {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
 public:
+    bool regionFailed() const {return regionFailed_;}
     void invalidateRegion() {regionReady_=false;}
     void setResizing(bool resizing) {if(resizing_!=resizing)invalidateRegion();resizing_=resizing;}
     void setBottomAligned(bool aligned) {if(bottomAligned_!=aligned)invalidateRegion();bottomAligned_=aligned;}
@@ -78,7 +79,7 @@ public:
         contentDirty_=true;
         const auto size=static_cast<size_t>(width)*height*4;
         RECT client{};
-        bool partial=dirty && ready && !popup && !popupVisible_ && !bottomAligned_ && !resizing_ &&
+        bool partial=dirty && !regionFailed_ && ready && !popup && !popupVisible_ && !bottomAligned_ && !resizing_ &&
             width==width_ && height==height_ && bitmap_ && !IsIconic(window) &&
             GetClientRect(window,&client) && client.right==width && client.bottom==height &&
             dirty->left>=0 && dirty->top>=0 && dirty->right<=width && dirty->bottom<=height &&
@@ -107,7 +108,8 @@ public:
         }
         if(presentFrame(window,sample,partial?dirty:nullptr,!popup))return true;
         if(!partial)return false;
-        // A failed regional draw must never be used as the base of another delta.
+        // Latch through clear()/device recovery: do not retry a failing driver every frame.
+        regionFailed_=true;
         bitmap_.Reset();
         return paint(window,false,pixels,width,height,sample);
     }
@@ -190,12 +192,15 @@ private:
         }
         return true;
     }
+#ifdef MUSXI_COMPOSITION_TEST
+    friend struct CompositionFault;
+#endif
     Ptr<ID3D11Device> device_;Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> composition_;Ptr<IDCompositionTarget> target_;
     Ptr<IDCompositionVisual> visual_;Ptr<IDCompositionSurface> bitmap_;
     int width_=0,height_=0,popupWidth_=0,popupHeight_=0;bool popupVisible_=false;RECT popupRect_{};
     int surfaceWidth_=0,surfaceHeight_=0;
-    bool resizing_=false,regionReady_=false;
+    bool resizing_=false,regionReady_=false,regionFailed_=false;
     bool bottomAligned_=false,contentDirty_=true;
     int viewOffsetY_=0;
     std::vector<std::uint8_t> view_,popup_,combined_;

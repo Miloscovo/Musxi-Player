@@ -50,7 +50,7 @@ HWND testWindow=nullptr;
 HWND recoveryText=nullptr,retryButton=nullptr,exitButton=nullptr;
 bool smoke=false,createFailed=false,testApp=false,preview=false,hostClosing=false,desktopSmoke=false;
 bool resourceSmoke=false;
-bool paintMetrics=false,partialPaint=false,verifyPaint=false;
+bool paintMetrics=false,partialPaint=false,verifyPaint=false,verifiedRegion=false;
 std::vector<PaintSample> paintSamples;
 COLORREF frameColor=RGB(255,255,255);
 ULONGLONG startTick=0;
@@ -388,7 +388,8 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
         }return 0;
     case WM_MOVE: if(browser){updateWindowFrameRate(hwnd);browser->NotifyMoveOrResizeStarted();}break;
-    case WM_DISPLAYCHANGE: updateWindowFrameRate(hwnd,true);break;
+    case WM_SHOWWINDOW: surface.invalidateRegion();break;
+    case WM_DISPLAYCHANGE: surface.invalidateRegion();updateWindowFrameRate(hwnd,true);break;
     case WM_ENTERSIZEMOVE: {
         finishCompactTransition();
         surface.setBottomAligned(false);
@@ -502,7 +503,7 @@ void ready(void* window) {
         smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-catalog-smoke")?"?smoke=1&catalogSmoke=1":
         !updatesUiSmoke.empty()?"?smoke=1&updatesSmoke="+updatesUiSmoke:
         smoke && CefCommandLine::GetGlobalCommandLine()->HasSwitch("cef-dynamic-wallpaper-smoke")?"?smoke=1&dynamicWallpaperSmoke=1":
-        desktopSmoke?"?smoke=1&desktopSmoke=1":smoke?"?smoke=1":"";
+        desktopSmoke?"?smoke=1&desktopSmoke=1":verifyPaint?"?smoke=1&verifyPaint=1":smoke?"?smoke=1":"";
     if(!CefParseURL(CefString(buffer).ToString()+query,parts)) {
         createFailed=true;PostMessageW(nativeWindow,WM_CLOSE,0,0);return;
     }
@@ -617,8 +618,10 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     if(catalogSmoke && !testApp)return 2;
     resourceSmoke=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="resources";
     paintMetrics=resourceSmoke && command->HasSwitch("cef-paint-metrics");
-    partialPaint=smoke && testApp && command->HasSwitch("cef-partial-paint");
-    verifyPaint=partialPaint && command->HasSwitch("cef-verify-paint");
+    // Production rollout is opt-in. Full paint always wins, including in smoke runs.
+    partialPaint=!preview && !updateFixture && (!smoke || testApp) &&
+        command->HasSwitch("cef-partial-paint") && !command->HasSwitch("cef-full-paint");
+    verifyPaint=smoke && testApp && partialPaint && command->HasSwitch("cef-verify-paint");
     if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
@@ -660,6 +663,10 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     musxi::setHostHooks(hooks);
     const int result=musxi::runApplication(instance);
     musxi::setHostHooks({});
+    if(verifyPaint && !desktopSmoke && !verifiedRegion) {
+        std::fputs("No partial main-view upload observed during paint verification\n",stderr);
+        createFailed=true;
+    }
     const bool ok=!createFailed && (!smoke || musxi::cef_adapter::smokePassed());
     if(ok && paintMetrics) {
         std::ofstream report(data/L"paint.csv");
@@ -918,7 +925,7 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
             KillTimer(testWindow,102);surface.setBottomAligned(false);
         }
     }
-    if((!paintMetrics && !partialPaint) || popup) {
+    if((!paintMetrics && (!partialPaint || surface.regionFailed())) || popup) {
         if(surface.paint(testWindow,popup,pixels,width,height))return;
     } else {
         PaintSample sample;
@@ -935,7 +942,11 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
         }
         if(IsRectEmpty(&bounds))bounds={0,0,width,height};
         sample.boundsBytes=static_cast<size_t>(bounds.right-bounds.left)*(bounds.bottom-bounds.top)*4;
-        if(surface.paint(testWindow,false,pixels,width,height,paintMetrics?&sample:nullptr,partialPaint?&bounds:nullptr)) {
+        auto* counters=(paintMetrics || verifyPaint)?&sample:nullptr;
+        if(surface.paint(testWindow,false,pixels,width,height,counters,partialPaint?&bounds:nullptr)) {
+            if(verifyPaint && sample.uploaded && sample.uploaded==sample.copied && sample.copied<sample.frameBytes)
+                verifiedRegion=true;
+            if(smoke && surface.regionFailed())createFailed=true;
             if(verifyPaint && !surface.matchesView(pixels,static_cast<size_t>(width)*height*4)) {
                 std::fputs("Paint cache mismatch\n",stderr);
                 createFailed=true;
@@ -943,7 +954,7 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
             if(paintMetrics)paintSamples.push_back(sample);
             return;
         }
-        createFailed=true;
+        if(smoke)createFailed=true;
     }
     surface.clear();
     if(!popup && surface.paint(testWindow,false,pixels,width,height))return;

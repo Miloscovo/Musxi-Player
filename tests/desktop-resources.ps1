@@ -4,9 +4,12 @@ param(
     [ValidateRange(1, 100)][int]$Runs = 3,
     [switch]$PaintMetrics,
     [switch]$PartialPaint,
+    [switch]$ForceFullPaint,
     [switch]$VerifyPaint
 )
 $ErrorActionPreference = 'Stop'
+if ($VerifyPaint -and $ForceFullPaint) { throw 'Cannot verify regional updates while forcing full paint.' }
+if ($ForceFullPaint) { $PaintMetrics = $true }
 if ($VerifyPaint) { $PartialPaint = $true }
 if ($PartialPaint) { $PaintMetrics = $true }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
@@ -46,6 +49,7 @@ function Invoke-DesktopTrial {
     $start = [Diagnostics.ProcessStartInfo]::new($Exe, '--test-app --cef-smoke --cef-catalog-smoke=resources')
     if ($PaintMetrics) { $start.Arguments += ' --cef-paint-metrics' }
     if ($PartialPaint) { $start.Arguments += ' --cef-partial-paint' }
+    if ($ForceFullPaint) { $start.Arguments += ' --cef-full-paint' }
     if ($VerifyPaint) { $start.Arguments += ' --cef-verify-paint' }
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
@@ -75,10 +79,12 @@ function Invoke-DesktopTrial {
         }
         $report = [ordered]@{ main = $app.Id; times = $times; measurements = $results }
         if ($PaintMetrics) {
-            $report.paintMode = if ($VerifyPaint) { 'verify' } elseif ($PartialPaint) { 'partial' } else { 'full' }
+            $report.paintMode = if ($ForceFullPaint) { 'forced-full' } elseif ($VerifyPaint) { 'verify' } elseif ($PartialPaint) { 'partial' } else { 'full' }
             $report.paint = @(Import-Csv -LiteralPath (Join-Path $profileDir 'paint.csv'))
             if (!$report.paint.Count -or !$report.paint[0].frameBytes) { throw 'Missing paint metrics. Rebuild cef_host.' }
-            if ($PartialPaint -and !($report.paint | Where-Object { [long]$_.copied -lt [long]$_.frameBytes } | Select-Object -First 1)) {
+            $regional = $report.paint | Where-Object { [long]$_.copied -lt [long]$_.frameBytes } | Select-Object -First 1
+            if ($ForceFullPaint -and $regional) { throw 'Full-paint override ignored.' }
+            if ($PartialPaint -and !$ForceFullPaint -and !$regional) {
                 throw 'No regional update observed. Check host build and window dimensions.'
             }
         }

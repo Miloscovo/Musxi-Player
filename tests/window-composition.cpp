@@ -1,3 +1,4 @@
+#define MUSXI_COMPOSITION_TEST
 #include "../src/cef/composition_surface.hpp"
 #include <stdexcept>
 
@@ -35,6 +36,43 @@ static void checkRegionUpload() {
         }
     }
     context->Unmap(readback.Get(),0);
+}
+
+// Replace the backing surface only in this test. The next valid view rectangle
+// lies outside it, forcing a real BeginDraw failure without resetting the GPU.
+struct CompositionFault {
+    static void replaceBitmap(CompositionSurface& surface) {
+        surface.bitmap_.Reset();
+        check(SUCCEEDED(surface.composition_->CreateSurface(1,1,DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,&surface.bitmap_)));
+    }
+};
+
+// Exercise physical buffers for several DIP scales without changing desktop settings.
+static void checkScaledFrames(HWND window) {
+    CompositionSurface surface;
+    for(int dpi:{96,120,144,192,144,120,96}) {
+        const int width=MulDiv(401,dpi,96),height=MulDiv(273,dpi,96);
+        check(SetWindowPos(window,nullptr,0,0,width,height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)!=FALSE);
+        surface.invalidateRegion();
+        std::vector<std::uint32_t> pixels(width*height,0x80402010u);
+        const size_t full=pixels.size()*sizeof(pixels[0]);
+        for(int i=0;i<128;++i) {
+            // Replace the device while the view size is unchanged.
+            if(i==64)surface.clear();
+            const int x=(i*31)%(width-12),y=(i*19)%(height-8);
+            const RECT area{x,y,x+13,y+9};
+            const unsigned alpha=(i*255u)/127u;
+            for(int row=y;row<area.bottom;++row)
+                std::fill_n(pixels.data()+row*width+x,13,(alpha<<24)|(alpha<<8));
+            PaintSample sample;
+            check(surface.paint(window,false,pixels.data(),width,height,&sample,&area));
+            const auto expected=i%64==0?full:13u*9*4;
+            check(sample.copied==expected && sample.uploaded==expected && !sample.outside);
+            check(surface.matchesView(pixels.data(),full) && !surface.regionFailed());
+            check(surface.alphaAt(x+12,y+8)==static_cast<int>(alpha));
+        }
+    }
 }
 
 int main() {
@@ -126,7 +164,19 @@ int main() {
         check(padded.copied==full && padded.uploaded==641*480*4);
         check(SetWindowPos(window,nullptr,0,0,640,480,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)!=FALSE);
         update(dirty,full);
+        update(dirty,128);
+        check(!surface.regionFailed());
+        CompositionFault::replaceBitmap(surface);
+        pixels[34*640+57]=0x70304050u;
+        update(dirty,full);
+        check(surface.regionFailed());
+        update(dirty,full);
+        surface.clear();
+        update(dirty,full);
+        update(dirty,full);
+        check(surface.regionFailed());
     }
+    checkScaledFrames(window);
     DestroyWindow(window);
     UnregisterClassW(type.lpszClassName,instance);
 }
