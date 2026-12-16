@@ -5,6 +5,39 @@ from pathlib import Path
 from statistics import median
 
 
+def paint_summary(trial, state):
+    start = trial["times"][state]
+    frames = [p for p in trial["paint"] if 2000 <= int(p["timeMs"]) - start < 9500]
+    if state == "playing" and not frames:
+        raise ValueError("No foreground playback paints")
+    totals = {key: 0 for key in ("copied", "boundsBytes", "uploaded", "copyNs", "submitNs")}
+    frame_bytes = partial = outside = 0
+    for frame in frames:
+        values = {key: int(frame[key]) for key in totals}
+        size = int(frame.get("frameBytes", values["copied"]))
+        frame_bytes += size
+        if (min(values.values()) < 0 or not 0 < values["boundsBytes"] <= values["copied"] <= size
+                or (values["copied"] < size and values["copied"] != values["boundsBytes"])):
+            raise ValueError("Invalid paint counters")
+        missed = int(frame.get("outside", 0))
+        if missed not in (0, 1) or (missed and values["copied"] != size):
+            raise ValueError("Invalid paint fallback")
+        partial += values["copied"] < size
+        outside += missed
+        for key, value in values.items():
+            totals[key] += value
+    result = dict(
+        frames=len(frames), fps=round(len(frames) / 7.5, 2),
+        boundsPercent=round(100 * totals["boundsBytes"] / frame_bytes, 2) if frames else None,
+        copyMiBps=round(totals["copied"] / 2**20 / 7.5, 2),
+        uploadMiBps=round(totals["uploaded"] / 2**20 / 7.5, 2),
+        copyMsPerSecond=round(totals["copyNs"] / 7.5e6, 3),
+        submitMsPerSecond=round(totals["submitNs"] / 7.5e6, 3))
+    if "paintMode" in trial:
+        result.update(mode=trial["paintMode"], partialFrames=partial, outsideFrames=outside)
+    return result
+
+
 def summarize(trial, measurement, main_only):
     # Hidden Chromium timers may fire late. Compare the same window in each phase.
     start = trial["times"][measurement["state"]]
@@ -42,6 +75,11 @@ if __name__ == "__main__":
     report = parser.parse_args().report
     for line in report.read_text(encoding="utf-8-sig").splitlines():
         trial = json.loads(line)
-        print(json.dumps({m["state"]: {"tree": summarize(trial, m, False),
-                                      "main": summarize(trial, m, True)}
-                          for m in trial["measurements"]}))
+        result = {}
+        for measurement in trial["measurements"]:
+            state = measurement["state"]
+            result[state] = {"tree": summarize(trial, measurement, False),
+                             "main": summarize(trial, measurement, True)}
+            if "paint" in trial:
+                result[state]["paint"] = paint_summary(trial, state)
+        print(json.dumps(result))

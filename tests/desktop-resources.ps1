@@ -1,9 +1,14 @@
 #Requires -Version 7.3
 param(
     [string]$Exe = "$PSScriptRoot/../build/cef-msvc/src/cef/Release/MusxiPlayerWeb.exe",
-    [ValidateRange(1, 100)][int]$Runs = 3
+    [ValidateRange(1, 100)][int]$Runs = 3,
+    [switch]$PaintMetrics,
+    [switch]$PartialPaint,
+    [switch]$VerifyPaint
 )
 $ErrorActionPreference = 'Stop'
+if ($VerifyPaint) { $PartialPaint = $true }
+if ($PartialPaint) { $PaintMetrics = $true }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 
 function Get-DesktopSample($RootProcess) {
@@ -39,6 +44,9 @@ function Invoke-DesktopTrial {
     python "$PSScriptRoot/catalog-startup.py" --resource-fixture $profileDir
     if ($LASTEXITCODE) { throw 'Fixture creation failed' }
     $start = [Diagnostics.ProcessStartInfo]::new($Exe, '--test-app --cef-smoke --cef-catalog-smoke=resources')
+    if ($PaintMetrics) { $start.Arguments += ' --cef-paint-metrics' }
+    if ($PartialPaint) { $start.Arguments += ' --cef-partial-paint' }
+    if ($VerifyPaint) { $start.Arguments += ' --cef-verify-paint' }
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.Environment['TEMP'] = $start.Environment['TMP'] = $work.FullName
@@ -65,7 +73,16 @@ function Invoke-DesktopTrial {
             }
             [ordered]@{ state = $names[$i]; samples = $points }
         }
-        [ordered]@{ main = $app.Id; times = $times; measurements = $results } | ConvertTo-Json -Depth 8 -Compress
+        $report = [ordered]@{ main = $app.Id; times = $times; measurements = $results }
+        if ($PaintMetrics) {
+            $report.paintMode = if ($VerifyPaint) { 'verify' } elseif ($PartialPaint) { 'partial' } else { 'full' }
+            $report.paint = @(Import-Csv -LiteralPath (Join-Path $profileDir 'paint.csv'))
+            if (!$report.paint.Count -or !$report.paint[0].frameBytes) { throw 'Missing paint metrics. Rebuild cef_host.' }
+            if ($PartialPaint -and !($report.paint | Where-Object { [long]$_.copied -lt [long]$_.frameBytes } | Select-Object -First 1)) {
+                throw 'No regional update observed. Check host build and window dimensions.'
+            }
+        }
+        $report | ConvertTo-Json -Depth 8 -Compress
     } finally {
         if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
         $app.Dispose()

@@ -50,6 +50,8 @@ HWND testWindow=nullptr;
 HWND recoveryText=nullptr,retryButton=nullptr,exitButton=nullptr;
 bool smoke=false,createFailed=false,testApp=false,preview=false,hostClosing=false,desktopSmoke=false;
 bool resourceSmoke=false;
+bool paintMetrics=false,partialPaint=false,verifyPaint=false;
+std::vector<PaintSample> paintSamples;
 COLORREF frameColor=RGB(255,255,255);
 ULONGLONG startTick=0;
 CompositionSurface surface;
@@ -435,8 +437,9 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             m->ptMaxSize={info.rcWork.right-info.rcWork.left,info.rcWork.bottom-info.rcWork.top};
         }return 0;
     }
-    case WM_DPICHANGED: {finishCompactTransition();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,mainCompact?MulDiv(compactHeight,HIWORD(wp),96):r->bottom-r->top,SWP_NOZORDER);if(browser){updateWindowFrameRate(hwnd,true);browser->NotifyScreenInfoChanged();browser->WasResized();}return 0;}
+    case WM_DPICHANGED: {surface.invalidateRegion();finishCompactTransition();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,mainCompact?MulDiv(compactHeight,HIWORD(wp),96):r->bottom-r->top,SWP_NOZORDER);if(browser){updateWindowFrameRate(hwnd,true);browser->NotifyScreenInfoChanged();browser->WasResized();}return 0;}
     case WM_SIZE: {
+        surface.invalidateRegion();
         if(wp==SIZE_MINIMIZED)KillTimer(hwnd,102);
         if(browser) {
             browser->WasHidden(wp==SIZE_MINIMIZED);
@@ -613,6 +616,9 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     const bool catalogSmoke=smoke && command->HasSwitch("cef-catalog-smoke");
     if(catalogSmoke && !testApp)return 2;
     resourceSmoke=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="resources";
+    paintMetrics=resourceSmoke && command->HasSwitch("cef-paint-metrics");
+    partialPaint=smoke && testApp && command->HasSwitch("cef-partial-paint");
+    verifyPaint=partialPaint && command->HasSwitch("cef-verify-paint");
     if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
@@ -655,6 +661,12 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     const int result=musxi::runApplication(instance);
     musxi::setHostHooks({});
     const bool ok=!createFailed && (!smoke || musxi::cef_adapter::smokePassed());
+    if(ok && paintMetrics) {
+        std::ofstream report(data/L"paint.csv");
+        report<<"timeMs,frameBytes,copied,boundsBytes,uploaded,copyNs,submitNs,outside\n";
+        for(const auto& s:paintSamples)
+            report<<s.timeMs<<','<<s.frameBytes<<','<<s.copied<<','<<s.boundsBytes<<','<<s.uploaded<<','<<s.copyNs<<','<<s.submitNs<<','<<s.outside<<'\n';
+    }
     CefShutdown();
     musxi::cef_adapter::shutdownExtensionRegistry();
     if(smoke && std::filesystem::canonical(wallpaperProfile,ec)==wallpaperProfile && !ec)
@@ -893,7 +905,7 @@ bool minimizeToTray() {return testWindow && hideToTray(testWindow);}
 void toggleTrayWindow() {if(testWindow){if(IsWindowVisible(testWindow))hideToTray(testWindow);else showFromTray(testWindow);}}
 void dismissTrayMenu() {if(trayWindow)PostMessageW(trayWindow,WM_CLOSE,0,0);}
 void trayMenuClosed() {if(trayWindow){DestroyWindow(trayWindow);trayWindow=nullptr;}}
-void presentBrowser(bool popup,const void* pixels,int width,int height) {
+void presentBrowser(bool popup,const void* pixels,int width,int height,const std::vector<CefRect>& dirty) {
     if(!testWindow || renderFailed)return;
     if(!popup) {
         if(compactTransitionRunning) {
@@ -906,7 +918,33 @@ void presentBrowser(bool popup,const void* pixels,int width,int height) {
             KillTimer(testWindow,102);surface.setBottomAligned(false);
         }
     }
-    if(surface.paint(testWindow,popup,pixels,width,height))return;
+    if((!paintMetrics && !partialPaint) || popup) {
+        if(surface.paint(testWindow,popup,pixels,width,height))return;
+    } else {
+        PaintSample sample;
+        if(paintMetrics)sample.timeMs=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        // One bounding box models a single rectangular DirectComposition update.
+        RECT bounds{};
+        for(const auto& r:dirty) {
+            if(r.x<0 || r.y<0 || r.width<=0 || r.height<=0 || r.width>width-r.x || r.height>height-r.y) {
+                bounds={};break;
+            }
+            const RECT rect{r.x,r.y,r.x+r.width,r.y+r.height};
+            UnionRect(&bounds,&bounds,&rect);
+        }
+        if(IsRectEmpty(&bounds))bounds={0,0,width,height};
+        sample.boundsBytes=static_cast<size_t>(bounds.right-bounds.left)*(bounds.bottom-bounds.top)*4;
+        if(surface.paint(testWindow,false,pixels,width,height,paintMetrics?&sample:nullptr,partialPaint?&bounds:nullptr)) {
+            if(verifyPaint && !surface.matchesView(pixels,static_cast<size_t>(width)*height*4)) {
+                std::fputs("Paint cache mismatch\n",stderr);
+                createFailed=true;
+            }
+            if(paintMetrics)paintSamples.push_back(sample);
+            return;
+        }
+        createFailed=true;
+    }
     surface.clear();
     if(!popup && surface.paint(testWindow,false,pixels,width,height))return;
     renderFailed=true;

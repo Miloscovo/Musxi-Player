@@ -119,10 +119,10 @@ public:
         const auto convert=[dpi](RECT r){return CefRect(MulDiv(r.left,96,dpi),MulDiv(r.top,96,dpi),MulDiv(r.right-r.left,96,dpi),MulDiv(r.bottom-r.top,96,dpi));};
         info.rect=convert(monitor.rcMonitor);info.available_rect=convert(monitor.rcWork);info.depth=32;info.depth_per_component=8;return true;
     }
-    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList&,const void* pixels,int width,int height) override {
+    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList& dirty,const void* pixels,int width,int height) override {
         if(overlay_) {if(type==PET_VIEW)presentFullscreenAppOverlay(testWindow_,pixels,width,height);return;}
         if(lyrics_) {if(type==PET_VIEW)presentDesktopLyrics(pixels,width,height);return;}
-        presentBrowser(type==PET_POPUP,pixels,width,height);
+        presentBrowser(type==PET_POPUP,pixels,width,height,dirty);
     }
     void OnPopupShow(CefRefPtr<CefBrowser>,bool show) override {if(!lyrics_ && !overlay_)browserPopup(show,popupBounds_);}
     void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& bounds) override {popupBounds_=bounds;if(!lyrics_ && !overlay_)browserPopup(true,bounds);}
