@@ -1,13 +1,13 @@
 # Phase 17 CEF 主窗口绘制基线与局部刷新实验
 
-2026-12-15 在 `9eeb055` 建立基线，12 月 17 日在 `1a73a71` 上对照两条路径。[Phase 16](architecture-phase16.md) 发现前台播放比托盘播放占用更多 CPU。本阶段先验证主窗口每次绘制需要更新多少像素，以及整帧复制和提交的实际开销。正式版本继续使用原有整帧路径和帧率。
+2026-12-15 在 `9eeb055` 建立基线，12 月 17 日在 `1a73a71` 上对照两条路径。[Phase 16](architecture-phase16.md) 发现前台播放比托盘播放占用更多 CPU。本阶段先验证主窗口每次绘制需要更新多少像素，以及整帧复制和提交的实际开销。本阶段正式版使用原有整帧路径和帧率。当前默认策略见 [Phase 18](architecture-phase18.md)，以下复验命令已适配当前版本。
 
 ## 复验
 
 使用 Windows x64 Release 宿主、交互式桌面和默认音频设备。沿用 Phase 16 的隔离档案和静音 WAV，不开启云服务。每轮按前台暂停、前台播放、托盘播放、托盘暂停顺序运行，每段取第 2 至 9.5 秒。
 
 ```powershell
-./tests/desktop-resources.ps1 -PaintMetrics -Runs 3 > build/paint.jsonl
+./tests/desktop-resources.ps1 -ForceFullPaint -Runs 3 > build/paint.jsonl
 python tests/desktop-resources.py build/paint.jsonl
 python tests/desktop-resources-test.py
 ```
@@ -38,7 +38,7 @@ Release 宿主构建通过。汇总器三项合成测试通过，重算 Phase 16
 
 ## 局部刷新与保护条件
 
-只在 `--test-app` 的 CEF 冒烟模式下接受 `--cef-partial-paint`。正式入口不启用实验。主窗口首次完整提交后，窗口尺寸和画布一致、无弹窗且未调整大小时，才允许使用变化区域。矩形为空、越界或覆盖整帧时走原路径。缩放、DPI 变化、紧凑动画、补边、弹窗切换、跳过提交和设备重建都会使上一帧失效。局部提交失败时丢弃该表面，用当前完整帧重试，仍失败则进入宿主原有恢复流程。
+Phase 17 只在 `--test-app` 的 CEF 冒烟模式下接受 `--cef-partial-paint`。正式入口不启用实验。主窗口首次完整提交后，窗口尺寸和画布一致、无弹窗且未调整大小时，才允许使用变化区域。矩形为空、越界或覆盖整帧时走原路径。缩放、DPI 变化、紧凑动画、补边、弹窗切换、跳过提交和设备重建都会使上一帧失效。局部提交失败时丢弃该表面，用当前完整帧重试，仍失败则进入宿主原有恢复流程。
 
 直接按变化区域更新的首次资源测试以退出码 3 结束。加入范围外比较后，独立验证轮在暂停阶段开始后 187 ms 检出一次矩形外变化，实际复制和上传均回退到 5,230,080 字节。该轮事件位于统计窗口之前。首轮未单独记录失败来源，不能仅凭退出码归因。局部模式逐帧核对矩形外的像素。此检查仍读取大部分画面，因此复制字节的降幅不等于内存访问量或 CPU 降幅。
 
@@ -51,8 +51,8 @@ Release 宿主构建通过。汇总器三项合成测试通过，重算 Phase 16
 ```powershell
 ./tests/desktop-resources.ps1 -VerifyPaint -Runs 1 > build/verify.jsonl
 1..3 | ForEach-Object {
+    ./tests/desktop-resources.ps1 -ForceFullPaint -Runs 1
     ./tests/desktop-resources.ps1 -PaintMetrics -Runs 1
-    ./tests/desktop-resources.ps1 -PartialPaint -Runs 1
 } > build/compare.jsonl
 python tests/desktop-resources.py build/compare.jsonl
 ```
@@ -77,7 +77,7 @@ python tests/desktop-resources.py build/compare.jsonl
 
 局部播放三轮的 360 帧全部使用区域更新。六轮前台暂停各 1 帧，两种托盘状态均为 0 帧。局部复制与上传的字节数各减少约 96.6%，但包含安全检查的复制及提交时间合计只减少 8.714 ms/s（约 22.5%）。进程树 CPU 还受渲染进程和后台调度影响，不能将这组 CPU 差值全部归因于上传。该结果只覆盖单机、单曲、稳定主窗口，未测歌词持续滚动和动态壁纸。
 
-保留实验入口，正式版继续整帧绘制。对变化矩形的直接信任已被实测否定，保护检查不能省略。启用前仍需在多屏不同 DPI 间拖动、真实显卡驱动重置和长时间透明窗口交互下检查闪烁与残影。当前回归中的表面重建和像素读回不能替代这些实机观察。撤掉测试参数即可回到整帧路径，无需变更用户档案、前端协议、音频或帧率策略。
+Phase 17 当时保留实验入口，正式版继续整帧绘制。对变化矩形的直接信任已被实测否定，保护检查不能省略。启用前仍需在多屏不同 DPI 间拖动、真实显卡驱动重置和长时间透明窗口交互下检查闪烁与残影。当前回归中的表面重建和像素读回不能替代这些实机观察。当前可用 `--cef-full-paint` 回到整帧路径，无需变更用户档案、前端协议、音频或帧率策略。
 
 ## 最终回归
 

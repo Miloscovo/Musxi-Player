@@ -350,7 +350,7 @@ if(BUILD_TESTING AND MUSXI_ENABLE_FFMPEG)
       add_test(NAME cef-test-app-smoke
         COMMAND "$<TARGET_FILE_DIR:cef_host>/MusxiPlayerWeb.exe" --test-app --cef-smoke)
       add_test(NAME cef-partial-paint-smoke
-        COMMAND "$<TARGET_FILE_DIR:cef_host>/MusxiPlayerWeb.exe" --test-app --cef-smoke --cef-partial-paint --cef-verify-paint)
+        COMMAND "$<TARGET_FILE_DIR:cef_host>/MusxiPlayerWeb.exe" --test-app --cef-smoke --cef-verify-paint)
       set_tests_properties(cef-test-app-smoke cef-partial-paint-smoke PROPERTIES TIMEOUT 100 RUN_SERIAL TRUE)
       add_test(NAME cef-unicode-smoke COMMAND ${CMAKE_COMMAND}
         "-DHOST=$<TARGET_FILE_DIR:cef_host>/MusxiPlayerWeb.exe"

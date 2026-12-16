@@ -9,9 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($VerifyPaint -and $ForceFullPaint) { throw 'Cannot verify regional updates while forcing full paint.' }
-if ($ForceFullPaint) { $PaintMetrics = $true }
-if ($VerifyPaint) { $PartialPaint = $true }
-if ($PartialPaint) { $PaintMetrics = $true }
+if ($ForceFullPaint -or $VerifyPaint -or $PartialPaint) { $PaintMetrics = $true }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 
 function Get-DesktopSample($RootProcess) {
@@ -79,12 +77,12 @@ function Invoke-DesktopTrial {
         }
         $report = [ordered]@{ main = $app.Id; times = $times; measurements = $results }
         if ($PaintMetrics) {
-            $report.paintMode = if ($ForceFullPaint) { 'forced-full' } elseif ($VerifyPaint) { 'verify' } elseif ($PartialPaint) { 'partial' } else { 'full' }
+            $report.paintMode = if ($ForceFullPaint) { 'forced-full' } elseif ($VerifyPaint) { 'verify' } elseif ($PartialPaint) { 'partial' } else { 'default' }
             $report.paint = @(Import-Csv -LiteralPath (Join-Path $profileDir 'paint.csv'))
             if (!$report.paint.Count -or !$report.paint[0].frameBytes) { throw 'Missing paint metrics. Rebuild cef_host.' }
             $regional = $report.paint | Where-Object { [long]$_.copied -lt [long]$_.frameBytes } | Select-Object -First 1
             if ($ForceFullPaint -and $regional) { throw 'Full-paint override ignored.' }
-            if ($PartialPaint -and !$ForceFullPaint -and !$regional) {
+            if (($VerifyPaint -or $PartialPaint) -and !$ForceFullPaint -and !$regional) {
                 throw 'No regional update observed. Check host build and window dimensions.'
             }
         }

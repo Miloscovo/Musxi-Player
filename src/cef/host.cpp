@@ -618,10 +618,10 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     if(catalogSmoke && !testApp)return 2;
     resourceSmoke=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="resources";
     paintMetrics=resourceSmoke && command->HasSwitch("cef-paint-metrics");
-    // Production rollout is opt-in. Full paint always wins, including in smoke runs.
-    partialPaint=!preview && !updateFixture && (!smoke || testApp) &&
-        command->HasSwitch("cef-partial-paint") && !command->HasSwitch("cef-full-paint");
-    verifyPaint=smoke && testApp && partialPaint && command->HasSwitch("cef-verify-paint");
+    // Guarded regional updates are the default. Legacy --cef-partial-paint is redundant.
+    partialPaint=!preview && !updateFixture && !command->HasSwitch("cef-full-paint");
+    verifyPaint=smoke && testApp && command->HasSwitch("cef-verify-paint");
+    if(verifyPaint && !partialPaint)return 2;
     if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
