@@ -68,8 +68,8 @@ class FullPlayerLiveProgressTest {
     private fun fillWidth(): Int =
         compose.onNodeWithTag(PlayerProgressFillTag, useUnmergedTree = true).fetchSemanticsNode().size.width
 
-    /** 360dp wide, 32dp inset each side: a 296dp track, 592px at xhdpi. */
-    private fun expectedFill(positionMs: Long): Float = 592f * positionMs / duration
+    /** 360dp wide, 24dp inset each side: a 312dp track, 624px at xhdpi. */
+    private fun expectedFill(positionMs: Long): Float = 624f * positionMs / duration
 
     private fun assertElapsed(positionMs: Long) {
         compose.onNodeWithText(formatDuration(positionMs)).assertExists()

@@ -8,6 +8,7 @@ import tech.musxi.core.update.LatestUpdate
 import tech.musxi.core.update.UpdateCheckPhase
 import tech.musxi.core.update.UpdateDownloadPhase
 import tech.musxi.core.update.UpdateFailure
+import tech.musxi.core.update.UpdateInstallOutcome
 import tech.musxi.core.update.UpdateState
 
 /**
@@ -25,6 +26,8 @@ data class AboutUpdateUi(
     val autoCheck: Boolean?,
     /** Red dot on the "我的" tab. */
     val badge: Boolean,
+    /** Null hides the "接收预发布版本" row, which development builds do not have. */
+    val includePrerelease: Boolean? = null,
 )
 
 /** One newer release as the page shows it. [version] has no leading "v" and goes back to the backend. */
@@ -40,6 +43,8 @@ data class ReleaseUi(
     val metered: Boolean,
     val confirmText: String,
     val download: DownloadUi,
+    /** True when the user cancelled the system installer while the verified APK remained ready. */
+    val installCancelled: Boolean = false,
 )
 
 /** The step at the bottom of [UpdateSheet]. Each state replaces the one before it. */
@@ -74,6 +79,10 @@ class UpdateActions(
     val onInstall: () -> Unit = {},
     val onOpenInstallSettings: () -> Unit = {},
     val onSetAutoCheck: (Boolean) -> Unit = {},
+    /** Saves the user's "接收预发布版本" preference and re-selects cached releases. */
+    val onSetIncludePrerelease: (Boolean) -> Unit = {},
+    /** Refreshes [UpdateState.meteredNetwork] before download confirmation. */
+    val onRefreshNetwork: () -> Unit = {},
     /** The "关于" entry row was tapped: the host opens [UpdateSheet]. */
     val onShowRelease: () -> Unit = {},
 )
@@ -99,7 +108,7 @@ fun releaseEntryOf(release: ReleaseUi): ReleaseEntryUi {
             else ReleaseEntryUi(title, release.meta.ifEmpty { null })
         is DownloadUi.Downloading -> ReleaseEntryUi(title, download.percent?.let { "正在下载 $it%" } ?: "正在下载")
         DownloadUi.Verifying -> ReleaseEntryUi(title, "正在校验")
-        DownloadUi.Ready -> ReleaseEntryUi(title, "可以安装")
+        DownloadUi.Ready -> ReleaseEntryUi(title, if (release.installCancelled) "已下载 · 继续安装" else "可以安装")
         DownloadUi.NeedsPermission -> ReleaseEntryUi(title, "需要安装权限")
         DownloadUi.Installing -> ReleaseEntryUi(title, "正在打开系统安装")
     }
@@ -123,11 +132,26 @@ fun aboutUpdateUiOf(state: UpdateState, zone: ZoneId = ZoneId.systemDefault()): 
         developmentBuild = state.developmentBuild,
         checking = state.check.phase == UpdateCheckPhase.CHECKING,
         checkNote = checkNoteOf(state),
-        release = if (newer) releaseUiOf(state, latest!!, zone) else null,
+        release = if (newer) releaseUiOf(state, latest, zone) else null,
         autoCheck = if (state.developmentBuild) null else state.autoCheck,
-        badge = newer && !latest!!.ignored,
+        badge = newer && !latest.ignored,
+        includePrerelease = if (state.developmentBuild) null else state.includePrerelease,
     )
 }
+
+/**
+ * Whether the shell should proactively open [UpdateSheet] after finding an un-ignored release,
+ * prompting at most once per version and deferring while fullscreen player or other overlays block.
+ */
+fun shouldAutoPromptUpdate(
+    ui: AboutUpdateUi,
+    promptedVersions: Collection<String>,
+    blocked: Boolean,
+): Boolean = !blocked &&
+    !ui.developmentBuild &&
+    ui.badge &&
+    ui.release != null &&
+    ui.release.version !in promptedVersions
 
 private fun checkNoteOf(state: UpdateState): String? = when (state.check.phase) {
     UpdateCheckPhase.IDLE, UpdateCheckPhase.CHECKING -> null
@@ -170,6 +194,8 @@ private fun releaseUiOf(state: UpdateState, latest: LatestUpdate, zone: ZoneId):
         metered = state.meteredNetwork,
         confirmText = meteredConfirmText(latest.bytes),
         download = downloadUiOf(state, latest),
+        installCancelled = state.installOutcome == UpdateInstallOutcome.CANCELLED &&
+            state.download.phase == UpdateDownloadPhase.READY,
     )
 }
 

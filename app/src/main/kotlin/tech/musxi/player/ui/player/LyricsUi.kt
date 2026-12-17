@@ -98,6 +98,8 @@ data class LyricsUi(
 ) {
     val isFollowing: Boolean get() = phase == LyricsPhase.TIMED && !browsing
 
+    fun playbackTimeOf(lineTimeMs: Long): Long = (lineTimeMs + offsetMs).coerceAtLeast(0L)
+
     /** The translation to draw under a line, or null when this line has none to show. */
     fun translationOf(line: LyricLine): String? =
         if (translation.showsText) line.translation?.takeIf { it.isNotBlank() } else null

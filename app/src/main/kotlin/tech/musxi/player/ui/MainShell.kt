@@ -70,6 +70,7 @@ import tech.musxi.player.ui.account.UpdateActions
 import tech.musxi.player.ui.account.aboutUpdateUiOf
 import tech.musxi.player.ui.account.isTrustedReleasePage
 import tech.musxi.player.ui.account.justUpdatedNotice
+import tech.musxi.player.ui.account.shouldAutoPromptUpdate
 import tech.musxi.player.ui.components.DialogOverlayState
 import tech.musxi.player.ui.components.LocalPageBackdrop
 import tech.musxi.player.ui.components.LocalPageBarsHidden
@@ -122,7 +123,7 @@ import tech.musxi.player.ui.player.lyricsDocumentOf
 import tech.musxi.player.ui.player.lyricsUiOf
 import tech.musxi.player.ui.player.miniPlayerUi
 import tech.musxi.player.ui.player.playbackProgressOf
-import tech.musxi.player.ui.player.playerPalette
+import tech.musxi.player.ui.player.playerPaletteFor
 import tech.musxi.player.ui.player.playerUiOf
 import tech.musxi.player.ui.player.positionOnly
 import tech.musxi.player.ui.player.rememberCoverColor
@@ -271,7 +272,6 @@ internal fun MainShell(
     val localPlaying = isLocalPlayback(playback)
     val outputs by app.playback.outputs.collectAsStateWithLifecycle()
     val selection by app.sourceSelection.state.collectAsStateWithLifecycle()
-    val miniPlayer = remember(playback) { miniPlayerUi(playback) }
     val favorites by app.favorites.state.collectAsStateWithLifecycle()
     val connectedGenerations = Platform.entries.associateWith { platform ->
         accounts[platform]?.takeIf { it.phase == AccountPhase.CONNECTED }?.generation
@@ -291,6 +291,7 @@ internal fun MainShell(
         if (fresh.isEmpty()) queuedLocal else queuedLocal.copy(items = queuedLocal.items.map { fresh[it.id] ?: it })
     }
     val localFolderName = localFolderNameOf(localQueue.folderId, localLibrary?.folders.orEmpty())
+    val miniPlayer = remember(playback, localFolderName) { miniPlayerUi(playback, localFolderName) }
     val queueLoad by app.queuePlayback.state.collectAsStateWithLifecycle()
     var pendingSongId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingSongId, playback.mediaId, queueLoad.error, queueLoad.loading) {
@@ -335,8 +336,13 @@ internal fun MainShell(
     val localCover: (LocalAudioItem) -> String? = remember(localArtworkMode, localController) {
         { item -> localController.displayArtworkFile(item)?.let { Uri.fromFile(it).toString() } }
     }
-    val queueUi = remember(queue, localQueue, localPlaying, playback.queueIndex, queueBusy, playback.connected, accounts, localCover) {
-        if (localPlaying) return@remember localQueueUiOf(localQueue, editing = !queueBusy && playback.connected, cover = localCover)
+    val queueUi = remember(queue, localQueue, localPlaying, playback.queueIndex, queueBusy, playback.connected, accounts, localCover, localFolderName) {
+        if (localPlaying) return@remember localQueueUiOf(
+            state = localQueue,
+            editing = !queueBusy && playback.connected,
+            cover = localCover,
+            folderName = localFolderName,
+        )
         tech.musxi.player.ui.player.QueueUi(
             items = queue.songs.map { song ->
                 tech.musxi.player.ui.player.QueueRowUi(
@@ -359,17 +365,33 @@ internal fun MainShell(
     val playerUi = remember(playback, swapSearching, localFolderName) {
         playerUiOf(playback, swapSearching, localFolderName)
     }
-    val previousCover = remember(queue, localQueue, localPlaying, playback.queueIndex, playerUi.shuffle, localCover) {
-        if (localPlaying) localNeighbourCover(localQueue, playback.queueIndex, -1, playerUi.shuffle, localCover)
+    val previousCover = remember(queue, localQueue, localPlaying, playback.queueIndex, playerUi.shuffle, localCover, localFolderName) {
+        if (localPlaying) localNeighbourCover(
+            state = localQueue,
+            index = playback.queueIndex,
+            step = -1,
+            shuffle = playerUi.shuffle,
+            cover = localCover,
+            folderName = localFolderName,
+            includeLocalCover = true,
+        )
         else if (playerUi.shuffle) null else queue.songs.getOrNull(playback.queueIndex - 1)?.let { CoverRef(it.title, it.coverUrl) }
     }
-    val nextCover = remember(queue, localQueue, localPlaying, playback.queueIndex, playerUi.shuffle, localCover) {
-        if (localPlaying) localNeighbourCover(localQueue, playback.queueIndex, 1, playerUi.shuffle, localCover)
+    val nextCover = remember(queue, localQueue, localPlaying, playback.queueIndex, playerUi.shuffle, localCover, localFolderName) {
+        if (localPlaying) localNeighbourCover(
+            state = localQueue,
+            index = playback.queueIndex,
+            step = 1,
+            shuffle = playerUi.shuffle,
+            cover = localCover,
+            folderName = localFolderName,
+            includeLocalCover = true,
+        )
         else if (playerUi.shuffle) null else queue.songs.getOrNull(playback.queueIndex + 1)?.let { CoverRef(it.title, it.coverUrl) }
     }
     val nowPlayingCover = rememberCoverColor(playback.coverUrl)
-    val nowPlaying = remember(playback.title, dark, nowPlayingCover) {
-        if (playback.title.isBlank()) null else playerPalette(playback.title, dark, nowPlayingCover).accent
+    val nowPlaying = remember(playback.title, playerUi, dark, nowPlayingCover) {
+        if (playback.title.isBlank()) null else playerPaletteFor(playerUi, dark, nowPlayingCover).accent
     }
     val sourcePanel = remember(selection) { sourcePanelUiOf(selection, SystemClock.elapsedRealtime()) }
 
@@ -482,6 +504,7 @@ internal fun MainShell(
     val lyricsUi = remember(lyricsState, lyricsBrowsing, showTranslation) {
         lyricsUiOf(lyricsState, lyricsBrowsing, showTranslation)
     }
+    var lyricsOffsetMs by remember(playback.mediaId, lyricsState.sourceKey) { mutableLongStateOf(0L) }
     val lyricsPlayhead = remember { LyricsPlayhead() }
     LaunchedEffect(playbackProgress) {
         snapshotFlow { playbackProgress.value }.collect { sample ->
@@ -513,7 +536,11 @@ internal fun MainShell(
             }
         }
     }
-    LaunchedEffect(launchRequest, appliedLock) {
+    // Only library navigation depends on applying the lock. Restarting a desktop
+    // restore here can submit a second queue while the first one starts playing.
+    val waitingForLibraryLock = launchRequest?.second == ShellLaunchAction.OPEN_LOCAL_AUDIO &&
+        appliedLock != libraryLock.name
+    LaunchedEffect(launchRequest, waitingForLibraryLock) {
         val (token, action) = launchRequest ?: return@LaunchedEffect
         when (action) {
             ShellLaunchAction.OPEN_SEARCH -> {
@@ -521,7 +548,7 @@ internal fun MainShell(
                 tab = ShellTab.SEARCH
             }
             ShellLaunchAction.OPEN_LOCAL_AUDIO -> {
-                if (appliedLock != libraryLock.name) return@LaunchedEffect
+                if (waitingForLibraryLock) return@LaunchedEffect
                 collapsePlayer()
                 tab = ShellTab.LIBRARY
                 librarySegmentLocal = true
@@ -565,10 +592,18 @@ internal fun MainShell(
     val updateState by app.updates.state.collectAsStateWithLifecycle()
     val aboutUpdate = remember(updateState) { aboutUpdateUiOf(updateState) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    var promptedUpdateVersions by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    fun recordUpdatePrompt(version: String) {
+        promptedUpdateVersions = ArrayList((promptedUpdateVersions.filterNot { it == version } + version).takeLast(8))
+    }
     val updateActions = remember(app, context) {
         UpdateActions(
             onCheck = { app.updates.check() },
-            onShowRelease = { showUpdateSheet = true },
+            onShowRelease = {
+                app.updates.state.value.latest?.version?.let(::recordUpdatePrompt)
+                app.updates.refreshNetworkState()
+                showUpdateSheet = true
+            },
             onOpenRelease = { url ->
                 if (isTrustedReleasePage(url)) runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -581,6 +616,8 @@ internal fun MainShell(
             onInstall = { app.updates.install() },
             onOpenInstallSettings = { app.updates.openInstallPermissionSettings() },
             onSetAutoCheck = { enabled -> app.updates.setAutoCheck(enabled) },
+            onSetIncludePrerelease = { enabled -> app.updates.setIncludePrerelease(enabled) },
+            onRefreshNetwork = { app.updates.refreshNetworkState() },
         )
     }
     LaunchedEffect(updateState.justUpdatedFrom) {
@@ -940,12 +977,40 @@ internal fun MainShell(
             }
 
             val menuOverlay = remember { MenuOverlayState() }
+            val playerMenuOverlay = remember { MenuOverlayState() }
             val dialogOverlay = remember { DialogOverlayState() }
             val localSelectionOverlay = remember { LocalSelectionBarHost() }
             val dialogOpen = dialogOverlay.open ||
                 pcPairingRequest != null ||
                 playlistManagement.naming != null ||
                 playlistManagement.deleting != null
+            val updatePromptBlocked = showUpdateSheet ||
+                playerActive ||
+                dialogOpen ||
+                menuOverlay.open ||
+                playerMenuOverlay.open ||
+                onPcPairingRoute ||
+                neteaseWebSession != null ||
+                membership.state != null ||
+                coverCropHost.request != null ||
+                wallpaperHost.bar ||
+                wallpaperHost.framing != null ||
+                interfaceWallpaperHost.bar ||
+                interfaceWallpaperHost.framing != null
+            LaunchedEffect(
+                aboutUpdate.developmentBuild,
+                aboutUpdate.badge,
+                aboutUpdate.release?.version,
+                promptedUpdateVersions,
+                updatePromptBlocked,
+            ) {
+                val version = aboutUpdate.release?.version
+                if (version != null && shouldAutoPromptUpdate(aboutUpdate, promptedUpdateVersions, updatePromptBlocked)) {
+                    recordUpdatePrompt(version)
+                    app.updates.refreshNetworkState()
+                    showUpdateSheet = true
+                }
+            }
 
             val swipe = rememberSwipeSwitchState()
             val swipeHaptics = rememberHaptics()
@@ -1008,6 +1073,7 @@ internal fun MainShell(
                 scrollChrome = scrollChrome,
                 swipe = swipe,
                 menuOverlay = menuOverlay,
+                playerMenuOverlay = playerMenuOverlay,
                 dialogOverlay = dialogOverlay,
                 localSelectionOverlay = localSelectionOverlay,
                 dockHeightNow = dockHeightNow,
@@ -1076,6 +1142,7 @@ internal fun MainShell(
                         playback = playback,
                         localPlaying = localPlaying,
                         localLibrary = localLibrary,
+                        localQueueFolderId = localQueue.folderId,
                         coverCropHost = coverCropHost,
                         wallpaperLook = wallpaperLook,
                         currentSong = currentSong,
@@ -1085,6 +1152,11 @@ internal fun MainShell(
                         lyricsActiveLine = lyricsActiveLine,
                         settings = settings,
                         lyricsPlayhead = lyricsPlayhead,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        onAdjustLyricsOffset = { delta ->
+                            lyricsOffsetMs = (lyricsOffsetMs + delta).coerceIn(-10_000L, 10_000L)
+                        },
+                        onResetLyricsOffset = { lyricsOffsetMs = 0L },
                         showTranslation = showTranslation,
                         menus = menus,
                         outputs = outputs,
@@ -1143,6 +1215,7 @@ internal fun MainShell(
                         playerCovering = playerCovering,
                         localPlaying = localPlaying,
                         playback = playback,
+                        playbackProgress = playbackProgress,
                         currentSong = currentSong,
                         selection = selection,
                         sourcePanel = sourcePanel,

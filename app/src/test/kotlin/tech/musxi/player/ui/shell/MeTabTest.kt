@@ -198,8 +198,11 @@ class MeTabTest {
         assertEquals(listOf(MeRootKey, MeAboutKey, MeOpenSourceKey), nav.stack.keys)
         compose.onNodeWithText("Haze").performScrollTo().performClick()
         compose.waitForIdle()
+        assertEquals(listOf(MeRootKey, MeAboutKey, MeOpenSourceKey), nav.stack.keys)
+        compose.onNodeWithText("查看许可原文").performScrollTo().performClick()
+        compose.waitForIdle()
         assertEquals(listOf(MeRootKey, MeAboutKey, MeOpenSourceKey, meOpenSourceDetailKey("haze")), nav.stack.keys)
-        compose.onNodeWithText("许可原文").assertExists()
+        compose.onNodeWithText("完整许可原文").assertExists()
 
         repeat(3) {
             compose.runOnIdle { dispatcher!!.onBackPressed() }

@@ -2,6 +2,8 @@ package tech.musxi.player.ui.player
 
 import tech.musxi.core.account.Platform
 import tech.musxi.core.library.SongSummary
+import tech.musxi.core.playback.SourceAudioQuality
+import tech.musxi.core.playback.SourcePlayability
 import tech.musxi.core.playback.SourceSearchProgress
 import tech.musxi.core.playback.SourceSearchStatus
 import tech.musxi.core.playback.SourceSelectionMode
@@ -42,6 +44,11 @@ data class CandidateRowUi(
     /** 0..1 of the countdown already elapsed, only meaningful on the auto target. */
     val countdownFraction: Float,
     val secondsLeft: Int?,
+    /** Honest quality badge from [tech.musxi.core.playback.SourceAudioMetadata], null until inspected. */
+    val qualityLabel: String? = null,
+    /** Playability/restriction badge from inspection (e.g. "可播", "需会员", "仅试听"). */
+    val playabilityLabel: String? = null,
+    val inspectBlocked: Boolean = false,
 )
 
 data class SourcePanelUi(
@@ -72,6 +79,28 @@ const val AUTO_SELECT_MS = 5_000L
 
 /** Differences from this size are worth printing: they separate live takes from the studio version. */
 private const val DURATION_NOTICE_MS = 5_000L
+
+private val BLOCKED_INSPECT_ERRORS = setOf("permission", "membership", "copyright", "preview", "unavailable")
+
+private fun candidateQualityLabel(audio: tech.musxi.core.playback.SourceAudioMetadata): String? = when {
+    audio.qualities.any { it.id == "netease:hires" } -> "Hi-Res"
+    audio.quality == SourceAudioQuality.LOSSLESS -> "无损"
+    audio.quality == SourceAudioQuality.HIGH -> "高品"
+    audio.quality == SourceAudioQuality.STANDARD -> "标准"
+    else -> null
+}
+
+private fun candidatePlayabilityLabel(audio: tech.musxi.core.playback.SourceAudioMetadata): String? = when {
+    audio.loading -> "检查中"
+    audio.error == "preview" -> "仅试听"
+    audio.error == "membership" -> "需会员"
+    audio.error == "copyright" -> "暂无版权"
+    audio.error == "permission" -> "需授权"
+    audio.error == "unavailable" -> "不可播"
+    audio.error != null -> "受限"
+    audio.playability == SourcePlayability.AVAILABLE -> "可播"
+    else -> null
+}
 
 /** The title of the sheet when the user is picking a version. */
 private const val SWITCH_TITLE = "切换音源"
@@ -116,6 +145,7 @@ fun sourcePanelUiOf(
         },
         candidates = state.candidates.mapIndexed { index, candidate ->
             val song = candidate.song
+            val audio = candidate.audio
             CandidateRowUi(
                 title = song.title,
                 platform = song.key.platform,
@@ -126,6 +156,9 @@ fun sourcePanelUiOf(
                 autoTarget = index == state.automaticIndex,
                 countdownFraction = if (index == state.automaticIndex) fraction else 0f,
                 secondsLeft = if (index == state.automaticIndex) seconds else null,
+                qualityLabel = candidateQualityLabel(audio),
+                playabilityLabel = candidatePlayabilityLabel(audio),
+                inspectBlocked = audio.error in BLOCKED_INSPECT_ERRORS,
             )
         },
         partial = state.partial,

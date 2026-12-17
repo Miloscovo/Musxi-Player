@@ -352,6 +352,63 @@ class LocalMediaRepositoryTest {
         assertEquals(0, images.pending)
     }
 
+    @Test fun invalidBatchLeavesAnInFlightCoverAndItsSharedReferencesIntact() = runBlocking {
+        val first = imported("one.mp4")
+        val second = imported("two.mp4")
+        val key = "d".repeat(64)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        images.key = key
+        images.gate = entered to release
+        val targets = listOf(first, second)
+        var accepted: Result<Unit>? = null
+        val pending = repository.setCustomArtworkBatch(targets, Uri.parse("content://photos/valid"), 0, null) {
+            accepted = it
+        }
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            var rejected: Result<Unit>? = null
+            repository.setCustomArtworkBatch(listOf(first, java.util.UUID.randomUUID().toString()),
+                Uri.parse("content://photos/missing"), 0, null) { rejected = it }.join()
+            assertEquals(LocalAudioError.NOT_FOUND, (rejected?.exceptionOrNull() as LocalAudioFailure).error)
+            var invalidUri: Result<Unit>? = null
+            repository.setCustomArtworkBatch(targets, Uri.parse("file:///invalid.jpg"), 0, null) { invalidUri = it }.join()
+            assertEquals(LocalAudioError.INVALID_TARGET, (invalidUri?.exceptionOrNull() as LocalAudioFailure).error)
+        } finally {
+            release.countDown()
+            pending.join()
+        }
+        assertTrue(accepted?.isSuccess == true)
+        assertEquals(listOf(key, key), targets.map { store.source(it)?.item?.customArtworkKey })
+        repository.clearCustomArtwork(first).join()
+        assertNotNull(repository.artworkFile(key))
+        repository.clearCustomArtwork(second).join()
+        assertNull(repository.artworkFile(key))
+    }
+
+    @Test fun changedFolderDuringDecodeRejectsWholeFolderCoverAtomically() = runBlocking {
+        val first = imported("one.mp4")
+        val second = imported("two.mp4")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        images.key = "d".repeat(64)
+        images.gate = entered to release
+        var completed: Result<Unit>? = null
+        val pending = repository.setCustomArtworkBatch(listOf(first, second), Uri.parse("content://photos/folder"),
+            0, null, wholeFolderId = folder.id) { completed = it }
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            repository.removeFromFolder(folder.id, second).join()
+        } finally {
+            release.countDown()
+            pending.join()
+        }
+        assertEquals(LocalAudioError.STALE_STATE, (completed?.exceptionOrNull() as LocalAudioFailure).error)
+        assertNull(store.source(first)?.item?.customArtworkKey)
+        assertNull(store.source(second)?.item?.customArtworkKey)
+        assertNull(repository.artworkFile(images.key))
+    }
+
     @Test fun itemSpeedsSurviveSourceRelinkAndBookmarkRenameKeepsItsPosition() = runBlocking {
         val first = imported("one.mp4"); val second = imported("two.mp4")
         val version = AppLocalAudioRepository.sourceVersion(store.source(first)!!)

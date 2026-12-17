@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -206,5 +208,44 @@ class GlassRefractionRenderTest {
         val centre = picture("rectangle").at(164f, 180f)
         // The page has no green anywhere; a white tint over it adds some.
         assertTrue("the tint should show over the page (green ${centre.green})", centre.green > 0.3f)
+    }
+
+    @Test fun playerMenuOverlayInGlassLayerRefractsPlayerContentWithoutCycle() {
+        compose.setContent {
+            MusxiTheme {
+                val playerMenuOverlay = remember { MenuOverlayState() }
+                GlassHost(
+                    overlay = {
+                        GlassLayer(
+                            active = true,
+                            overlay = { MenuOverlayLayer(playerMenuOverlay) },
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(400.dp).background(Color.Blue)) {
+                                CompositionLocalProvider(LocalMenuOverlay provides playerMenuOverlay) {
+                                    Box(Modifier.align(Alignment.TopStart).offset(40.dp, 80.dp).size(40.dp)) {
+                                        AnchoredMenu(
+                                            expanded = true,
+                                            onDismiss = {},
+                                            align = MenuAlign.START,
+                                            preferAbove = false,
+                                        ) {
+                                            Box(Modifier.size(180.dp, 120.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) { Box(Modifier.fillMaxSize().background(Color.Red)) }
+            }
+        }
+        compose.waitForIdle()
+        val pic = picture("player_menu_layer")
+        // Menu card lands below anchor [40..220dp, ~128..256dp] directly over the blue GlassLayer content.
+        val inside = pic.at(120f, 185f)
+        assertTrue(
+            "player menu glass should refract blue layer + white thin tint (r=${inside.red}, b=${inside.blue})",
+            inside.blue - inside.red > 0.2f && inside.red > 0.4f,
+        )
     }
 }

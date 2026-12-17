@@ -1,14 +1,28 @@
 package tech.musxi.player.ui.player
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -273,10 +287,9 @@ class PlayerTier1FeaturesTest {
                         title = "晴天",
                         artist = "周杰伦",
                         album = "叶惠美",
-                        queuePlatform = Platform.NETEASE,
-                        sourcePlatform = Platform.NETEASE,
-                        qualityName = "极高",
                         playing = true,
+                        local = true,
+                        localSourceLine = "本地文件夹 · FLAC",
                     ),
                     dark = false,
                     onOpenSongInfo = { opened = true },
@@ -284,9 +297,32 @@ class PlayerTier1FeaturesTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("网易云音乐 · 极高").performClick()
+        compose.onNodeWithText("本地文件夹 · FLAC", substring = true).performClick()
         compose.waitForIdle()
         assertTrue(opened)
+    }
+
+    @Test
+    fun onlineNormalPlaybackMovesQualityIntoProgressPill() {
+        compose.setContent {
+            MusxiTheme {
+                FullPlayer(
+                    ui = PlayerUi(
+                        title = "晴天",
+                        artist = "周杰伦",
+                        album = "叶惠美",
+                        queuePlatform = Platform.NETEASE,
+                        sourcePlatform = Platform.NETEASE,
+                        qualityName = "极高",
+                        playing = true,
+                    ),
+                    dark = false,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("网易云音乐 · 极高").assertDoesNotExist()
+        compose.onNodeWithText("极高").assertIsDisplayed()
     }
 
     @Test
@@ -300,5 +336,151 @@ class PlayerTier1FeaturesTest {
         state.openLyricsShare(1)
         state.onLocalPlaybackStarted()
         assertFalse(state.showLyricsShare)
+    }
+
+    @Test
+    fun qualityMenuShowsStreamSubtitleWithoutSongInfoRow() {
+        compose.setContent {
+            MusxiTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(Alignment.Center).size(48.dp)) {
+                        QualityMenu(
+                            menu = QualityMenuUi(
+                                choices = listOf(
+                                    MenuChoice("high", "极高", selected = true),
+                                    MenuChoice("lossless", "无损", selected = false),
+                                ),
+                                message = null,
+                                subtitle = "FLAC · 48 kHz · 24 bit",
+                            ),
+                            onDismiss = {},
+                            onSelect = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("音质").assertIsDisplayed()
+        compose.onNodeWithText("FLAC · 48 kHz · 24 bit").assertIsDisplayed()
+        compose.onNodeWithText("极高").assertIsDisplayed()
+        compose.onNodeWithText("歌曲与音频链路").assertDoesNotExist()
+    }
+
+    @Test
+    fun moreMenuGroupsOnlineLyricsIntoSubpageWithOffsetControls() {
+        val deltas = mutableListOf<Long>()
+        compose.setContent {
+            var page by remember { mutableStateOf(MorePage.MAIN) }
+            var offsetMs by remember { mutableStateOf(500L) }
+            MusxiTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 8.dp).size(48.dp)) {
+                        MoreMenu(
+                            menu = MoreMenuUi(artist = "周杰伦", album = "叶惠美", sleepStatus = null),
+                            page = page,
+                            onPage = { page = it },
+                            onDismiss = {},
+                            onAction = {},
+                            onManagePlaylists = {},
+                            onMatchLyrics = {},
+                            onShareLyrics = {},
+                            onFindSources = {},
+                            lyricsOffsetDeltaMs = offsetMs,
+                            onAdjustLyricsOffset = { d ->
+                                offsetMs += d
+                                deltas += d
+                            },
+                            onResetLyricsOffset = { offsetMs = 0L },
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("歌词").assertIsDisplayed()
+        compose.onNodeWithText("偏移 +0.5s").assertIsDisplayed()
+        compose.onNodeWithText("匹配歌词").assertDoesNotExist()
+
+        compose.onNodeWithText("歌词").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("时间轴微调").assertIsDisplayed()
+        compose.onNodeWithContentDescription("歌词延后 0.5 秒").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(500L), deltas)
+        compose.onNodeWithText("+1.0s").assertIsDisplayed()
+        compose.onNodeWithText("匹配歌词").assertIsDisplayed()
+        compose.onNodeWithText("分享歌词").assertIsDisplayed()
+    }
+
+    @Test
+    fun translationChipButtonTogglesCleanlyWithSemantics() {
+        compose.setContent {
+            var checked by remember { mutableStateOf(false) }
+            MusxiTheme {
+                TranslationChipButton(
+                    translation = TranslationUi(
+                        chip = if (checked) TranslationChip.ON else TranslationChip.OFF,
+                        hasText = true,
+                        canRefresh = false,
+                    ),
+                    onToggle = { checked = !checked },
+                    onRefresh = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("翻译").assertIsOff().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("翻译").assertIsOn()
+    }
+
+    @Test
+    fun portraitLyricsCanOpenTheActiveTimerMenuAfterCoverHasLeft() {
+        val actions = mutableListOf<MoreAction>()
+        compose.setContent {
+            var more by remember { mutableStateOf(false) }
+            MusxiTheme {
+                FullPlayer(
+                    ui = PlayerUi(title = "晴天", playing = true),
+                    dark = false,
+                    lyrics = LyricsUi(phase = LyricsPhase.TIMED, lines = listOf(LyricLine(0, "第一句歌词"))),
+                    moreMenu = MoreMenuUi("周杰伦", "叶惠美", "剩余 15 分钟").takeIf { more },
+                    sleepTimerActive = true,
+                    onShowMore = { more = true },
+                    onDismissMore = { more = false },
+                    onMoreAction = { actions += it; more = false },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("更多，定时停止已开启").assertDoesNotExist()
+        compose.onNodeWithContentDescription("定时停止已开启").performClick()
+        compose.onNodeWithText("关闭定时").assertIsDisplayed().performClick()
+        assertEquals(listOf(MoreAction.SLEEP_OFF), actions)
+    }
+
+    @Test
+    fun onlineTrackCanShareTheSongEvenWithTheLyricsSubmenu() {
+        val actions = mutableListOf<MoreAction>()
+        compose.setContent {
+            MusxiTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 8.dp).size(48.dp)) {
+                        MoreMenu(
+                            menu = MoreMenuUi("周杰伦", "叶惠美", null),
+                            page = MorePage.MAIN,
+                            onPage = {},
+                            onDismiss = {},
+                            onAction = { actions += it },
+                            onMatchLyrics = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("歌词").assertIsDisplayed()
+        compose.onNodeWithText("分享歌曲").assertIsDisplayed().performClick()
+        assertEquals(listOf(MoreAction.SHARE), actions)
     }
 }

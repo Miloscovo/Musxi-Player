@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -27,12 +28,20 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import tech.musxi.player.ui.components.AcrylicLargeCover
+import tech.musxi.player.ui.components.AcrylicThumbCover
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.LocalCoverStyle
+import tech.musxi.player.ui.components.localAcrylicHue
 import tech.musxi.player.ui.theme.Gestures
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
@@ -40,8 +49,12 @@ import tech.musxi.player.ui.theme.rememberReducedMotion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** What one cover needs to be drawn: the placeholder seed and the artwork address. */
-internal data class CoverRef(val seed: String, val url: String?)
+/** What one cover needs to be drawn: the placeholder seed, optional artwork address, and local acrylic metadata. */
+internal data class CoverRef(
+    val seed: String,
+    val url: String?,
+    val localCover: LocalCoverStyle? = null,
+)
 
 /**
  * Horizontal cover swipe. Cover n sits at `(n - anchor) * slot + offset`. When the queue index moves
@@ -302,6 +315,7 @@ internal fun PlayerCoverStack(
     lyricsT: State<Float>,
     /** Gently breathes the resting full cover down when paused (0.94x). */
     playing: Boolean = true,
+    dark: Boolean = false,
 ) {
     val fade = { lyricsT.value }
     val showNeighbours = progress.covering
@@ -314,7 +328,7 @@ internal fun PlayerCoverStack(
             else -> null
         } ?: continue
         if (i != index && !showNeighbours) continue
-        key(i) { CoverLayer(i, i == index, ref, progress, swipe, frame, probe, fade, playing) }
+        key(i) { CoverLayer(i, i == index, ref, progress, swipe, frame, probe, fade, playing, dark) }
     }
 }
 
@@ -329,6 +343,7 @@ private fun CoverLayer(
     probe: PlayerProbe,
     lyricsT: () -> Float,
     playing: Boolean,
+    dark: Boolean,
 ) {
     val density = LocalDensity.current
     val miniRadius = MaterialTheme.shapes.medium.radiusPx(density)
@@ -339,6 +354,35 @@ private fun CoverLayer(
         animationSpec = Motion.standard(),
         label = "coverPauseScale",
     )
+    val coverHue = ref.localCover?.let(::localAcrylicHue)
+        ?: ((ref.seed.hashCode() and 0x7fffffff) % 360).toFloat()
+    val diffusedShadowColor = if (dark) {
+        Color.Black.copy(alpha = 0.52f)
+    } else {
+        Color.hsl(coverHue, 0.52f, 0.50f).copy(alpha = 0.28f)
+    }
+    val ambientShadow = if (dark) {
+        Color.Black.copy(alpha = 0.34f)
+    } else {
+        Color.hsl(coverHue, 0.45f, 0.55f).copy(alpha = 0.16f)
+    }
+
+    fun currentRadiusPx(): Float {
+        val big = probe.coverOr(frame)
+        val pp = progress.p.value.coerceIn(0f, 1f)
+        val square = Rect(big.left, big.top, big.left + big.width, big.top + big.width)
+        val t = if (probe.coverStaysFull) 0f else lyricsT().coerceIn(0f, 1f)
+        val tilePx = with(density) { LyricsTransition.TileSize.toPx() }
+        val tile = probe.tile ?: LyricsTransition.fallbackTile(square, tilePx)
+        val target = if (t > 0f) PlayerMotion.lerpRect(square, tile, t) else square
+        val rect = PlayerMotion.lerpRect(frame.miniCover, target, pp)
+        val restWeight = ((pp - 0.85f) / 0.15f).coerceIn(0f, 1f) * (1f - t)
+        val effectivePause = lerp(1f, pauseScale, restWeight)
+        val scale = (rect.width / big.width) * effectivePause
+        val restRadius = lerp(fullRadius, miniRadius, t)
+        return lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f)
+    }
+
     Box(
         Modifier
             .layout { measurable, _ ->
@@ -372,15 +416,70 @@ private fun CoverLayer(
                 else ((pp - 0.9f) / 0.1f).coerceIn(0f, 1f) * LyricsTransition.neighbourAlpha(t)
                 alpha = visibleAlpha * if (probe.hideCover) 1f - PlayerMotion.fullAlpha(pp) else 1f
                 val restRadius = lerp(fullRadius, miniRadius, t)
-                shape = ContinuousRoundedShape(lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f))
+                val cornerPx = lerp(miniRadius, restRadius, pp) / scale.coerceAtLeast(0.01f)
+                shape = ContinuousRoundedShape(cornerPx)
                 clip = true
+                val shadowWeight = ((pp - 0.35f) / 0.65f).coerceIn(0f, 1f) * (1f - t)
+                shadowElevation = shadowWeight * (if (dark) 22.dp.toPx() else 18.dp.toPx()) / scale.coerceAtLeast(0.01f)
+                ambientShadowColor = ambientShadow
+                spotShadowColor = diffusedShadowColor
             },
     ) {
-        Cover(seed = ref.seed, modifier = Modifier.fillMaxSize(), shape = RectangleShape, url = ref.url)
-        // The large rendition fades in over the small one, like the page used to; only on the open page.
-        val sharpUrl = hdCoverUrl(ref.url)
-        if (progress.covering && !sharpUrl.isNullOrBlank() && sharpUrl != ref.url) {
-            key(sharpUrl) { SharpCover(url = sharpUrl, modifier = Modifier.fillMaxSize(), shape = RectangleShape) }
+        val localStyle = ref.localCover
+        if (localStyle != null) {
+            // Draw thumb & large acrylic sleeves inside the shared live G2 boundary (no RectangleShape mismatch).
+            Box(Modifier.fillMaxSize()) {
+                AcrylicThumbCover(
+                    style = localStyle,
+                    dark = dark,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pp = progress.p.value.coerceIn(0f, 1f)
+                            val t = if (probe.coverStaysFull) 0f else lyricsT().coerceIn(0f, 1f)
+                            val miniAlpha = 1f - ((pp - 0.10f) / 0.25f).coerceIn(0f, 1f)
+                            val tileAlpha = ((t - 0.60f) / 0.35f).coerceIn(0f, 1f)
+                            alpha = maxOf(miniAlpha, tileAlpha)
+                        },
+                    shape = RectangleShape,
+                    cornerRadiusPx = ::currentRadiusPx,
+                )
+                AcrylicLargeCover(
+                    style = localStyle,
+                    dark = dark,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pp = progress.p.value.coerceIn(0f, 1f)
+                            val t = if (probe.coverStaysFull) 0f else lyricsT().coerceIn(0f, 1f)
+                            val openAlpha = ((pp - 0.15f) / 0.25f).coerceIn(0f, 1f)
+                            val lyricsFade = 1f - ((t - 0.55f) / 0.35f).coerceIn(0f, 1f)
+                            alpha = openAlpha * lyricsFade
+                        },
+                    shape = RectangleShape,
+                    cornerRadiusPx = ::currentRadiusPx,
+                )
+                val coverAddress = ref.url?.takeIf { it.isNotBlank() }
+                if (coverAddress != null) {
+                    val platformContext = LocalPlatformContext.current
+                    val request = androidx.compose.runtime.remember(platformContext, coverAddress) {
+                        ImageRequest.Builder(platformContext).data(coverAddress).build()
+                    }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        } else {
+            Cover(seed = ref.seed, modifier = Modifier.fillMaxSize(), shape = RectangleShape, url = ref.url)
+            // The large rendition fades in over the small one, like the page used to; only on the open page.
+            val sharpUrl = hdCoverUrl(ref.url)
+            if (progress.covering && !sharpUrl.isNullOrBlank() && sharpUrl != ref.url) {
+                key(sharpUrl) { SharpCover(url = sharpUrl, modifier = Modifier.fillMaxSize(), shape = RectangleShape) }
+            }
         }
     }
 }

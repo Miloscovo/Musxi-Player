@@ -152,6 +152,14 @@ class LyricsBalanceTest {
         compose.runOnIdle { assertEquals(listOf(line.timeMs), seeks) }
     }
 
+    @Test fun tappedLineSeeksWithTheSameCombinedOffsetAsItsHighlight() {
+        ui = ui.copy(offsetMs = 2_000L + 500L)
+        show()
+        val line = ui.lines[ui.activeIndex]
+        compose.onNodeWithText(line.text).performClick()
+        compose.runOnIdle { assertEquals(listOf(line.timeMs + 2_500L), seeks) }
+    }
+
     @Test fun shortUntimedLyricsAreVerticallyBalanced() {
         ui = LyricsUi(phase = LyricsPhase.PLAIN, plainText = "把窗推开一点\n风就进来了")
         show()

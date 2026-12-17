@@ -790,6 +790,28 @@ class SqliteLocalAudioStore(
         }
     }
 
+    override fun setCustomArtworkBatch(audioIds: List<String>, artworkKey: String?, wholeFolderId: String?) {
+        val distinctIds = audioIds.distinct()
+        if (distinctIds.isEmpty()) throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+        write {
+            validateArtworkKey(artworkKey)
+            if (wholeFolderId != null) {
+                requireFolder(wholeFolderId)
+                if (memberIds(db, wholeFolderId) != distinctIds.toSet()) {
+                    throw LocalAudioFailure(LocalAudioError.STALE_STATE)
+                }
+            }
+            distinctIds.forEach(::requireAudio)
+            val values = ContentValues().apply {
+                if (artworkKey == null) putNull("custom_artwork_key") else put("custom_artwork_key", artworkKey)
+            }
+            for (audioId in distinctIds) {
+                db.update("audio", values, "id = ?", arrayOf(audioId))
+            }
+            changed = true
+        }
+    }
+
     /**
      * Artwork keys still referenced by the library; everything else may be pruned from the cache.
      * Both kinds are reported: a chosen cover is kept even while the automatic cover is hidden,

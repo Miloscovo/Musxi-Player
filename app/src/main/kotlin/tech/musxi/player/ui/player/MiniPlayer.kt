@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tech.musxi.core.account.Platform
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.LocalCoverStyle
 import tech.musxi.player.ui.components.ProgressArc
 import tech.musxi.player.ui.components.RowSpec
 import tech.musxi.player.ui.components.TactileIconButton
@@ -100,6 +101,7 @@ data class MiniPlayerUi(
     val hasNext: Boolean = false,
     /** Set only when the queue platform and the streaming platform differ, i.e. after a source swap. */
     val sourcePlatform: Platform? = null,
+    val localCover: LocalCoverStyle? = null,
 )
 
 /**
@@ -109,9 +111,22 @@ data class MiniPlayerUi(
  * or a failure is the reason the play button does not look pressed. The artist name is the
  * fallback, and a cross-platform swap appends which platform is actually streaming.
  */
-fun miniPlayerUi(state: tech.musxi.playback.PlaybackState): MiniPlayerUi {
+fun miniPlayerUi(
+    state: tech.musxi.playback.PlaybackState,
+    localFolderName: String? = null,
+): MiniPlayerUi {
     val hasTrack = state.mediaId != null || state.title.isNotBlank()
     val progress = progressFraction(state.positionMs, state.durationMs)
+    val local = isLocalPlayback(state)
+    val localCover = if (local) {
+        localCoverStyleOf(
+            item = state.localAudio,
+            title = state.title,
+            folderName = localFolderName,
+            trackNumber = (state.queueIndex + 1).takeIf { state.queueSize > 0 },
+            trackTotal = state.queueSize.takeIf { it > 0 },
+        )
+    } else null
     return MiniPlayerUi(
         visible = hasTrack,
         title = state.title,
@@ -123,6 +138,7 @@ fun miniPlayerUi(state: tech.musxi.playback.PlaybackState): MiniPlayerUi {
         hasPrevious = state.hasPrevious,
         hasNext = state.hasNext,
         sourcePlatform = swappedSourceOf(state),
+        localCover = localCover,
     )
 }
 
@@ -245,6 +261,7 @@ fun MiniPlayer(
                     modifier = Modifier.size(MiniCoverSize),
                     shape = MaterialTheme.shapes.medium,
                     url = ui.coverUrl,
+                    localCover = ui.localCover,
                 )
             }
             Spacer(Modifier.width(12.dp))

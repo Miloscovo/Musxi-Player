@@ -95,6 +95,15 @@ fun AboutSection(
                 subtitle = "每天一次",
             )
         }
+        ui.includePrerelease?.let { enabled ->
+            RowDivider()
+            SwitchRow(
+                title = "接收预发布版本",
+                checked = enabled,
+                onCheckedChange = actions.onSetIncludePrerelease,
+                subtitle = "包含测试版更新",
+            )
+        }
     }
 }
 

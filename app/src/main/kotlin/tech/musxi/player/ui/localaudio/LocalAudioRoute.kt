@@ -143,6 +143,7 @@ fun LocalAudioHomeRoute(
     var creating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
+    val coverCrop = LocalCoverCropHost.current
     var managedFolder by remember { mutableStateOf<LocalAudioFolder?>(null) }
     var renameVisible by remember { mutableStateOf(false) }
     var deleteVisible by remember { mutableStateOf(false) }
@@ -255,6 +256,8 @@ fun LocalAudioHomeRoute(
             // "排序仅保存在 Musxi" is left out, since everything about a local folder is kept here.
             AnchoredMenu(expanded = menuId == row.id, onDismiss = { menuId = null }, align = MenuAlign.END, preferAbove = false) {
                 MenuHeader(row.name)
+                val memberIds = index.memberIds(row.id)
+                val hasCustom = memberIds.any { aid -> index.item(aid)?.artworkCustom == true }
                 val move: (Boolean) -> Unit = { toStart ->
                     menuId = null
                     saving = true
@@ -269,6 +272,25 @@ fun LocalAudioHomeRoute(
                     enabled = !saving && index.folders.firstOrNull()?.id != row.id)
                 MenuItem("移到最后", onClick = { move(false) },
                     enabled = !saving && index.folders.lastOrNull()?.id != row.id)
+                if (coverCrop != null && memberIds.isNotEmpty()) {
+                    MenuDivider()
+                    MenuItem("设置文件夹封面", icon = Icons.Outlined.Image, enabled = !saving, onClick = {
+                        menuId = null
+                        coverCrop.pick(
+                            audioId = memberIds.first(),
+                            folderName = row.name,
+                            folderAudioIds = memberIds,
+                            defaultApplyToFolder = true,
+                            wholeFolderId = row.id,
+                        )
+                    })
+                    if (hasCustom) {
+                        MenuItem("恢复文件夹默认封面", icon = Icons.Outlined.HideImage, enabled = !saving, onClick = {
+                            menuId = null
+                            coverCrop.restoreFolder(memberIds, row.name)
+                        })
+                    }
+                }
                 MenuDivider()
                 MenuItem("重命名文件夹", icon = Icons.Outlined.DriveFileRenameOutline, enabled = !saving, onClick = {
                     menuId = null
@@ -619,7 +641,8 @@ fun LocalAudioFolderRoute(
     val coverCrop = LocalCoverCropHost.current
 
     val rowIds = remember(index, folderId) { if (folderId != null) index.memberIds(folderId) else index.unfiled }
-    val rows = remember(index, rowIds) { rowIds.mapNotNull(index::row) }
+    val rows = remember(index, rowIds, folderId) { rowIds.mapNotNull { index.rowInFolder(it, folderId) } }
+    val folderHasCustom = remember(rows, folderId) { folderId != null && rows.any { it.artworkCustom } }
     // Rows that disappear (deleted, moved away) drop out of the picked set.
     val picked = remember(rows, selected) { rows.map { it.id }.filter { it in selected } }
 
@@ -937,7 +960,9 @@ fun LocalAudioFolderRoute(
         next(0)
     }
 
-    val searchRows = remember(index, searchItemIds) { searchItemIds.mapNotNull(index::row) }
+    val searchRows = remember(index, searchItemIds, folderId) {
+        searchItemIds.mapNotNull { index.rowInFolder(it, folderId) }
+    }
     val searchPageStale = searchStale || (searchLastPage?.let { !it.isCurrent(state) } == true)
     val searchUi = LocalFolderSearchUi(
         open = searchOpen,
@@ -1051,6 +1076,24 @@ fun LocalAudioFolderRoute(
                             onToggleFromStart = {
                                 controller.setContinuePlayback(folder.id, !folder.continuePlayback) { r -> if (r.isFailure) fail(r) }
                             },
+                            onPickFolderArtwork = if (coverCrop != null && rowIds.isNotEmpty()) {
+                                {
+                                    folderMenu = false
+                                    coverCrop.pick(
+                                        audioId = rowIds.first(),
+                                        folderName = folder.name,
+                                        folderAudioIds = rowIds,
+                                        defaultApplyToFolder = true,
+                                        wholeFolderId = folder.id,
+                                    )
+                                }
+                            } else null,
+                            onClearFolderArtwork = if (coverCrop != null && rowIds.isNotEmpty() && folderHasCustom) {
+                                {
+                                    folderMenu = false
+                                    coverCrop.restoreFolder(rowIds, folder.name)
+                                }
+                            } else null,
                             onRefresh = { link ->
                                 folderMenu = false
                                 val busy = busyNow()
@@ -1069,7 +1112,7 @@ fun LocalAudioFolderRoute(
                     }
                 },
                 rowMenu = { id ->
-                    val row = rows.firstOrNull { it.id == id } ?: index.row(id)
+                    val row = index.rowInFolder(id, folderId)
                     val item = index.item(id)
                     if (row != null && item != null) {
                         RowMenu(
@@ -1115,12 +1158,33 @@ fun LocalAudioFolderRoute(
                                 }
                             },
                             onPickArtwork = if (coverCrop == null) null else {
-                                { rowMenu = null; coverCrop.pick(id) }
+                                {
+                                    rowMenu = null
+                                    coverCrop.pick(
+                                        audioId = id,
+                                        folderName = folder?.name,
+                                        folderAudioIds = if (folder != null) rowIds else emptyList(),
+                                        defaultApplyToFolder = false,
+                                        wholeFolderId = folder?.id,
+                                    )
+                                }
                             },
                             onClearArtwork = {
                                 rowMenu = null
                                 coverCrop?.restore(id)
                             },
+                            onApplyArtworkToFolder = if (coverCrop != null && folder != null && rowIds.size > 1 && row.artworkCustom) {
+                                {
+                                    rowMenu = null
+                                    coverCrop.applyExistingToFolder(id, rowIds, folder.name)
+                                }
+                            } else null,
+                            onClearFolderArtwork = if (coverCrop != null && folderHasCustom && rowIds.size > 1) {
+                                {
+                                    rowMenu = null
+                                    coverCrop.restoreFolder(rowIds, folder?.name)
+                                }
+                            } else null,
                             onExport = if (row.canExport) ({
                                 rowMenu = null
                                 if (busyNow()) onNotice(localErrorText(LocalAudioError.LIMIT_REACHED, busy = true))
@@ -1143,6 +1207,7 @@ fun LocalAudioFolderRoute(
                 inFolder = folderId != null,
                 onAction = { action ->
                     when {
+                        action == LocalBatchAction.ARTWORK -> batchMenu = LocalBatchAction.ARTWORK
                         picked.size > MAX_LOCAL_BATCH -> onNotice("一次最多整理 $MAX_LOCAL_BATCH 条")
                         action == LocalBatchAction.ADD || action == LocalBatchAction.MOVE -> batchMenu = action
                         action == LocalBatchAction.REMOVE -> dialog = FolderDialog.RemoveAudios(picked)
@@ -1160,20 +1225,64 @@ fun LocalAudioFolderRoute(
                 preferAbove = true,
                 maxHeight = 360.dp,
             ) {
-                MenuHeader(if (target == LocalBatchAction.MOVE) "移到文件夹" else "加入文件夹", "已选 ${picked.size} 条")
-                otherFolders.forEach { f ->
-                    MenuItem(f.name, icon = Icons.Outlined.Folder, onClick = {
+                if (target == LocalBatchAction.ARTWORK) {
+                    val pickedRows = rows.filter { it.id in selected }
+                    val customPicked = pickedRows.filter { it.artworkCustom }
+                    val scopeFolder = folder?.takeIf { picked.size == rows.size && rows.isNotEmpty() }
+                    val scopeFolderName = scopeFolder?.name
+                    MenuHeader("封面", "已选 ${picked.size} 条")
+                    if (coverCrop != null && picked.isNotEmpty()) {
+                        MenuItem("更换选中封面", icon = Icons.Outlined.Image, onClick = {
+                            val ids = picked
+                            batchMenu = null
+                            endSelection()
+                            coverCrop.pick(
+                                audioId = ids.first(),
+                                folderName = scopeFolderName,
+                                folderAudioIds = ids,
+                                defaultApplyToFolder = ids.size > 1,
+                                wholeFolderId = scopeFolder?.id,
+                            )
+                        })
+                        if (customPicked.size == 1 && picked.size > 1) {
+                            val sourceRow = customPicked.single()
+                            MenuItem("用「${sourceRow.title}」的封面统一全部", icon = Icons.Outlined.Folder, onClick = {
+                                val ids = picked
+                                batchMenu = null
+                                endSelection()
+                                coverCrop.applyExistingToFolder(sourceRow.id, ids, scopeFolderName)
+                            })
+                        }
+                        if (customPicked.isNotEmpty()) {
+                            MenuItem(
+                                label = "恢复默认封面",
+                                icon = Icons.Outlined.HideImage,
+                                supporting = "清除已选 ${customPicked.size} 条的自定义封面",
+                                onClick = {
+                                    val ids = customPicked.map { it.id }
+                                    batchMenu = null
+                                    endSelection()
+                                    coverCrop.restoreFolder(ids, scopeFolderName)
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    MenuHeader(if (target == LocalBatchAction.MOVE) "移到文件夹" else "加入文件夹", "已选 ${picked.size} 条")
+                    otherFolders.forEach { f ->
+                        MenuItem(f.name, icon = Icons.Outlined.Folder, onClick = {
+                            batchMenu = null
+                            organize(target ?: LocalBatchAction.ADD, picked, f)
+                        })
+                    }
+                    if (otherFolders.isNotEmpty()) MenuDivider()
+                    MenuItem("新建文件夹", icon = Icons.Outlined.CreateNewFolder, onClick = {
+                        val action = target ?: LocalBatchAction.ADD
+                        val ids = picked
                         batchMenu = null
-                        organize(target ?: LocalBatchAction.ADD, picked, f)
+                        dialog = FolderDialog.NewFolderThen { created -> organize(action, ids, created) }
                     })
                 }
-                if (otherFolders.isNotEmpty()) MenuDivider()
-                MenuItem("新建文件夹", icon = Icons.Outlined.CreateNewFolder, onClick = {
-                    val action = target ?: LocalBatchAction.ADD
-                    val ids = picked
-                    batchMenu = null
-                    dialog = FolderDialog.NewFolderThen { created -> organize(action, ids, created) }
-                })
             }
         }
         if (selectionOverlay != null) {
@@ -1514,6 +1623,8 @@ internal fun FolderMenu(
     onRename: () -> Unit,
     onSort: (LocalRuleSortOption) -> Unit = {},
     onToggleFromStart: () -> Unit,
+    onPickFolderArtwork: (() -> Unit)? = null,
+    onClearFolderArtwork: (() -> Unit)? = null,
     onRefresh: (tech.musxi.core.localaudio.LocalAudioDirectoryLink) -> Unit,
     onReauthorize: (tech.musxi.core.localaudio.LocalAudioDirectoryLink) -> Unit,
     onUnlink: (tech.musxi.core.localaudio.LocalAudioDirectoryLink) -> Unit,
@@ -1554,6 +1665,12 @@ internal fun FolderMenu(
                 onClick = onToggleFromStart,
                 trailing = { Switch(checked = !folder.continuePlayback, onCheckedChange = null, modifier = Modifier.scale(0.7f)) },
             )
+            if (onPickFolderArtwork != null) {
+                MenuItem("设置文件夹封面", icon = Icons.Outlined.Image, onClick = onPickFolderArtwork)
+            }
+            if (onClearFolderArtwork != null) {
+                MenuItem("恢复文件夹默认封面", icon = Icons.Outlined.HideImage, onClick = onClearFolderArtwork)
+            }
             if (links.isNotEmpty()) {
                 MenuDivider()
                 MenuHeader("已关联的手机文件夹")
@@ -1589,6 +1706,8 @@ private fun RowMenu(
     onDelete: () -> Unit,
     onPickArtwork: (() -> Unit)? = null,
     onClearArtwork: () -> Unit = {},
+    onApplyArtworkToFolder: (() -> Unit)? = null,
+    onClearFolderArtwork: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
 ) {
     AnchoredMenu(expanded = expanded, onDismiss = onDismiss, align = MenuAlign.END, preferAbove = false, maxHeight = 420.dp) {
@@ -1610,7 +1729,13 @@ private fun RowMenu(
         if (inFolder) MenuItem("移出此文件夹", icon = Icons.Outlined.PlaylistRemove, onClick = onRemove)
         // A picked cover can be changed again or dropped; otherwise only changed.
         if (onPickArtwork != null) MenuItem("更换封面", icon = Icons.Outlined.Image, onClick = onPickArtwork)
+        if (onApplyArtworkToFolder != null) {
+            MenuItem("将此封面应用到整个文件夹", icon = Icons.Outlined.Folder, onClick = onApplyArtworkToFolder)
+        }
         if (onPickArtwork != null && row.artworkCustom) MenuItem("恢复默认封面", icon = Icons.Outlined.HideImage, onClick = onClearArtwork)
+        if (onClearFolderArtwork != null) {
+            MenuItem("恢复整个文件夹默认封面", icon = Icons.Outlined.HideImage, onClick = onClearFolderArtwork)
+        }
         if (row.canExport && onExport != null) MenuItem("导出音频", icon = Icons.Outlined.Upload, onClick = onExport)
         MenuDivider()
         // Only a 使用原文件 recording has a source to point elsewhere; a copy is its own source.

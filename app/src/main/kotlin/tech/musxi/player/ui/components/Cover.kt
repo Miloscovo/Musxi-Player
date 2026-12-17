@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import tech.musxi.player.ui.theme.isDarkSurface
 
 /**
  * Seeds the two colours of a placeholder cover. Kept separate because the player page derives its
@@ -41,14 +42,11 @@ fun coverTint(seed: String, base: Color, dark: Boolean): Color =
     lerp(base, coverColors(seed).first, if (dark) 0.30f else 0.38f)
 
 /**
- * Placeholder artwork until real images are served: a two-tone diagonal gradient with two soft light
- * blooms.
- *
- * A nested-squares pattern was tried here and reverted. It was more "designed" but less pleasant,
- * and the owner of the product preferred this. Beauty calls belong to them; the argument that a
- * pattern is more distinctive than a gradient does not survive being looked at side by side.
- *
- * When [url] is set the real artwork is drawn over the placeholder, which shows through while loading or on failure.
+ * Artwork cover with graceful fallback:
+ * - For online tracks without artwork, draws the two-tone placeholder gradient.
+ * - For local recordings with [localCover] and no image [url], draws the translucent acrylic sleeve
+ *   (when [largeAcrylic]) or same-hue numbered thumbnail ([AcrylicThumbCover]).
+ * - When [url] is set, the real artwork renders over the fallback while loading or on failure.
  */
 @Composable
 fun Cover(
@@ -56,12 +54,43 @@ fun Cover(
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.large,
     url: String? = null,
+    localCover: LocalCoverStyle? = null,
+    largeAcrylic: Boolean = false,
+    dark: Boolean = MaterialTheme.colorScheme.background.isDarkSurface(),
 ) {
-    val (a, b) = remember(seed) { coverColors(seed) }
     val platformContext = LocalPlatformContext.current
     val request = remember(platformContext, url) {
         url?.takeIf { it.isNotBlank() }?.let { ImageRequest.Builder(platformContext).data(it).build() }
     }
+    if (localCover != null) {
+        Box(modifier.clip(shape)) {
+            if (largeAcrylic) {
+                AcrylicLargeCover(
+                    style = localCover,
+                    dark = dark,
+                    modifier = Modifier.matchParentSize(),
+                    shape = shape,
+                )
+            } else {
+                AcrylicThumbCover(
+                    style = localCover,
+                    dark = dark,
+                    modifier = Modifier.matchParentSize(),
+                    shape = shape,
+                )
+            }
+            if (request != null) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        }
+        return
+    }
+    val (a, b) = remember(seed) { coverColors(seed) }
     Box(
         modifier
             .clip(shape)

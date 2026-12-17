@@ -103,7 +103,7 @@ internal fun PlayerSurface(
     page: @Composable (PlayerSurfaceLink) -> Unit,
 ) {
     if (!mini.visible && !progress.busy) return
-    val palette = animatedPalette(playerPalette(ui.coverSeed, dark, rememberCoverColor(ui.coverUrl)))
+    val palette = animatedPalette(playerPaletteFor(ui, dark, rememberCoverColor(ui.coverUrl)))
     val scope = rememberCoroutineScope()
     val probe = remember { PlayerProbe() }
     val swipe = remember { CoverSwipe(scope, ui.queueIndex) }
@@ -252,7 +252,9 @@ internal fun PlayerSurface(
                         }
                     }
                 }
-                val current = remember(ui.coverSeed, ui.coverUrl) { CoverRef(ui.coverSeed, ui.coverUrl) }
+                val current = remember(ui.coverSeed, ui.coverUrl, ui.localCover) {
+                    CoverRef(ui.coverSeed, ui.coverUrl, ui.localCover)
+                }
                 PlayerCoverStack(
                     progress = progress,
                     swipe = swipe,
@@ -264,6 +266,7 @@ internal fun PlayerSurface(
                     next = next,
                     lyricsT = lyricsT,
                     playing = ui.playing,
+                    dark = dark,
                 )
                 if (progress.busy) {
                     val link = remember(palette, probe, nested, lyricsT) { PlayerSurfaceLink(palette, probe, nested, lyricsT) }

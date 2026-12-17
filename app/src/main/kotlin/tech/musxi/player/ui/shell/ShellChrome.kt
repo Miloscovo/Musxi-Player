@@ -133,7 +133,9 @@ internal fun BoxScope.ShellNoticeOverlay(
  * Hosts the shell's four glass/overlay layers in strict z-order and BackHandler precedence:
  * 1. Pages inside [GlassHost] content (with menu/dialog/selection overlays provided to pages only)
  * 2. Top bar + floating dock / local selection bar
- * 3. Player + over-player sheets inside [GlassLayer]
+ * 3. Player + over-player sheets inside [GlassLayer] (player menus hoist to [playerMenuOverlay] in
+ *    [GlassLayer] overlay so L1 player menus share real liquid glass, while sheets in [overPlayer]
+ *    intentionally see no [LocalMenuOverlay] so L2 nested menus stay solid Popups)
  * 4. Shell menus ([MenuOverlayLayer]), centered dialogs ([DialogOverlayLayer]), and playlist dialogs
  */
 @Composable
@@ -170,6 +172,7 @@ internal fun ShellOverlayLayout(
     onPlayerBack: () -> Unit,
     onCancelPlayerWallpaperBar: () -> Unit,
     onCancelInterfaceWallpaperBar: () -> Unit,
+    playerMenuOverlay: MenuOverlayState = remember { MenuOverlayState() },
     playerLayer: @Composable BoxScope.() -> Unit,
     overPlayer: @Composable BoxScope.() -> Unit,
     playlistDialogs: @Composable () -> Unit,
@@ -261,7 +264,20 @@ internal fun ShellOverlayLayout(
             BackHandler(enabled = !playerActive && interfaceWallpaperBar && !interfaceWallpaperFraming) {
                 onCancelInterfaceWallpaperBar()
             }
-            GlassLayer(active = playerActive, overlay = overPlayer, content = playerLayer)
+            GlassLayer(
+                active = playerActive,
+                overlay = {
+                    overPlayer()
+                    CompositionLocalProvider(LocalNowPlayingAccent provides nowPlaying) {
+                        MenuOverlayLayer(playerMenuOverlay)
+                    }
+                },
+                content = {
+                    CompositionLocalProvider(LocalMenuOverlay provides playerMenuOverlay) {
+                        playerLayer()
+                    }
+                },
+            )
             MenuOverlayLayer(menuOverlay)
             DialogOverlayLayer(dialogOverlay)
             playlistDialogs()

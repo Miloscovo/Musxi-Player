@@ -1,8 +1,11 @@
 # 当前开发接续
 
-更新：2026-12-08。本文维护当前任务和验证基线；能力完成度统一看[状态矩阵](feature-status.md)，接口看[总览](frontend-contract.md)，旧交接和日期证据看[历史索引](history/README.md)。旧记录中的“当前”“下一步”和队列快照不构成新任务或授权。
+更新：2026-12-17。本文维护当前任务和验证基线；能力完成度统一看[状态矩阵](feature-status.md)，接口看[总览](frontend-contract.md)，旧交接和日期证据看[历史索引](history/README.md)。旧记录中的“当前”“下一步”和队列快照不构成新任务或授权。
 
 ## 用户安排与工作范围
+
+- 12-17 用户确认完成实机补验后提交本批成果至安卓仓库并向 PC 上游 `android/development` 提交 PR，暂不递增版本号或发布新版本（保持 `0.3.2` / `versionCode 8`）。PJF110（`26c08a02...` 同源码 `.dev` 包）已完成微件三队列冷启续播、恢复态总时长（非 `0:00`）、DSD64 `176400 Hz` 播放、CUE 切歌定位及 200% 大字号书签页与退场提交验证，详情见 [12-17 开发更新](android-development-update-20261217.md)。
+- 12-08～12-16 落地[更新通道与超时/取消复用](backend-requests-20261208.md)、本地亚克力封面与批量封面操作、15s/30s 对称快进图标、200% 书签防遮挡、流光背景三瓣光晕、开源致谢分类与微件/恢复时长修复；12-16 `verify.ps1`（3,540 项 JVM 测试全过、Lint 0 错误）证据见 `.local/artifacts/verification/20261216T080939226Z-9128/`，实机记录见 `.local/artifacts/pjf110-20261217/`。
 
 - 12-07 安卓分支 `android/development-20261205` 的重构前本地基线为 `bb1f8af`。后续本地提交按批次收口账号请求和持久化（`1b7ba55`）、播放队列发布和恢复归属（`5e579b5`）、本地库传输和队列准备及平台共用底层代码（`3bd2c32`）。各批自动验证日志见 `.local/artifacts/backend-refactor/`。保留七个 Gradle 模块、前端契约及旧 SQLite schema。PC 扫码 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34) 的四项 CI 已通过。
 - 实机验收前补齐两项前端复核：微件工坊与桌面微件使用同一份 SQLite 曲库快照读取最新本地进度；相册扫码在解码期将长边限制在 1,600 像素内，Android 8 使用 `BitmapFactory` 的二次幂采样。状态栏译文沿用 [Lyricon 接入约定](backend-requests-20261205.md)，应用内翻译开关启用时使用 `AUTO`，外发译文只认 `SHOW`。
