@@ -7,19 +7,47 @@
 
 :root { --tw-primary-contrast: #ffffff; }
 :root[data-theme="dark"], :root[data-theme="glass"] { --tw-primary-contrast: #181818; }
+:root[data-tone="pink"] { --tw-primary-contrast: #151d22; }
 
-/* Reuse Musxi colors; transparency stays on background colors. */
+/* Reuse Musxi semantic design tokens; transparency stays on background colors. */
 @theme inline {
   --color-background: var(--surface);
-  --color-foreground: var(--ink);
+  --color-foreground: var(--ink-primary);
   --color-primary: var(--accent-fill);
   --color-primary-foreground: var(--tw-primary-contrast);
+  --color-accent-text: var(--accent-text);
   --color-secondary: var(--side);
-  --color-secondary-foreground: var(--ink);
+  --color-secondary-foreground: var(--ink-primary);
   --color-accent: var(--hover-surface);
-  --color-accent-foreground: var(--ink);
-  --color-destructive: #c42b36;
-  --color-border: var(--line);
-  --color-input: var(--line);
+  --color-accent-foreground: var(--ink-primary);
+  --color-muted-foreground: var(--ink-muted);
+  --color-destructive: var(--state-danger);
+  --color-warning: var(--state-warning);
+  --color-info: var(--state-info);
+  --color-border: var(--border-subtle);
+  --color-input: var(--border-subtle);
   --color-ring: var(--accent);
+  --color-popover: var(--surface-modal);
+  --color-card: var(--surface-elevated);
+}
+
+@layer components {
+  @keyframes musxi-progress-indeterminate {
+    from { left: 0; }
+    to { left: 65%; }
+  }
+  [data-slot="progress-indicator"][data-state="indeterminate"] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 35%;
+    height: 100%;
+    animation: musxi-progress-indeterminate 1.4s ease-in-out infinite alternate;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="progress-indicator"][data-state="indeterminate"] {
+      animation: none;
+      left: 32.5%;
+    }
+  }
 }

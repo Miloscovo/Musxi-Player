@@ -1,0 +1,219 @@
+@layer theme, tokens, legacy, components, utilities;
+
+@layer tokens {
+  /* Single source of truth for Musxi PC design tokens (light default). */
+  :root {
+    /* 1. Four-tier surface ladder & semantic ink/border/state tokens */
+    --surface-canvas: #ffffff;
+    --surface-shell: #f1f3f4;
+    --surface-dock: #fdfefe;
+    --surface-elevated: #ffffff;
+    --surface-input: #f0f4f6;
+    --surface-modal: #ffffff;
+    --border-subtle: #e7edf0;
+    --border-modal: #e2e8ec;
+    --ink-primary: #151d22;
+    --ink-muted: #5c6c7c;
+    --hover-surface: #eef2f4;
+
+    /* Semantic status colors */
+    --state-danger: #c42b36;
+    --state-warning: #b4690e;
+    --state-info: #2459a3;
+
+    /* 2. Accent mapping (default green tone) */
+    --accent-fill: #0a7c67;
+    --accent-text: #0a7c67;
+    --accent: var(--accent-fill);
+    --accent-soft: #e6f6f0;
+    --appearance-selected: #d9efe8;
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+
+    /* Backward-compatible aliases consumed by legacy & liquid-glass rules */
+    --app-surface: var(--surface-canvas);
+    --app-ink: var(--ink-primary);
+    --app-soft: var(--accent-soft);
+    --soft: var(--app-soft);
+    --ink: var(--ink-primary);
+    --muted: var(--ink-muted);
+    --line: var(--border-subtle);
+    --search: var(--surface-input);
+    --opaque-side: var(--surface-shell);
+    --opaque-dock: var(--surface-dock);
+
+    /* 3. Radii */
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 16px;
+    --radius-pill: 9999px;
+
+    /* 4. Elevation shadows */
+    --shadow-none: none;
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
+    --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.16);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.28);
+
+    /* 5. Z-index ladder (player above page header & shell) */
+    --z-base: 0;
+    --z-sticky: 10;
+    --z-page-header: 20;
+    --z-shell: 30;
+    --z-player: 40;
+    --z-drawer: 50;
+    --z-modal: 60;
+    --z-popover: 70;
+    --z-toast: 80;
+
+    /* 6. Typography & motion */
+    --font-sans: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --dur-fast: 120ms;
+    --dur-normal: 200ms;
+  }
+
+  :root[data-theme="glass-light"] {
+    --hover-surface: rgba(21, 29, 34, 0.07);
+  }
+
+  :root[data-theme="dark"] {
+    --surface-canvas: #131313;
+    --surface-shell: #181818;
+    --surface-dock: #161616;
+    --surface-elevated: #1e1e1e;
+    --surface-input: #252525;
+    --surface-modal: #242424;
+    --border-subtle: #333333;
+    --border-modal: #383838;
+    --ink-primary: #f0f0f0;
+    --ink-muted: #ababab;
+    --hover-surface: rgba(255, 255, 255, 0.08);
+
+    --state-danger: #ef7a7f;
+    --state-warning: #eab308;
+    --state-info: #60a5fa;
+
+    --accent-fill: #68c9a9;
+    --accent-text: #68c9a9;
+    --accent: var(--accent-fill);
+    --accent-soft: #20382f;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.24);
+    --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.36);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+  }
+
+  :root[data-theme="glass"] {
+    --surface-canvas: #131313;
+    --surface-shell: #181818;
+    --surface-dock: #161616;
+    --surface-elevated: #1e1e1e;
+    --surface-input: #252525;
+    --surface-modal: #242424;
+    --border-subtle: #333333;
+    --border-modal: #383838;
+    --ink-primary: #f0f0f0;
+    --ink-muted: #ababab;
+    --hover-surface: rgba(255, 255, 255, 0.08);
+
+    --state-danger: #ef7a7f;
+    --state-warning: #eab308;
+    --state-info: #60a5fa;
+
+    --accent-fill: #68c9a9;
+    --accent-text: #68c9a9;
+    --accent: var(--accent-fill);
+    --accent-soft: #22362f;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.24);
+    --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.36);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Accent tone overrides (light & glass-light) */
+  :root[data-tone="blue"] {
+    --accent-fill: #3171c4;
+    --accent-text: #2459a3;
+    --accent: var(--accent-fill);
+    --accent-soft: #f1f6fd;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  :root[data-tone="pink"] {
+    --accent-fill: #ff69b4;
+    --accent-text: #c23379;
+    --accent: var(--accent-fill);
+    --accent-soft: #ffe8f3;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  :root[data-tone="red"] {
+    --accent-fill: #c23e43;
+    --accent-text: #b32d33;
+    --accent: var(--accent-fill);
+    --accent-soft: #fbe8e9;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  /* Accent tone overrides (dark & glass) */
+  :root:is([data-theme="dark"], [data-theme="glass"])[data-tone="blue"] {
+    --accent-fill: #9dc6f7;
+    --accent-text: #9dc6f7;
+    --accent: var(--accent-fill);
+    --accent-soft: #283c56;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  :root:is([data-theme="dark"], [data-theme="glass"])[data-tone="pink"] {
+    --accent-fill: #ff8fc7;
+    --accent-text: #ff8fc7;
+    --accent: var(--accent-fill);
+    --accent-soft: #4b263b;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  :root:is([data-theme="dark"], [data-theme="glass"])[data-tone="red"] {
+    --accent-fill: #ef7a7f;
+    --accent-text: #ef7a7f;
+    --accent: var(--accent-fill);
+    --accent-soft: #452b2e;
+    --appearance-selected: var(--accent-soft);
+    --appearance-ink: var(--accent-text);
+    --switch-accent: var(--accent-fill);
+  }
+
+  /* CEF windowless rendering composites these backgrounds with the desktop.
+     Only background colors use alpha; never fade the element or its children. */
+  :root,
+  :root[data-theme] {
+    --surface-alpha: color-mix(in srgb, var(--app-surface) calc(var(--background-opacity, 1) * 100%), transparent);
+    --surface: var(--surface-alpha);
+    --side: color-mix(in srgb, var(--opaque-side) calc(var(--background-opacity, 1) * 100%), transparent);
+    --dock: color-mix(in srgb, var(--opaque-dock) calc(var(--player-background-opacity, var(--background-opacity, 1)) * 100%), transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur-fast: 0ms;
+      --dur-normal: 0ms;
+    }
+  }
+}

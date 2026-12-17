@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  DESKTOP_BREAKPOINTS,
+  TRACK_ROW_COMPACT_BREAKPOINT,
+  TRACK_ROW_HEIGHT,
+  desktopBreakpointForWidth,
+  trackRowHeightForWidth,
+} from '../src/styles/breakpoints.ts';
+
+const srcDir = path.resolve(import.meta.dirname, '../src');
+
+test('desktop breakpoints and track row height helpers match the locked 4-tier thresholds', () => {
+  assert.deepEqual(DESKTOP_BREAKPOINTS, {
+    compact: 680,
+    narrow: 860,
+    standard: 1100,
+  });
+  assert.equal(TRACK_ROW_COMPACT_BREAKPOINT, 1100);
+  assert.deepEqual(TRACK_ROW_HEIGHT, { compact: 70, wide: 61 });
+
+  assert.equal(trackRowHeightForWidth(680), 70);
+  assert.equal(trackRowHeightForWidth(860), 70);
+  assert.equal(trackRowHeightForWidth(1100), 70);
+  assert.equal(trackRowHeightForWidth(1101), 61);
+  assert.equal(trackRowHeightForWidth(1440), 61);
+
+  assert.equal(desktopBreakpointForWidth(680), 'compact');
+  assert.equal(desktopBreakpointForWidth(681), 'narrow');
+  assert.equal(desktopBreakpointForWidth(860), 'narrow');
+  assert.equal(desktopBreakpointForWidth(861), 'standard');
+  assert.equal(desktopBreakpointForWidth(1100), 'standard');
+  assert.equal(desktopBreakpointForWidth(1101), 'wide');
+});
+
+test('tokens.css defines the unified token layer, z-index ladder, accent split, and legacy aliases', () => {
+  const tokensCss = readFileSync(path.join(srcDir, 'styles/tokens.css'), 'utf8');
+
+  assert.match(tokensCss, /@layer\s+tokens\s*\{/);
+  assert.match(tokensCss, /--z-page-header:\s*20\s*;/);
+  assert.match(tokensCss, /--z-shell:\s*30\s*;/);
+  assert.match(tokensCss, /--z-player:\s*40\s*;/);
+  assert.match(tokensCss, /--accent-fill:\s*#0a7c67\s*;/);
+  assert.match(tokensCss, /--accent-text:\s*#0a7c67\s*;/);
+  assert.match(tokensCss, /--accent-text:\s*#2459a3\s*;/);
+  assert.match(tokensCss, /--accent-text:\s*#c23379\s*;/);
+  assert.match(tokensCss, /--accent-text:\s*#b32d33\s*;/);
+  assert.match(tokensCss, /--opaque-side:/);
+  assert.match(tokensCss, /--opaque-dock:/);
+  assert.match(tokensCss, /--hover-surface:\s*rgba\(255,\s*255,\s*255,\s*0\.08\)\s*;/);
+  assert.match(tokensCss, /--hover-surface:\s*rgba\(21,\s*29,\s*34,\s*0\.07\)\s*;/);
+  assert.match(tokensCss, /--state-danger:/);
+  assert.match(tokensCss, /--state-warning:/);
+  assert.match(tokensCss, /--state-info:/);
+  assert.match(tokensCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test('shadcn.css, style.css, and main.tsx preserve layer ordering and remove global button variant hover hijacks', () => {
+  const mainTsx = readFileSync(path.join(srcDir, 'main.tsx'), 'utf8');
+  const shadcnCss = readFileSync(path.join(srcDir, 'shadcn.css'), 'utf8');
+  const styleCss = readFileSync(path.join(srcDir, 'style.css'), 'utf8');
+
+  const tokensImportIdx = mainTsx.indexOf("import './styles/tokens.css';");
+  const styleImportIdx = mainTsx.indexOf("import './style.css';");
+  assert.ok(tokensImportIdx >= 0 && styleImportIdx > tokensImportIdx);
+
+  assert.match(shadcnCss, /@import\s+"tailwindcss\/theme\.css"\s+layer\(theme\)\s+prefix\(tw\);/);
+  assert.match(shadcnCss, /--color-accent-text:\s*var\(--accent-text\)\s*;/);
+  assert.match(shadcnCss, /--color-destructive:\s*var\(--state-danger\)\s*;/);
+
+  assert.match(styleCss, /^@layer\s+theme,\s*tokens,\s*legacy,\s*components,\s*utilities;/);
+  assert.doesNotMatch(styleCss, /:root\s+\[data-variant=default\]/);
+  assert.doesNotMatch(styleCss, /\[data-variant=default\],\[data-variant=secondary\]/);
+  assert.match(styleCss, /\.player\s*\{\s*z-index:\s*var\(--z-player\)/);
+  assert.match(styleCss, /\.library-content>header\s*\{[^}]*z-index:\s*var\(--z-page-header\)/);
+  assert.match(styleCss, /\.sidebar-rail\s*\{[^}]*z-index:\s*var\(--z-shell\)/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.welcome,\.collection-search\)/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.welcome,\.collection-search\)/);
+});
