@@ -1045,7 +1045,30 @@ export async function verifyWebPage() {
     throw new Error('Network-disabled update settings are incorrect');
   settingsTab('播放')!.click();
   await waitFor(() => !!document.querySelector('#audio-output-device'), 'Playback settings did not load');
-  if (document.querySelector('.settings-content h2') || document.querySelectorAll('#default-audio-quality option').length !== 4)
+  if (document.querySelector('.settings-content h2'))
+    throw new Error('Playback settings structure is incorrect');
+  const qualityControl = document.querySelector<HTMLElement>('#default-audio-quality');
+  let qualityOptionCount = 0;
+  if (qualityControl?.getAttribute('role') === 'combobox') {
+    qualityControl.click();
+    await waitFor(() => {
+      if (qualityControl.getAttribute('aria-expanded') !== 'true') return false;
+      const listboxId = qualityControl.getAttribute('aria-controls');
+      const listbox = listboxId ? document.getElementById(listboxId) : document.querySelector('[role="listbox"]');
+      qualityOptionCount = listbox?.querySelectorAll('[role="option"]').length ?? 0;
+      return qualityOptionCount > 0;
+    }, 'Audio quality options did not open');
+    const listboxId = qualityControl.getAttribute('aria-controls');
+    const listbox = listboxId ? document.getElementById(listboxId) : document.querySelector('[role="listbox"]');
+    (listbox ?? document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await waitFor(() => {
+      const remainingListbox = listboxId ? document.getElementById(listboxId) : document.querySelector('[role="listbox"]');
+      return qualityControl.getAttribute('aria-expanded') === 'false' && !remainingListbox;
+    }, 'Audio quality options did not close');
+  } else {
+    qualityOptionCount = document.querySelectorAll('#default-audio-quality option').length;
+  }
+  if (qualityOptionCount !== 4)
     throw new Error('Playback settings structure is incorrect');
   settingsTab('快捷键')!.click();
   await waitFor(() => document.querySelectorAll('.shortcut-binding').length === shortcutActions.length && !document.querySelector<HTMLButtonElement>('.shortcut-binding')?.disabled, 'Shortcut settings did not load');

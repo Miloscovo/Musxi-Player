@@ -117,7 +117,7 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
           if (opened) void menu(song.id); else closeMenu(song.id);
         }}>
           <ContextMenuTrigger asChild>
-            <Button variant="ghost" className="discovery-song" aria-label={'播放 ' + song.name}
+            <Button variant="unstyled" className="discovery-song" aria-label={'播放 ' + song.name}
               onClick={() => void library.playDiscovery(platform, song.id)}>
               <CoverImage url={song.cover} size={300} animateLoading/>
               <span className="discovery-song-info"><strong>{song.name}</strong><span>{song.artist}</span></span>
@@ -135,7 +135,7 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
       <h2 id="discovery-playlists">推荐歌单</h2>
       <RecommendationStatus {...playlists} kind="playlists" label="推荐歌单"/>
       {!!playlists.result?.rows.length && <div className="playlist-grid discovery-playlists">{playlists.result.rows.map(list =>
-        <Button key={list.id} variant="ghost" className="playlist" disabled={busy} onClick={() => open(list)}>
+        <Button key={list.id} variant="unstyled" className="playlist" disabled={busy} onClick={() => open(list)}>
           <CoverImage url={list.cover} animateLoading/>
           <span className="playlist-info"><strong>{list.name}</strong>{list.count > 0 && <span>{list.count} 首</span>}</span>
         </Button>)}</div>}

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
+import { Progress } from '../components/ui/progress';
+import { Switch } from '../components/ui/switch';
 import { isDemoMode } from '../demo/context';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import wallpaperIcon from '../assets/wallpaper-engine.png?inline';
@@ -47,8 +49,8 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
   }, [notice, setExtensionNotice]);
   const chosen = wp.items.find(item => item.id === selected) ?? wp.items.find(item => item.selected);
   const items = wp.items.filter(item => item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const toggle = <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={wp.settings.enabled}
-    aria-label="Wallpaper 动态壁纸" disabled={!wp.loaded || wp.busy || transitioning || checking} onClick={() => void wp.setEnabled(!wp.settings.enabled)}><span/></Button>;
+  const toggle = <Switch className="appearance-switch" checked={wp.settings.enabled}
+    aria-label="Wallpaper 动态壁纸" disabled={!wp.loaded || wp.busy || transitioning || checking} onCheckedChange={checked => void wp.setEnabled(checked)} />;
   return <section className="extensions-content wallpaper-extension" aria-label="扩展">
     {wp.manager && wp.settings.enabled ? <>
       <div className="wallpaper-manager-heading"><Button variant="unstyled" className="back-button" aria-label="返回扩展" onClick={() => wp.setManager(false)}>
@@ -115,10 +117,9 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
         {demo && <p className="wallpaper-offline-hint">请在 Windows 播放器中导入官方离线包。</p>}
         {download && <div className="wallpaper-download-progress">
           <div><span role="status">{download.label}</span>{download.detail && <span>{download.detail}</span>}</div>
-          <div className={`update-progress-bar${download.percentage === null ? ' update-progress-pending' : ''}`}
-            role="progressbar" aria-label="动态壁纸扩展下载进度" aria-valuenow={download.percentage ?? undefined}>
-            <div className="update-progress-fill" style={{ width: `${download.percentage ?? 0}%` }} />
-          </div>
+          <Progress className="update-progress-bar tw:h-1.5" indicatorClassName="update-progress-fill"
+            value={download.percentage ?? undefined} max={100} indeterminate={download.percentage === null}
+            aria-label="动态壁纸扩展下载进度" />
         </div>}
       </div>
       <LocalExtensionPackages catalog={catalog} headerActions={headerActions} />

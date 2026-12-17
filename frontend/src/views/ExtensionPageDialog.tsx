@@ -3,9 +3,12 @@ import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
 import type { ExtensionPackage, ExtensionPage } from '../native/extensions';
 import type { PlayerState } from '../native/types';
+import { usePlayerPosition, type PlayerMetaSnapshot } from '../stores/playerStore';
 import { playbackFeed, type PlaybackSample } from '../composables/pageAccess';
 
-function PlaybackStatus({ playback }: { playback: PlayerState | null }) {
+function PlaybackStatus({ playback }: { playback: PlayerMetaSnapshot | PlayerState | null }) {
+  const hasPosition = playback !== null && 'positionMs' in playback;
+  const storePositionMs = usePlayerPosition(playback !== null && !hasPosition);
   const [sample, setSample] = useState<PlaybackSample>();
   const [failed, setFailed] = useState(false);
   const feed = useRef<ReturnType<typeof playbackFeed> | null>(null);
@@ -14,7 +17,11 @@ function PlaybackStatus({ playback }: { playback: PlayerState | null }) {
     feed.current = subscription;
     return () => { subscription.stop(); feed.current = null; };
   }, []);
-  useEffect(() => { feed.current?.update(playback); }, [playback]);
+  useEffect(() => {
+    feed.current?.update(
+      playback ? (hasPosition ? playback : { ...playback, positionMs: storePositionMs }) : null,
+    );
+  }, [playback, hasPosition, storePositionMs]);
   if (failed) return <p>此页的播放状态已停用</p>;
   if (!sample) return null;
   const labels = { idle: '尚未播放', playing: '播放中', paused: '已暂停', ended: '播放结束' };
@@ -24,7 +31,7 @@ function PlaybackStatus({ playback }: { playback: PlayerState | null }) {
 }
 
 export default function ExtensionPageDialog({ item, page, query: initial, playback, close }: {
-  item: ExtensionPackage; page: ExtensionPage; query: string; playback?: PlayerState | null; close: () => void;
+  item: ExtensionPackage; page: ExtensionPage; query: string; playback?: PlayerMetaSnapshot | PlayerState | null; close: () => void;
 }) {
   const [query, setQuery] = useState(initial);
   const filter = page.filter ? query.trim().toLocaleLowerCase() : '';

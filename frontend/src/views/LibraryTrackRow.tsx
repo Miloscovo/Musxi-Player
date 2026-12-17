@@ -1,6 +1,8 @@
 import type { RefCallback } from 'react';
-import { isExternalMusicPlatform, musicPlatformName, type MusicPlatform, type Track } from '../native/library';
+import { isExternalMusicPlatform, type Track } from '../native/library';
+import { formatPlatformName, isLocalTrackId } from '../native/adapter/platformRegistry';
 import type { PlayerState } from '../native/types';
+import type { PlayerMetaSnapshot } from '../stores/playerStore';
 import type { useLibrary } from '../composables/useLibrary';
 import { isCurrentSong } from '../lib/songPlayback';
 import CoverImage from '../components/CoverImage';
@@ -11,11 +13,6 @@ import { PageSongMenu } from './PageSession';
 import SongMenuActions from './SongMenuActions';
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-function shortPlatformName(platform: MusicPlatform | '', label?: string) {
-  if (platform === 'netease') return '网易云';
-  if (platform === 'qq') return 'QQ';
-  return platform && isExternalMusicPlatform(platform) ? musicPlatformName(platform, label) : '酷狗';
-}
 
 export default function LibraryTrackRow({ song, index, offset, measureElement, view, isLocal, library: lib,
   playback, onResume, signIn, menuSelected, menu, closeMenu }: {
@@ -27,7 +24,7 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
   isLocal: boolean;
   library: Pick<ReturnType<typeof useLibrary>, 'state' | 'error' | 'pending' | 'play' | 'queueNext' | 'favorite' | 'add'
     | 'removeLocalTrack' | 'recentRemove'>;
-  playback?: PlayerState | null;
+  playback?: PlayerMetaSnapshot | PlayerState | null;
   onResume?: () => void;
   signIn?: () => void;
   menuSelected: boolean;
@@ -37,7 +34,7 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
   const { state, pending } = lib;
   const busy = pending || !!state?.busy;
   const playSource = view === 'recent' ? 'recent' : view === 'search' ? 'search' : isLocal ? 'local' : 'library';
-  const songIsLocal = isLocal || (view === 'recent' && song.id.startsWith('local:'));
+  const songIsLocal = isLocal || (view === 'recent' && isLocalTrackId(song.id));
   const external = isExternalMusicPlatform(song.platform);
   const current = isCurrentSong(song, playback, state?.now);
   const playing = current && !!playback?.playing;
@@ -80,15 +77,15 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
           <span className="track-title">{song.name}</span>
           {view === 'recent' && (songIsLocal || !song.platforms?.length) && <span className="song-platforms">
             <small className={`song-platform-tag ${isExternalMusicPlatform(song.platform) ? '' : song.platform || 'local'}`}>
-              {songIsLocal ? '本地' : shortPlatformName(song.platform || '', song.platformLabel)}
+              {songIsLocal ? '本地' : formatPlatformName(song.platform || 'kugou', song.platformLabel, true)}
             </small>
           </span>}
           {(view === 'search' || view === 'recent' || (view === 'library' && state?.playlistId === 'musxi:cloud-favorites')) && song.platforms ?
             <span className="song-platforms">{song.platforms.map(platform => <small key={platform}
               className={`song-platform-tag ${isExternalMusicPlatform(platform) ? '' : platform}`}
-              title={`${musicPlatformName(platform, song.platformLabel)}${view === 'search' ? '搜索结果' : view === 'recent' ? '歌曲来源' : '收藏歌曲'}`}>
-              {shortPlatformName(platform, song.platformLabel)}
-            </small>)}</span> : view === 'search' && song.platform && <small className="song-platform">{musicPlatformName(song.platform, song.platformLabel)}</small>}
+              title={`${formatPlatformName(platform, song.platformLabel)}${view === 'search' ? '搜索结果' : view === 'recent' ? '歌曲来源' : '收藏歌曲'}`}>
+              {formatPlatformName(platform, song.platformLabel, true)}
+            </small>)}</span> : view === 'search' && song.platform && <small className="song-platform">{formatPlatformName(song.platform, song.platformLabel)}</small>}
         </strong>
         <span className="track-artist" role="cell">{song.artist}</span>
         <span className="track-album" role="cell">{song.album || '—'}</span>

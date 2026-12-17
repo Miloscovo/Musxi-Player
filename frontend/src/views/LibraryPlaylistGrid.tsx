@@ -19,7 +19,7 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
   if (playlistsLoading) return <CardGridSkeleton count={skeletonCount} label="正在加载歌单列表"/>;
   return <>
     <div className="playlist-grid">
-      {created && state?.connected && <Button variant="ghost" className="playlist"
+      {created && state?.connected && <Button variant="unstyled" className="playlist"
         disabled={busy || !canOpenPlaylist(state, 'musxi:cloud-favorites')} onClick={() => open('musxi:cloud-favorites')}>
         <div className="cover placeholder" aria-hidden="true">
           <svg className="playlist-heart size-11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -33,7 +33,7 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
       </Button>}
       {visiblePlaylists.map(list => {
         const canOpen = canOpenPlaylist(state, list.id);
-        return <Button variant="ghost" key={list.id} className="playlist" disabled={busy || !canOpen}
+        return <Button variant="unstyled" key={list.id} className="playlist" disabled={busy || !canOpen}
           title={canOpen ? undefined : '账号验证或歌单同步完成后可打开'} onClick={() => open(list.id)}>
           <CoverImage url={list.cover} animateLoading/>
           <div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>

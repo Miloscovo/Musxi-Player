@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { native } from '../native/client';
 import type { ExtensionPackage, ExtensionPage, InstalledPackage, PageFeature } from '../native/extensions';
 import type { PlayerState } from '../native/types';
+import { usePlayerPosition, type PlayerMetaSnapshot } from '../stores/playerStore';
 import { grantPage, permits, type PageGrant } from '../composables/pageAccess';
 import { Button } from '../components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
@@ -22,9 +23,11 @@ export function usePageSession() {
   return value;
 }
 
-export function PageSession({ children, playback }: { children: ReactNode; playback?: PlayerState | null }) {
+export function PageSession({ children, playback }: { children: ReactNode; playback?: PlayerMetaSnapshot | PlayerState | null }) {
   const [grants, setGrants] = useState<PageGrant[]>([]);
   const [visible, setVisible] = useState<OpenPage>();
+  const positionMs = usePlayerPosition(Boolean(visible?.events));
+  const dialogPlayback: PlayerState | null = playback ? ('positionMs' in playback ? playback : { ...playback, positionMs }) : null;
   const [notice, setNotice] = useState('');
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -64,7 +67,7 @@ export function PageSession({ children, playback }: { children: ReactNode; playb
   return <Context.Provider value={{ grants, replace, reconcile, open }}>
     {children}
     {notice && <div className="extension-page-notice" role="status">{notice}</div>}
-    {visible && <ExtensionPageDialog {...visible} playback={visible.events ? playback ?? null : undefined}
+    {visible && <ExtensionPageDialog {...visible} playback={visible.events ? dialogPlayback : undefined}
       close={() => setVisible(undefined)}/>}
   </Context.Provider>;
 }

@@ -14,11 +14,12 @@ import { useLyricsTranslation } from '../composables/lyricsTranslation';
 import { translationHint } from '../composables/translationStatus';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import type { LibraryState } from '../native/library';
+import { usePlayerPosition } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
 
 export default function LyricsView({ trackId, now, fallbackCover, positionMs, playing, canSeek, onSeek, onClose, onEntered, bottomOffset, onExpandPlayer, onPlayerCover }: {
-  trackId: string; now?: LibraryState['now']; positionMs: number; playing: boolean; canSeek: boolean;
+  trackId: string; now?: LibraryState['now']; positionMs?: number; playing: boolean; canSeek: boolean;
   fallbackCover?: string;
   onSeek: (positionMs: number) => void; onClose: () => void;
   onEntered: () => void;
@@ -27,6 +28,8 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
   onPlayerCover: (covered: number) => void;
 }) {
   const present = useIsPresent();
+  const storePositionMs = usePlayerPosition(positionMs === undefined);
+  const currentPositionMs = positionMs ?? storePositionMs;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   useLayoutEffect(() => { if (present && reduced) onEntered(); }, [present, reduced, onEntered]);
   const { lyrics, loading, failed, retry, retryTranslation, translation, settleManual } = useLyrics(trackId, true);
@@ -68,7 +71,7 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
   const lines = lyrics?.lines || [];
-  const active = synced ? activeLyricLine(lines, positionMs) : -1;
+  const active = synced ? activeLyricLine(lines, currentPositionMs) : -1;
   const translated = synced && lines.some(line => line.translation);
   const dual = translated && showTranslation;
   useEffect(() => { closeButton.current?.focus({ focusVisible: false } as FocusOptions); }, []);
@@ -147,6 +150,6 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
     {bottomOffset>0 && <Button variant="unstyled" ref={expandButton} className="lyrics-player-expand" aria-label="展开播放栏" title="展开播放栏" aria-expanded={false} onClick={onExpandPlayer}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
     </Button>}
-    {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={positionMs} canSeek={canSeek} onSeek={onSeek} onClose={()=>setMatching(false)} onSaved={retry}/>}
+    {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={currentPositionMs} canSeek={canSeek} onSeek={onSeek} onClose={()=>setMatching(false)} onSaved={retry}/>}
   </motion.section>;
 }
