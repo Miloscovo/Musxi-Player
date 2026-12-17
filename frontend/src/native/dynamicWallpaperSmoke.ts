@@ -259,7 +259,7 @@ export async function verifyDynamicWallpaperUI() {
     await waitFor(() => document.querySelectorAll('.dynamic-wallpaper-layer iframe').length === 1, 'Cancel did not release video');
     if (document.querySelector('.dynamic-wallpaper-layer iframe') !== originalFrame) throw new Error('Cancel replaced the applied wallpaper');
     document.querySelector<HTMLButtonElement>('[aria-label="返回扩展"]')!.click();
-    await waitFor(() => !!document.querySelector('.wallpaper-extension-card [role=switch]') && !!document.querySelector('.extensions-title'), 'Back arrow did not restore the extension card');
+    await waitFor(() => !!document.querySelector('.wallpaper-extension-card [role=switch]:not(:disabled)') && !!document.querySelector('.extensions-title'), 'Back arrow did not restore the extension card');
     toggle().click();
     await waitFor(() => !document.querySelector('.dynamic-wallpaper-layer') && toggle().getAttribute('aria-checked') === 'false', 'Disabling left a renderer mounted');
     if ((await wallpaperEntry())?.state !== 'disabled') throw new Error('Wallpaper did not report disabled after resource release');

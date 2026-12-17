@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { native } from '../native/client.ts';
-import { isMusicSource, wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions.ts';
+import { isMusicSource, wallpaperExtensionId, type ExtensionSnapshot, type InstalledPackage } from '../native/extensions.ts';
 import type { DynamicWallpaperController } from './useDynamicWallpaper';
 
 export type ExtensionCatalog = ReturnType<typeof useExtensionCatalog>;
@@ -27,6 +27,7 @@ export function useExtensionCatalog(view: Parameters<typeof catalogMode>[0],
   { extensionChange, downloading }: Pick<DynamicWallpaperController, 'extensionChange' | 'downloading'>) {
   const mode = catalogMode(view);
   const [snapshot, setSnapshot] = useState(extensionChange);
+  const [packages, setPackages] = useState<InstalledPackage[] | null>(null);
   const [readError, setReadError] = useState(false);
   const [selected, setSearchSource] = useState('');
   const observer = useRef<ReturnType<typeof native.observeChanges> | null>(null);
@@ -57,9 +58,10 @@ export function useExtensionCatalog(view: Parameters<typeof catalogMode>[0],
 
   useEffect(() => { if (extensionChange) apply(extensionChange); }, [extensionChange, apply]);
   useEffect(() => { if (downloading) refresh(); }, [downloading, refresh]);
+  useEffect(() => { if (mode !== 'packages') setPackages(null); }, [mode]);
 
   const musicSources = useMemo(() => snapshot?.extensions.filter(isMusicSource).filter(source => source.enabled) ?? [], [snapshot]);
   const searchSource = musicSources.some(source => source.id === selected) ? selected : '';
   useEffect(() => { if (selected && !searchSource) setSearchSource(''); }, [selected, searchSource]);
-  return { snapshot, apply, readError, refresh, musicSources, searchSource, setSearchSource };
+  return { snapshot, apply, readError, refresh, musicSources, searchSource, setSearchSource, packages, setPackages };
 }

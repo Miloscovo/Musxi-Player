@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExtensionIcon } from '../components/ExtensionIcon';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
+import { Switch } from '../components/ui/switch';
 import { isDemoMode } from '../demo/context';
 import { native } from '../native/client';
 import { isMusicSource, type ExtensionPackage, type ExtensionSnapshot, type InstalledPackage,
@@ -37,14 +38,14 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
 }) {
   const demo = isDemoMode();
   const { replace, reconcile } = usePageSession();
-  const [installed, updateInstalled] = useState<InstalledPackage[] | null>(null);
-  const [busy, setBusy] = useState(true);
+  const { snapshot, apply, refresh, packages: cachedPackages, setPackages } = catalog;
+  const [installed, updateInstalled] = useState<InstalledPackage[] | null>(cachedPackages);
+  const [busy, setBusy] = useState(cachedPackages === null);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [keepData, setKeepData] = useState(true);
-  const { snapshot, apply, refresh } = catalog;
   const scope = useRef<AbortController | null>(null);
-  const working = useRef(true);
+  const working = useRef(cachedPackages === null);
   const stagedTicket = useRef<string | null>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
 
@@ -52,14 +53,21 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
     const controller = new AbortController();
     const { signal } = controller;
     scope.current = controller;
-    void read(signal).catch(error => {
-      if (!signal.aborted) setError(errorText(error));
-    }).finally(() => {
-      if (!signal.aborted) {
-        working.current = false;
-        setBusy(false);
-      }
-    });
+    if (cachedPackages !== null) {
+      reconcile(cachedPackages);
+      updateInstalled(cachedPackages);
+      working.current = false;
+      setBusy(false);
+    } else {
+      void read(signal).catch(error => {
+        if (!signal.aborted) setError(errorText(error));
+      }).finally(() => {
+        if (!signal.aborted) {
+          working.current = false;
+          setBusy(false);
+        }
+      });
+    }
     return () => {
       scope.current = null;
       controller.abort();
@@ -94,6 +102,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
   function setInstalled(rows: InstalledPackage[]) {
     reconcile(rows);
     updateInstalled(rows);
+    setPackages(rows);
   }
 
   async function read(signal: AbortSignal) {
@@ -169,7 +178,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
         </div>
         <div className="local-extension-actions">
           {page && <PageControls key={item.version} item={item} page={page} disabled={busy}/>}
-          {source && <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={source.enabled}
+          {source && <Switch className="appearance-switch" checked={source.enabled}
             aria-label={source.enabled ? `停用 ${item.name}` : `启用 ${item.name}`} disabled={busy} onClick={event => {
               if (working.current) return;
               if (source.enabled) void run(async signal => applySnapshot(await native.extensions.setEnabled(item.id, false), signal));
@@ -177,7 +186,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
                 returnFocus.current = event.currentTarget;
                 setConfirmation({ kind: 'enable', entry: item, source });
               }
-            }}><span /></Button>}
+            }} />}
           {source?.reason?.retryable && <Button variant="secondary" disabled={busy}
             onClick={() => void run(async signal => applySnapshot(await native.extensions.retry(item.id), signal))}>重试音源</Button>}
           {source?.enabled && source.authHost && <Button variant="secondary" disabled={busy}

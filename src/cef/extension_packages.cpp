@@ -14,9 +14,9 @@ namespace {
 namespace fs=std::filesystem;
 using Json=nlohmann::json;
 fs::path root,app;
-std::mutex packageMutex, wallpaperPackageMutex;
+std::mutex packageMutex, wallpaperPackageMutex, musicSourcesMutex;
 bool needsCleanup=true;
-Json musicSources;
+Json musicSources, cachedMusicSources;
 constexpr size_t localPackageOutputLimit=4*1024*1024;
 Json publisherRequest(Json data) {
     data["trustedPublishers"]=Json::array();
@@ -65,13 +65,39 @@ Json run(const Json& request,const fs::path& storage=root,ULONGLONG timeoutMs=20
 void initExtensionPackages(const std::filesystem::path& profile,const std::filesystem::path& application) {
     root=profile/L"extension-packages";
     app=application;
+    {
+        std::lock_guard cacheLock(musicSourcesMutex);
+        cachedMusicSources=nullptr;
+    }
+    std::lock_guard lock(packageMutex);
+    musicSources=nullptr;
+    needsCleanup=true;
 }
 Json installedMusicSources(bool refresh) {
+    // Non-refresh reads (such as toggling the built-in wallpaper) must not stall behind Python package commands.
+    if(!refresh) {
+        {
+            std::lock_guard cacheLock(musicSourcesMutex);
+            if(!cachedMusicSources.is_null())return cachedMusicSources;
+        }
+        std::error_code ec;
+        if(!fs::exists(root/L"registry.json",ec) && !ec) {
+            std::lock_guard cacheLock(musicSourcesMutex);
+            if(cachedMusicSources.is_null())cachedMusicSources=Json::array();
+            return cachedMusicSources;
+        }
+    }
     std::lock_guard lock(packageMutex);
     if(musicSources.is_null() || refresh) {
         musicSources=nullptr;
+        {
+            std::lock_guard cacheLock(musicSourcesMutex);
+            cachedMusicSources=nullptr;
+        }
         if(!fs::exists(root/L"registry.json"))musicSources=Json::array();
         else musicSources=run(publisherRequest({{"operation","musicSources"}}),root,20000,{},localPackageOutputLimit);
+        std::lock_guard cacheLock(musicSourcesMutex);
+        cachedMusicSources=musicSources;
     }
     return musicSources;
 }
@@ -142,11 +168,19 @@ LibraryReply extensionPackageCommand(const std::string& command,const std::strin
         std::lock_guard lock(packageMutex);
         if(needsCleanup){run({{"operation","cleanup"}});needsCleanup=false;}
         data["operation"]=operation;
-        if(operation=="install" || operation=="rollback" || operation=="remove")musicSources=nullptr;
+        if(operation=="install" || operation=="rollback" || operation=="remove") {
+            musicSources=nullptr;
+            std::lock_guard cacheLock(musicSourcesMutex);
+            cachedMusicSources=nullptr;
+        }
         if(operation=="prepare")return {0,{},run(publisherRequest(std::move(data))).dump()};
         data["includeMusicSources"]=true;
         auto result=run(publisherRequest(std::move(data)),root,20000,{},localPackageOutputLimit);
         musicSources=std::move(result.at("musicSources"));
+        {
+            std::lock_guard cacheLock(musicSourcesMutex);
+            cachedMusicSources=musicSources;
+        }
         return {0,{},result.at("packages").dump()};
     }catch(const std::exception& error){
         static const std::map<std::string,std::string> messages{
