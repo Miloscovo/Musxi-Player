@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { Button } from './ui/button';
+import { Slider } from './ui/slider';
 import CoverImage from './CoverImage';
 import { sampleCoverColor } from '../composables/vinylColor';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
@@ -26,8 +27,8 @@ export default function LyricsSettings({ coverUrl = '' }: { coverUrl?: string })
     </div>
     <div className="appearance-level">
       <div className="appearance-setting-row"><label htmlFor="lyrics-font-size">歌词字体大小</label><output htmlFor="lyrics-font-size">{settings.fontSize}px</output></div>
-      <input id="lyrics-font-size" className="appearance-slider" type="range" min="16" max="32" step="1" value={settings.fontSize}
-        style={{ '--level': `${(settings.fontSize - 16) / 16 * 100}%` } as CSSProperties} aria-valuetext={`${settings.fontSize}像素`}
+      <Slider id="lyrics-font-size" className="appearance-slider" min={16} max={32} step={1} value={settings.fontSize}
+        aria-valuetext={`${settings.fontSize}像素`}
         onChange={e => setSettings({ ...settings, fontSize: Number(e.currentTarget.value) })}/>
     </div>
     {settings.colorMode === 'cover' && coverUrl && <div hidden aria-hidden="true" onLoadCapture={sampleCover}><CoverImage url={coverUrl}/></div>}

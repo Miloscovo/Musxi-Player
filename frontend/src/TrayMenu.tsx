@@ -2,23 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import { native } from './native/client';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './components/ui/context-menu';
 import { useDesktopLyrics } from './composables/useDesktopLyrics';
+import { useKeyboardNavigationMode } from './composables/useKeyboardNavigationMode';
+import { formatUserError } from './lib/formatUserError';
+import { subscribeCrossWindowAppearance } from './stores/appearanceStore';
 
 export default function TrayMenu() {
   const trigger = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const desktop = useDesktopLyrics();
+  useKeyboardNavigationMode();
   useEffect(() => {
-    const saved = localStorage.getItem('musxi-theme');
-    document.documentElement.dataset.theme = saved === 'dark' || saved === 'glass' ? 'dark' : 'light';
-    document.documentElement.style.setProperty('--background-opacity', '1');
+    const stopAppearance = subscribeCrossWindowAppearance(document, 'tray');
     document.body.classList.add('tray-menu-page');
     trigger.current?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 0, clientY: 0 }));
-    return () => document.body.classList.remove('tray-menu-page');
+    return () => {
+      stopAppearance();
+      document.body.classList.remove('tray-menu-page');
+    };
   }, []);
   async function act(event: Event, action: () => Promise<unknown>) {
     event.preventDefault();
     try { await action(); await native.window.dismissTrayMenu(); }
-    catch (e) { setError(e instanceof Error ? e.message : '托盘操作失败'); }
+    catch (e) { setError(formatUserError(e, '托盘操作失败')); }
   }
   return <ContextMenu onOpenChange={open => { if (!open) void native.window.dismissTrayMenu().catch(() => {}); }}>
     <ContextMenuTrigger asChild><div ref={trigger} className="tray-menu-trigger" /></ContextMenuTrigger>

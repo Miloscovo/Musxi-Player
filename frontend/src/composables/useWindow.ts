@@ -1,53 +1,93 @@
-import { useCallback, useLayoutEffect, useReducer, useState } from 'react';
-import { native } from '../native/client';
-import type { WindowState } from '../native/window';
-import { resolveTheme, type Appearance } from './appearance.ts';
-import { readVisualSettings, reduceVisual, writeVisualSettings } from './appearancePreview';
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import type { Appearance } from './appearance.ts';
+import type { VisualAction } from './appearancePreview.ts';
+import { applyAppearanceToDocument, createAppearanceStore } from '../stores/appearanceStore.ts';
+import { createWindowShellService } from '../stores/windowShellService.ts';
+
 export function useWindow() {
-  const [state, setState] = useState<WindowState>({ enabled: false, maximized: false });
-  const [error, setError] = useState('');
-  const [visual, dispatch] = useReducer(reduceVisual, undefined, () => ({ saved:readVisualSettings(localStorage), preview:null }));
-  const { appearance, transparency, wallpaperEnabled, playerTransparent, liquidGlass } = visual.preview ?? visual.saved;
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const theme = resolveTheme(appearance, systemDark);
-  const invoke = useCallback(async (action: () => Promise<WindowState>) => {
-    try { setState(await action()); setError(''); return true; }
-    catch (e) { setError(e instanceof Error ? e.message : '窗口操作失败'); return false; }
-  }, []);
-  const refresh = useCallback(() => invoke(native.window.getState), [invoke]);
+  const appearanceStoreRef = useRef<ReturnType<typeof createAppearanceStore> | null>(null);
+  if (!appearanceStoreRef.current) {
+    appearanceStoreRef.current = createAppearanceStore(
+      localStorage,
+      window.matchMedia('(prefers-color-scheme: dark)').matches,
+    );
+  }
+  const shellRef = useRef<ReturnType<typeof createWindowShellService> | null>(null);
+  if (!shellRef.current) {
+    shellRef.current = createWindowShellService();
+  }
+
+  const appearanceStore = appearanceStoreRef.current;
+  const shell = shellRef.current;
+
+  const appearanceState = useSyncExternalStore(appearanceStore.subscribe, appearanceStore.getState);
+  const shellState = useSyncExternalStore(shell.subscribe, shell.getState);
+
+  const { appearance, transparency, wallpaperEnabled, playerTransparent, liquidGlass } = appearanceState.active;
+  const theme = appearanceState.resolvedTheme;
+
+  const dispatchVisual = useCallback((action: VisualAction) => {
+    if (!appearanceStore.dispatch(action)) {
+      shell.setError('无法保存外观设置，请检查存储空间');
+    }
+  }, [appearanceStore, shell]);
+
   useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const changed = () => setSystemDark(media.matches);
+    const changed = () => {
+      if (!appearanceStore.setSystemDark(media.matches)) {
+        shell.setError('无法保存外观设置，请检查存储空间');
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && !event.key.startsWith('musxi-')) return;
+      appearanceStore.syncFromStorage();
+    };
     changed();
     media.addEventListener('change', changed);
-    return () => media.removeEventListener('change', changed);
-  }, []);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      media.removeEventListener('change', changed);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [appearanceStore, shell]);
+
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    void invoke(() => native.window.setTheme(theme));
-  }, [theme, invoke]);
+    applyAppearanceToDocument(
+      document,
+      { theme, tone: appearance.tone, transparency, playerTransparent },
+      'main',
+    );
+  }, [theme, appearance.tone, transparency, playerTransparent]);
+
   useLayoutEffect(() => {
-    document.documentElement.dataset.tone = appearance.tone;
-  }, [appearance]);
-  useLayoutEffect(() => {
-    if (!visual.preview) try { writeVisualSettings(localStorage,visual.saved,systemDark); }
-    catch { setError('无法保存外观设置，请检查存储空间'); }
-  }, [visual,systemDark]);
-  useLayoutEffect(() => {
-    const glass = theme === 'glass' || theme === 'glass-light';
-    document.documentElement.style.setProperty('--background-opacity', String(glass ? 1 - transparency / 100 : 1));
-    document.documentElement.style.setProperty('--player-background-opacity',String(playerTransparent && glass ? 1-transparency/100 : 1));
-  }, [theme, transparency,playerTransparent]);
-  return { state, error, refresh, theme, appearance, setAppearance: (value:Appearance) => dispatch({ type:'appearance',value }),
-    transparency, setTransparency: (value:number) => dispatch({ type:'transparency',value }),
-    wallpaperEnabled, playerTransparent, liquidGlass, preview:!!visual.preview,
-    setLiquidGlass:(value:boolean) => dispatch({ type:'glass',value }),
-    setWallpaperEnabled:(value:boolean) => dispatch({ type:'wallpaper',value }),
-    setPlayerTransparent:(value:boolean) => dispatch({ type:'player',value }),
-    beginPreview:() => dispatch({ type:'begin' }), cancelPreview:() => dispatch({ type:'cancel' }),
-    applyPreview:() => dispatch({ type:'apply' }), resetWallpaper:() => dispatch({ type:'resetWallpaper' }),
-    minimize: () => invoke(native.window.minimize), maximize: () => invoke(native.window.maximize),
-    minimizeToTray: () => invoke(native.window.minimizeToTray),
-    setCompact: (compact: boolean, height: number) => invoke(() => native.window.setCompact(compact, height)),
-    close: () => invoke(native.window.close) };
+    void shell.syncTheme(theme);
+  }, [theme, shell]);
+
+  return {
+    state: shellState.state,
+    error: shellState.error,
+    refresh: shell.refresh,
+    theme,
+    appearance,
+    setAppearance: (value: Appearance) => dispatchVisual({ type: 'appearance', value }),
+    transparency,
+    setTransparency: (value: number) => dispatchVisual({ type: 'transparency', value }),
+    wallpaperEnabled,
+    playerTransparent,
+    liquidGlass,
+    preview: !!appearanceState.preview,
+    setLiquidGlass: (value: boolean) => dispatchVisual({ type: 'glass', value }),
+    setWallpaperEnabled: (value: boolean) => dispatchVisual({ type: 'wallpaper', value }),
+    setPlayerTransparent: (value: boolean) => dispatchVisual({ type: 'player', value }),
+    beginPreview: () => dispatchVisual({ type: 'begin' }),
+    cancelPreview: () => dispatchVisual({ type: 'cancel' }),
+    applyPreview: () => dispatchVisual({ type: 'apply' }),
+    resetWallpaper: () => dispatchVisual({ type: 'resetWallpaper' }),
+    minimize: shell.minimize,
+    maximize: shell.maximize,
+    minimizeToTray: shell.minimizeToTray,
+    setCompact: shell.setCompact,
+    close: shell.close,
+  };
 }

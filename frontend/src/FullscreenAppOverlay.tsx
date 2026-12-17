@@ -6,8 +6,9 @@ import CoverImage from './components/CoverImage';
 import LiquidGlassSurface from './components/LiquidGlassSurface';
 import VinylCover from './components/VinylCover';
 import { Button } from './components/ui/button';
-import { resolveTheme } from './composables/appearance';
 import { readVisualSettings } from './composables/appearancePreview';
+import { useKeyboardNavigationMode } from './composables/useKeyboardNavigationMode';
+import { subscribeCrossWindowAppearance } from './stores/appearanceStore';
 import { fullscreenAppLyricsStyleKey, readFullscreenAppLyricsStyle, type FullscreenAppLyricsStyle } from './composables/fullscreenAppLyricsStyle';
 import { fullscreenAppTrackTransparencyKey, readFullscreenAppTrackTransparency } from './composables/fullscreenAppTrackTransparency';
 import { activeLyricLine, lyricScrollTransition } from './composables/lyrics';
@@ -31,13 +32,10 @@ function useOverlayAppearance(kind: 'lyrics' | 'track') {
   const [liquidGlass, setLiquidGlass] = useState(() => readVisualSettings(localStorage).liquidGlass);
   const [trackTransparency, setTrackTransparency] = useState(() => kind === 'track' ? readFullscreenAppTrackTransparency(localStorage) : 0);
   useEffect(() => {
-    const system = matchMedia('(prefers-color-scheme: dark)');
+    const stopAppearance = subscribeCrossWindowAppearance(document, 'overlay', (_snapshot, settings) => {
+      setLiquidGlass(settings.liquidGlass);
+    });
     const sync = () => {
-      const { appearance, transparency, liquidGlass } = readVisualSettings(localStorage);
-      setLiquidGlass(liquidGlass);
-      document.documentElement.dataset.theme = resolveTheme(appearance, system.matches);
-      document.documentElement.dataset.tone = appearance.tone;
-      document.documentElement.style.setProperty('--background-opacity', String(appearance.transparent ? 1 - transparency / 100 : 1));
       setDisplay(readLyricsDisplay(localStorage)); setTranslation(readLyricsTranslation(localStorage));
       setStyle(readFullscreenAppLyricsStyle(localStorage));
       if (kind === 'track') setTrackTransparency(readFullscreenAppTrackTransparency(localStorage));
@@ -45,12 +43,11 @@ function useOverlayAppearance(kind: 'lyrics' | 'track') {
     sync(); window.addEventListener('storage', sync); window.addEventListener(lyricsDisplayKey, sync);
     window.addEventListener(fullscreenAppLyricsStyleKey, sync); window.addEventListener('musxi-lyrics-translation', sync);
     if (kind === 'track') window.addEventListener(fullscreenAppTrackTransparencyKey, sync);
-    system.addEventListener('change', sync);
     return () => {
+      stopAppearance();
       window.removeEventListener('storage', sync); window.removeEventListener(lyricsDisplayKey, sync);
       window.removeEventListener(fullscreenAppLyricsStyleKey, sync); window.removeEventListener('musxi-lyrics-translation', sync);
       window.removeEventListener(fullscreenAppTrackTransparencyKey, sync);
-      system.removeEventListener('change', sync);
     };
   }, [kind]);
   return { display, translation, style, trackTransparency, liquidGlass };
@@ -151,6 +148,7 @@ function OverlayTrack({ player, connected, active }: {
 }
 
 export default function FullscreenAppOverlay({ kind }: { kind: 'lyrics' | 'track' }) {
+  useKeyboardNavigationMode();
   const card = useRef<HTMLElement>(null);
   useEffect(() => new URLSearchParams(location.search).has('desktopSmoke') ? reportDesktopPage() : undefined, []);
   useLayoutEffect(() => {

@@ -1,6 +1,7 @@
-import type { CSSProperties } from 'react';
 import type { Appearance, AppearanceMode, AppearanceTone } from '../composables/appearance';
 import { Button } from './ui/button';
+import { Slider } from './ui/slider';
+import { Switch } from './ui/switch';
 import WallpaperSettings from './WallpaperSettings';
 import type { WallpaperController } from '../composables/useWallpaper';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
@@ -68,25 +69,25 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
     <div className="appearance-transparency">
       <div className="appearance-setting-row">
         <div><h3 id="transparency-label">透明效果</h3><p id="transparency-description">让窗口背景呈现柔和的半透明效果</p></div>
-        <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={appearance.transparent}
+        <Switch className="appearance-switch" checked={appearance.transparent}
           disabled={wallpaper?.busy}
           aria-labelledby="transparency-label" aria-describedby="transparency-description"
-          onClick={() => onAppearance({ ...appearance, transparent: !appearance.transparent })}><span/></Button>
+          onCheckedChange={transparent => onAppearance({ ...appearance, transparent })}/>
       </div>
       <div className="appearance-level">
         <div className="appearance-setting-row"><label htmlFor="appearance-transparency">透明程度</label><output htmlFor="appearance-transparency">{transparency}%</output></div>
-        <input id="appearance-transparency" className="appearance-slider" type="range" min="0" max="100" step="1"
+        <Slider id="appearance-transparency" className="appearance-slider" min={0} max={100} step={1}
           disabled={!appearance.transparent || wallpaper?.busy}
-          value={transparency} aria-valuetext={`${transparency}%透明`} style={{ '--level': `${transparency}%` } as CSSProperties}
+          value={transparency} aria-valuetext={`${transparency}%透明`}
           onChange={event => onTransparency(Number(event.currentTarget.value))}/>
         <div className="appearance-slider-labels" aria-hidden="true"><span>不透明</span><span>更透明</span></div>
       </div>
     </div>
     <div className="appearance-wallpaper appearance-setting-row">
       <div><h3 id="liquid-glass-label">液态玻璃</h3><p id="liquid-glass-description">侧边栏和播放栏的底色全透明时仍保留模糊与折射；播放栏底色需开启播放栏透明。歌曲信息仅使用静态玻璃质感。</p></div>
-      <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={!!liquidGlass}
+      <Switch className="appearance-switch" checked={!!liquidGlass}
         disabled={wallpaper?.busy || !onLiquidGlass} aria-labelledby="liquid-glass-label" aria-describedby="liquid-glass-description"
-        onClick={() => onLiquidGlass?.(!liquidGlass)}><span/></Button>
+        onCheckedChange={next => onLiquidGlass?.(next)}/>
     </div>
     {wallpaper && <WallpaperSettings wallpaper={wallpaper} transparent={appearance.transparent} enabled={!!wallpaperEnabled} onEnabled={onWallpaperEnabled!}
       playerTransparent={!!playerTransparent} onPlayerTransparent={onPlayerTransparent!} dynamicEnabled={dynamicWallpaperEnabled}/>}

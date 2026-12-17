@@ -3,6 +3,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { platformNames, safeImage, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import type { useLibrary } from '../composables/useLibrary';
+import { formatUserError } from '../lib/formatUserError';
 import neteaseIcon from '../assets/platforms/netease.jpg';
 import qqIcon from '../assets/platforms/qq.jpg';
 import kugouIcon from '../assets/platforms/kugou.jpg';
@@ -60,12 +61,12 @@ export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=nul
         {pairing?.status==='starting' && <p>正在准备局域网配对二维码…</p>}
         {pairing?.status==='verifying' && <p>已收到手机确认，正在核对账号登录状态…</p>}
         {importing && <p>正在将验证通过的账号导入电脑…</p>}
-        {(pairing?.status==='expired' || pairing?.status==='failed') && <p role="alert">{pairing.error || '配对未完成，请刷新后重试'}</p>}
+        {(pairing?.status==='expired' || pairing?.status==='failed') && <p role="alert">{formatUserError(pairing.error, '配对未完成，请刷新后重试', 120)}</p>}
         {pairing?.status==='completed' && <p>手机端账号已验证并同步到电脑端</p>}
-        {Array.isArray(pairing?.results) && pairing.results.length>0 && <ul className="account-pair-results">{pairing.results.map(item=><li key={item.platform} data-ok={item.ok ? 'true' : 'false'}><span>{platformNames[item.platform]}</span><small>{item.ok ? `${item.user || '已登录'}` : item.error || '未通过验证'}</small></li>)}</ul>}
+        {Array.isArray(pairing?.results) && pairing.results.length>0 && <ul className="account-pair-results">{pairing.results.map(item=><li key={item.platform} data-ok={item.ok ? 'true' : 'false'}><span>{platformNames[item.platform]}</span><small>{item.ok ? `${item.user || '已登录'}` : formatUserError(item.error, '未通过验证', 120)}</small></li>)}</ul>}
         {pairing?.status==='waiting' && <p className="account-pair-hint">请确保手机与电脑连接在同一局域网，并在手机 Musxi 中核对上方 4 位数字。</p>}
       </div>
-      {lib.error && <p role="alert">{lib.error}</p>}
+      {lib.error && <p role="alert">{formatUserError(lib.error, '账号操作失败', 120)}</p>}
       <div className="account-dialog-actions">
         <Button variant="secondary" disabled={importing || lib.pending} onClick={backFromPairing}>{platform ? '改用官方扫码' : '返回平台列表'}</Button>
         {pairing?.status==='completed'
@@ -85,9 +86,9 @@ export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=nul
         </Button>
       </div>}
     </> : <>
-      <div className="account-qr-body">{connected ? <><strong>{account?.user || lib.state?.user || '已登录'}</strong><div className="account-user-avatar">{avatar && <img src={avatar} alt={`${platformNames[platform!]}用户头像`}/>}</div></> : <>{lib.state?.qr && lib.state.loginPlatform===platform && <img className="qr" src={safeImage(lib.state.qr)} alt={`${platformNames[platform]}登录二维码`}/>}<p>{lib.state?.loginPlatform===platform ? lib.state.status : account?.error}</p></>}</div>
+      <div className="account-qr-body">{connected ? <><strong>{account?.user || lib.state?.user || '已登录'}</strong><div className="account-user-avatar">{avatar && <img src={avatar} alt={`${platformNames[platform!]}用户头像`}/>}</div></> : <>{lib.state?.qr && lib.state.loginPlatform===platform && <img className="qr" src={safeImage(lib.state.qr)} alt={`${platformNames[platform]}登录二维码`}/>}<p>{lib.state?.loginPlatform===platform ? lib.state.status : account?.error ? formatUserError(account.error, '账号状态异常', 120) : ''}</p></>}</div>
       {connected && <div className="account-membership" aria-live="polite"><span>{membership?.name || '会员状态暂不可用'}</span>{membership && membership.name!=='非会员' && membership.name!=='会员状态暂不可用' && <small>{membership.expiresAt ? `${new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(membership.expiresAt)} 到期` : '到期时间暂不可用'}</small>}</div>}
-      {lib.error && <p role="alert">{lib.error}</p>}
+      {lib.error && <p role="alert">{formatUserError(lib.error, '账号操作失败', 120)}</p>}
       <div className="account-dialog-actions"><Button variant="secondary" onClick={()=>{setPlatform(null);setPairingView(false);setConfirmLogout(false);}}>选择其他平台</Button>{connected ? <Button variant={confirmLogout ? 'destructive' : 'secondary'} disabled={busy} onClick={()=>{if(!confirmLogout)setConfirmLogout(true);else {void lib.logout(platform);setConfirmLogout(false);}}}>{confirmLogout ? '确认退出此平台' : '退出此平台'}</Button> : <div className="account-dialog-action-group">{pairing && <Button variant="secondary" disabled={lib.pending} onClick={()=>startLanPairing('single',platform)}>用手机 Musxi 扫码</Button>}<Button disabled={busy} onClick={()=>void lib.login(platform)}>刷新二维码</Button></div>}</div>
     </>}
   </DialogContent></Dialog>;

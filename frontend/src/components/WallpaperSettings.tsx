@@ -1,4 +1,7 @@
 import { Button } from './ui/button';
+import { StatusBanner } from './ui/status-banner';
+import { Switch } from './ui/switch';
+import { formatUserError } from '../lib/formatUserError';
 import type { WallpaperController } from '../composables/useWallpaper';
 
 export default function WallpaperSettings({ wallpaper,transparent,enabled,onEnabled,playerTransparent,onPlayerTransparent,dynamicEnabled }: {
@@ -11,8 +14,8 @@ export default function WallpaperSettings({ wallpaper,transparent,enabled,onEnab
       <fieldset className="wallpaper-static-controls" disabled={dynamicEnabled}>
       <div className="appearance-setting-row">
         <div><h3 id="wallpaper-label">自定义静态壁纸</h3><p id="wallpaper-description">使用本地图片作为播放器背景，开关同步控制透明效果</p></div>
-        <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={enabled} aria-labelledby="wallpaper-label" aria-describedby="wallpaper-description"
-          disabled={!wallpaper.loaded || wallpaper.busy} onClick={()=>onEnabled(!enabled)}><span/></Button>
+        <Switch className="appearance-switch" checked={enabled} aria-labelledby="wallpaper-label" aria-describedby="wallpaper-description"
+          disabled={!wallpaper.loaded || wallpaper.busy} onCheckedChange={onEnabled}/>
       </div>
       {!transparent && <p className="wallpaper-hint">预览时将临时开启透明效果</p>}
       <div className="wallpaper-manager">
@@ -23,14 +26,14 @@ export default function WallpaperSettings({ wallpaper,transparent,enabled,onEnab
           <Button variant="secondary" disabled={wallpaper.busy} onClick={()=>void wallpaper.reset()}>恢复默认</Button>
         </div>
       </div>
-      {wallpaper.error && <p className="playback-settings-error" role="alert">{wallpaper.error}</p>}
+      {wallpaper.error && <StatusBanner variant="danger" className="playback-settings-error" title={formatUserError(wallpaper.error, '壁纸操作失败', 96)}/>}
       </fieldset>
     </div>
     <div className="appearance-wallpaper appearance-setting-row">
       <div><h3 id="player-transparency-label">播放栏透明</h3><p id="player-transparency-description">让播放栏背景与播放器自然融合</p></div>
-      <Button variant="unstyled" className="appearance-switch" role="switch" aria-checked={playerTransparent} aria-labelledby="player-transparency-label" aria-describedby="player-transparency-description"
+      <Switch className="appearance-switch" checked={playerTransparent} aria-labelledby="player-transparency-label" aria-describedby="player-transparency-description"
         disabled={!transparent || wallpaper.busy}
-        onClick={()=>onPlayerTransparent(!playerTransparent)}><span/></Button>
+        onCheckedChange={onPlayerTransparent}/>
     </div>
   </>;
 }

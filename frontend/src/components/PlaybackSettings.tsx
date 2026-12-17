@@ -1,61 +1,101 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { native } from '../native/client';
 import type { DefaultAudioQuality, PlaybackSettings as Settings } from '../native/library';
+import { formatUserError } from '../lib/formatUserError';
 import { Button } from './ui/button';
+import { Select, type SelectOption } from './ui/select';
+import { StatusBanner } from './ui/status-banner';
+import { Switch } from './ui/switch';
+
+const DEFAULT_OUTPUT_DEVICE_VALUE = '__default__';
+
+const AUDIO_QUALITY_OPTIONS: readonly SelectOption[] = [
+  { value: 'best', label: '最高可用' },
+  { value: '128', label: '标准 · 128 kbps' },
+  { value: '320', label: '高品质 · 320 kbps' },
+  { value: 'flac', label: '无损 · FLAC' },
+];
 
 export default function PlaybackSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const mountedRef = useRef(true);
+  const inflightRef = useRef(false);
   useEffect(() => {
+    mountedRef.current = true;
     const controller = new AbortController();
-    native.library.getPlaybackSettings(controller.signal).then(setSettings).catch(e => {
-      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '读取播放设置失败');
+    native.library.getPlaybackSettings(controller.signal).then(next => {
+      if (!controller.signal.aborted && mountedRef.current) setSettings(next);
+    }).catch(e => {
+      if (!controller.signal.aborted && mountedRef.current) setError(formatUserError(e, '读取播放设置失败', 96));
     });
-    return () => controller.abort();
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
   }, []);
-  async function update(request: () => Promise<Settings>) {
-    setBusy(true);setError('');
-    try {setSettings(await request());}
-    catch(e) {setError(e instanceof Error ? e.message : '保存播放设置失败');}
-    finally {setBusy(false);}
+  async function update(request: () => Promise<Settings>, fallbackError = '保存播放设置失败') {
+    if (inflightRef.current) return;
+    inflightRef.current = true;
+    setBusy(true); setError('');
+    try {
+      const next = await request();
+      if (mountedRef.current) setSettings(next);
+    } catch (e) {
+      if (mountedRef.current) setError(formatUserError(e, fallbackError, 96));
+    } finally {
+      inflightRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   }
-  return <section className="settings-content" aria-label="播放设置" aria-busy={busy}>
-    {error && <p className="playback-settings-error" role="alert">{error}</p>}
+  const outputDeviceOptions: SelectOption[] = settings
+    ? [
+      { value: DEFAULT_OUTPUT_DEVICE_VALUE, label: '系统默认' },
+      ...(settings.outputDevice && !settings.devices.some(device => device.id === settings.outputDevice)
+        ? [{
+          value: settings.outputDevice,
+          label: settings.exclusiveMode ? '已保存的设备不可用' : '已保存的设备不可用（使用系统默认）',
+          disabled: true,
+        }]
+        : []),
+      ...settings.devices.map(device => ({ value: device.id, label: device.name })),
+    ]
+    : [];
+  return <section className="settings-content" aria-label="播放设置" aria-busy={busy || (!settings && !error)}>
+    {error && <StatusBanner variant="danger" className="playback-settings-error" title={error}
+      action={!settings ? <Button variant="secondary" disabled={busy} onClick={() => void update(() => native.library.getPlaybackSettings(), '读取播放设置失败')}>重试</Button> : undefined} />}
     {settings ? <>
       <div className="playback-setting">
-        <label htmlFor="default-audio-quality">默认音质</label>
-        <select id="default-audio-quality" value={settings.defaultQuality} disabled={busy}
-          onChange={e => { const defaultQuality = e.currentTarget.value as DefaultAudioQuality;
-            void update(() => native.library.setPlaybackSettings({ defaultQuality, outputDevice: settings.outputDevice })); }}>
-          <option value="best">最高可用</option><option value="128">标准 · 128 kbps</option><option value="320">高品质 · 320 kbps</option><option value="flac">无损 · FLAC</option>
-        </select>
+        <label id="default-audio-quality-label" htmlFor="default-audio-quality">默认音质</label>
+        <Select id="default-audio-quality" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="default-audio-quality-label" value={settings.defaultQuality} disabled={busy}
+          options={AUDIO_QUALITY_OPTIONS}
+          onValueChange={nextValue => {
+            const defaultQuality = nextValue as DefaultAudioQuality;
+            void update(() => native.library.setPlaybackSettings({ defaultQuality, outputDevice: settings.outputDevice }));
+          }} />
         <p>用于新播放的在线歌曲，不可用时降级；本地歌曲使用原始音质。</p>
       </div>
       <div className="playback-setting">
-        <label htmlFor="audio-output-device">音频输出设备</label>
-        <select id="audio-output-device" value={settings.outputDevice} disabled={busy}
-          onChange={e => { const outputDevice = e.currentTarget.value;
-            void update(() => native.library.setPlaybackSettings({ defaultQuality: settings.defaultQuality, outputDevice })); }}>
-          <option value="">系统默认</option>
-          {settings.outputDevice && !settings.devices.some(device => device.id === settings.outputDevice) &&
-            <option value={settings.outputDevice} disabled>{settings.exclusiveMode ? '已保存的设备不可用' : '已保存的设备不可用（使用系统默认）'}</option>}
-          {settings.devices.map(device => <option key={device.id} value={device.id}>{device.name}</option>)}
-        </select>
+        <label id="audio-output-device-label" htmlFor="audio-output-device">音频输出设备</label>
+        <Select id="audio-output-device" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="audio-output-device-label"
+          value={settings.outputDevice || DEFAULT_OUTPUT_DEVICE_VALUE} disabled={busy}
+          options={outputDeviceOptions}
+          onValueChange={nextValue => {
+            const outputDevice = nextValue === DEFAULT_OUTPUT_DEVICE_VALUE ? '' : nextValue;
+            void update(() => native.library.setPlaybackSettings({ defaultQuality: settings.defaultQuality, outputDevice }));
+          }} />
       </div>
       {settings.exclusiveMode !== undefined && <div className="playback-setting appearance-setting-row">
         <h3 id="exclusive-mode-label">WASAPI 独占模式</h3>
-        <Button type="button" variant="unstyled" className="appearance-switch" role="switch"
-          aria-checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
-          onClick={() => void update(() => native.library.setExclusiveMode(!settings.exclusiveMode))}><span/></Button>
+        <Switch className="appearance-switch" checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
+          onCheckedChange={next => void update(() => native.library.setExclusiveMode(next))} />
       </div>}
       {settings.replayGain !== undefined && <div className="playback-setting appearance-setting-row">
         <h3 id="replay-gain-label">响度均衡</h3>
-        <Button type="button" variant="unstyled" className="appearance-switch" role="switch"
-          aria-checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
-          onClick={() => void update(() => native.library.setReplayGain(!settings.replayGain))}><span/></Button>
+        <Switch className="appearance-switch" checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
+          onCheckedChange={next => void update(() => native.library.setReplayGain(next))} />
       </div>}
     </> : !error && <p className="playback-settings-loading">正在读取播放设置…</p>}
-    {!settings && error && <Button variant="secondary" disabled={busy} onClick={() => void update(() => native.library.getPlaybackSettings())}>重试</Button>}
   </section>;
 }

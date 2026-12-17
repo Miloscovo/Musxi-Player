@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import TrayMenu from './TrayMenu';
 import FullscreenAppOverlay from './FullscreenAppOverlay';
+import './styles/tokens.css';
 import './style.css';
 import './shadcn.css';
 import './liquid-glass.css';
