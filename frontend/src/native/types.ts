@@ -5,6 +5,8 @@ export interface PlayerState {
   readonly durationMs: number;
   readonly volumePercent: number;
   readonly trackId: string;
+  readonly sourceTrackId?: string;
+  readonly queueEntryId?: string;
   readonly phase?: 'empty' | 'loading' | 'buffering' | 'seeking' | 'playing' | 'paused' | 'ended' | 'failed';
   readonly error?: string;
   readonly pending?: boolean;
@@ -37,11 +39,15 @@ export function parsePlayerState(value: unknown): PlayerState {
   if ((s.phase !== undefined && (typeof s.phase !== 'string' || !['empty', 'loading', 'buffering', 'seeking', 'playing', 'paused', 'ended', 'failed'].includes(s.phase))) ||
       (s.error !== undefined && typeof s.error !== 'string') ||
       (s.pending !== undefined && typeof s.pending !== 'boolean') ||
-      (s.requestedPlaying !== undefined && typeof s.requestedPlaying !== 'boolean'))
+      (s.requestedPlaying !== undefined && typeof s.requestedPlaying !== 'boolean') ||
+      (s.sourceTrackId !== undefined && typeof s.sourceTrackId !== 'string') ||
+      (s.queueEntryId !== undefined && typeof s.queueEntryId !== 'string'))
     throw new NativeError(502, 'Invalid native operation state');
   return Object.freeze({ opened: s.opened, playing: s.playing,
     positionMs: s.positionMs as number, durationMs: s.durationMs as number,
     volumePercent: s.volumePercent, trackId: s.trackId,
+    ...(s.sourceTrackId !== undefined ? { sourceTrackId: s.sourceTrackId as string } : {}),
+    ...(s.queueEntryId !== undefined ? { queueEntryId: s.queueEntryId as string } : {}),
     ...(s.phase !== undefined ? { phase: s.phase as PlayerState['phase'] } : {}),
     ...(s.error !== undefined ? { error: s.error as string } : {}),
     ...(s.pending !== undefined ? { pending: s.pending as boolean } : {}),

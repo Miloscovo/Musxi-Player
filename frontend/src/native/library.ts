@@ -24,7 +24,7 @@ function isMusicPlatform(value: unknown): value is MusicPlatform {
 export function musicPlatformName(platform: MusicPlatform, label?: string) {
   return isExternalMusicPlatform(platform) ? label || '外置音源' : platformNames[platform];
 }
-export interface Track { platform?: MusicPlatform | ''; platformLabel?: string; platforms?:MusicPlatform[]; favorite?:boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
+export interface Track { readonly entryId?: string; platform?: MusicPlatform | ''; platformLabel?: string; platforms?:MusicPlatform[]; favorite?:boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
 export type PlaybackOrder = 'sequential' | 'random' | 'repeat-one';
 export const audioQualities = ['128','320','flac','netease:hires','netease:jyeffect','kugou:high'] as const;
 export type AudioQuality = typeof audioQualities[number];
@@ -82,6 +82,8 @@ export function trackPageLength(count: number, page: number) {
 }
 export interface QueueSnapshot { version: string; count: number; currentIndex: number }
 export interface LibraryState {
+  readonly pageSize?: number;
+  readonly queueSelection?: { readonly id: string; readonly index: number } | null;
   queueSnapshot?: QueueSnapshot;
   trackSnapshot?: TrackSnapshot;
   playlistsRefreshing?: boolean;
@@ -99,7 +101,7 @@ export interface LibraryState {
   playbackOrder?: PlaybackOrder;
   qualities?: { id: string; current: string; options: { id: AudioQuality; name: string }[] };
   search: Track[]; keywords: string; searchPage: number; searchMore: boolean; searchTotal: number;
-  now: { name: string; artist: string; cover: string; platform?: MusicPlatform | 'local' | ''; platformLabel?: string; platforms?: MusicPlatform[]; liked?: boolean; canFavorite?: boolean };
+  now: { name: string; artist: string; cover: string; sourceTrackId?: string; platform?: MusicPlatform | 'local' | ''; platformLabel?: string; platforms?: MusicPlatform[]; liked?: boolean; canFavorite?: boolean };
   menu: { id: string; liked: boolean; canFavorite: boolean; playlists: Track[]; providers?: { platform: BuiltinMusicPlatform; liked: boolean; canFavorite: boolean; playlists: Track[] }[] };
   operation: { id: string; status: 'idle' | 'pending' | 'completed' | 'failed' | 'cancelled'; kind: string; error: string };
 }
@@ -166,6 +168,8 @@ function validateRows(value: unknown): asserts value is Track[] {
   if (!Array.isArray(value)) throw new NativeError(502, 'Invalid library rows');
   for (const row of value) {
     const r = object(row); fields(r, ['id', 'name', 'artist', 'cover'], 'string');
+    if (r.entryId !== undefined && (typeof r.entryId !== 'string' || !r.entryId))
+      throw new NativeError(502, 'Invalid library field: entryId');
     if (r.album !== undefined) fields(r, ['album'], 'string');
     if (r.favorite !== undefined) fields(r, ['favorite'], 'boolean');
     const id = r.id as string;
@@ -217,6 +221,13 @@ export function parseLibraryState(value: unknown): LibraryState {
   }
   if(v.recent !== undefined) {validateRows(v.recent);if((v.recent as unknown[]).length>500)throw new NativeError(502,'Invalid recent history');}
   if(v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
+  if (v.pageSize !== undefined && (typeof v.pageSize !== 'number' || !Number.isSafeInteger(v.pageSize) || v.pageSize < 10 || v.pageSize > 500))
+    throw new NativeError(502, 'Invalid page size');
+  if (v.queueSelection !== undefined && v.queueSelection !== null) {
+    const sel = object(v.queueSelection);
+    if (typeof sel.id !== 'string' || !sel.id || typeof sel.index !== 'number' || !Number.isSafeInteger(sel.index) || sel.index < 0)
+      throw new NativeError(502, 'Invalid queue selection');
+  }
   if(v.playbackOrder !== undefined && !['sequential', 'random', 'repeat-one'].includes(v.playbackOrder as string)) throw new NativeError(502, 'Invalid playback order');
   if(v.qualities !== undefined) {
     const quality=object(v.qualities);fields(quality,['id','current'],'string');
@@ -256,6 +267,7 @@ export function parseLibraryState(value: unknown): LibraryState {
     }
   }
   const now = object(v.now); fields(now, ['name', 'artist', 'cover'], 'string');
+  if (now.sourceTrackId !== undefined) fields(now, ['sourceTrackId'], 'string');
   validateMusicPlatforms(now, isExternalMusicPlatform(now.platform) ? now.platform : undefined, true);
   if(now.liked !== undefined) fields(now, ['liked'], 'boolean');
   if(now.canFavorite !== undefined) fields(now, ['canFavorite'], 'boolean');

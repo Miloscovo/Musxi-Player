@@ -13,13 +13,16 @@ import { createWallpaperClient } from './wallpaper.ts';
 import { createFullscreenAppOverlayClient } from './fullscreenAppOverlay.ts';
 import { createDynamicWallpaperClient } from './dynamicWallpaper.ts';
 import { createExtensionsClient } from './extensions.ts';
+import { createCapabilityNegotiator } from './capabilities.ts';
 
 export function createNativeClient(host: CefTransport) {
   if (isDemoMode(host)) host = createDemoTransport();
+  const capabilities = createCapabilityNegotiator(host);
   async function command<K extends keyof NativeCommands>(name: K, params: NativeCommands[K]['params'], options?: RequestOptions) {
     return parsePlayerState(await request(host, name, params, options));
   }
   return Object.freeze({
+    getCapabilities: () => capabilities.get(),
     observeChanges: (domain: ChangeDomain, read: Parameters<typeof observeChanges>[2]) => observeChanges(host, domain, read),
     watchChanges: (domain: ChangeDomain, invalidate: (connected: boolean) => void) => watchChanges(host, domain, invalidate),
     extensions: createExtensionsClient(host), dynamicWallpaper:createDynamicWallpaperClient(host), fullscreenAppOverlay: createFullscreenAppOverlayClient(host), wallpaper:createWallpaperClient(host), shortcuts: createShortcutsClient(host), desktopLyrics: createDesktopLyricsClient(host), lyricsMatch: createLyricsMatchClient(host), window: createWindowClient(host), library: createLibraryClient(host), updates: createUpdatesClient(host), player: Object.freeze({

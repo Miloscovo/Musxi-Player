@@ -1,5 +1,5 @@
 import type { LibraryState, Track, TrackPage, TrackSnapshot } from '../native/library.ts';
-import { trackPageLength, trackPageSize } from '../native/library.ts';
+import { effectivePageSize } from '../stores/pagination.ts';
 
 type ReadPage = (page: number) => Promise<LibraryState | TrackPage | null>;
 
@@ -37,13 +37,14 @@ export class PlaylistPages {
 
   async update(value: LibraryState, page: number, read: ReadPage, batchDeadline = 0) {
     const attempt = ++this.attempt;
-    const last = Math.max(1, Math.min(page, Math.ceil(value.trackCount / trackPageSize)));
+    const pageSize = effectivePageSize(value);
+    const last = Math.max(1, Math.min(page, Math.ceil(value.trackCount / pageSize)));
     if (value.trackSnapshot) {
       const tracks = await this.versionedRows(value, value.trackSnapshot, page, last, read, attempt, batchDeadline);
       if (!tracks || attempt !== this.attempt) return null;
       const state = { ...value, tracks };
       this.pages.clear(); this.previous = state; this.dirty = false;
-      return { state, page: Math.max(1, Math.ceil(tracks.length / trackPageSize)) };
+      return { state, page: Math.max(1, Math.ceil(tracks.length / pageSize)) };
     }
     // Older hosts only expose operation and loading transitions.
     const same = this.previous?.playlistId === value.playlistId;
@@ -67,36 +68,37 @@ export class PlaylistPages {
   }
 
   private async versionedRows(value: LibraryState, version: TrackSnapshot, page: number, last: number, read: ReadPage, attempt: number, batchDeadline: number) {
+    const pageSize = effectivePageSize(value);
     const previous = this.previous;
     const before = previous?.trackSnapshot;
     let reusable = 0;
     if (previous && before && previous.playlistId === value.playlistId && before.session === version.session) {
       if (version.revision < before.revision) return null;
       if (version.revision === before.revision && previous.trackCount === value.trackCount) {
-        if (previous.tracks.length === Math.min(last * trackPageSize, value.trackCount)) return previous.tracks;
+        if (previous.tracks.length === Math.min(last * pageSize, value.trackCount)) return previous.tracks;
         reusable = previous.tracks.length;
       } else if (version.revision === before.revision + 1) {
         reusable = Math.min(previous.tracks.length, version.unchangedPrefix);
       }
     }
     // A partially filled page may have gained rows since the previous read.
-    const kept = Math.min(last, Math.floor(reusable / trackPageSize));
+    const kept = Math.min(last, Math.floor(reusable / pageSize));
     const added: Track[] = [];
     // Bound automatic filtering work. A slow bridge returns control after the current request.
     const limit = batchDeadline && kept === page - 1
-      ? Math.min(page + 7, Math.ceil(value.trackCount / trackPageSize)) : last;
+      ? Math.min(page + 7, Math.ceil(value.trackCount / pageSize)) : last;
     for (let index = kept + 1; index <= last; index++) {
       const result = index === page ? value : await read(index);
       if (attempt !== this.attempt || !result || result.playlistId !== value.playlistId
         || result.trackSnapshot?.session !== version.session || result.trackSnapshot.revision !== version.revision
         || ('page' in result && result.page !== index) || ('trackCount' in result && result.trackCount !== value.trackCount)
-        || result.tracks.length !== trackPageLength(value.trackCount, index)) return null;
+        || result.tracks.length !== Math.max(0, Math.min(pageSize, value.trackCount - (index - 1) * pageSize))) return null;
       added.push(...result.tracks);
       if (index === last && last < limit && performance.now() < batchDeadline) last++;
     }
-    const complete = previous && kept * trackPageSize === previous.tracks.length;
+    const complete = previous && kept * pageSize === previous.tracks.length;
     const rows = !previous || !kept ? added
-      : complete ? previous.tracks.concat(added) : previous.tracks.slice(0, kept * trackPageSize).concat(added);
+      : complete ? previous.tracks.concat(added) : previous.tracks.slice(0, kept * pageSize).concat(added);
     const parent = complete ? origins.get(previous.tracks)?.id : undefined;
     origins.set(rows, { id: Symbol(), parent });
     return rows;

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { native } from '../native/client.ts';
 import type { LibraryState } from '../native/library.ts';
+import { resolveTrackMetadata, type PlaybackIdentity } from '../native/adapter/identity.ts';
 
 type Metadata = Pick<LibraryState, 'now' | 'queueCurrentId'>;
 
 // Older v1 hosts may omit queueCurrentId. An explicit empty id means no track.
-export function matchingTrack(id: string, library: Metadata | null) {
-  if (!id || !library || (library.queueCurrentId !== undefined && library.queueCurrentId !== id)) return;
-  return library.now;
+export function matchingTrack(id: string | Pick<PlaybackIdentity, 'sourceTrackId'>, library: Metadata | null) {
+  const matched = resolveTrackMetadata(id, library);
+  return matched;
 }
 
 export function useTrackMetadata(id: string, active: boolean) {
