@@ -9,7 +9,7 @@ import type {
   PlaybackOrder,
 } from '../native/library.ts';
 import { PlaylistPages } from '../composables/playlistPages.ts';
-import { hasMoreTracks, isAbortError } from './pagination.ts';
+import { effectivePageSize, hasMoreTracks, isAbortError } from './pagination.ts';
 
 export type MutationScope =
   | 'account'
@@ -248,6 +248,7 @@ export function createLibraryStore(
           if (
             previous &&
             (value.playlistId !== previous.playlistId ||
+              effectivePageSize(value) !== effectivePageSize(previous) ||
               value.trackSnapshot?.session !== previous.trackSnapshot?.session)
           ) {
             tracks = new PlaylistPages();

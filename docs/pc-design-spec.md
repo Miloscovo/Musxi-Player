@@ -1,6 +1,6 @@
 # Musxi PC 前端设计与架构重构规范（v1）
 
-> **状态**：Phase 2（`2A`–`2F`）已实施并收尾（2026-12-17，对齐 `upstream/main` / `frontend` 0.7.1）。  
+> **状态**：Phase 2（`2A`–`2F`）已实施并收尾（2026-12-17，对齐 `upstream/main` / `frontend` 0.7.1）。
 > **关联**：[架构决策](architecture.md) · [液态玻璃](liquid-glass.md) · [UI 迁移记录](ui-migration.md) · [上游讨论 #42](https://github.com/Miloscovo/Musxi-Player/issues/42)
 
 本规范作为 Musxi Player PC 前端（`frontend/`）后续重构的统一评审与施工基线。所有样式 Token、组件原语、文案与反馈、键盘焦点及状态层改动均需先对照本文，保持 CEF `version: 1`、Classic IIFE `app.js` + `style.css`、严格本地 CSP 及 `@tanstack/react-virtual` 虚拟滚动约束。

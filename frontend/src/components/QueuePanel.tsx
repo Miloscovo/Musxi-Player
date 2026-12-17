@@ -44,7 +44,7 @@ export default function QueuePanel({ library }: { library: ReturnType<typeof use
   const page = count > 0 ? Math.min(pages, selection?.id === selectionKey ? selection.page : currentPage) : 1;
   const pageStart = snapshot ? Math.max(0, page - 1) * pageSize : 0;
   const version = snapshot?.version;
-  const key = version + '/' + page + '/' + retry;
+  const key = version + '/' + pageSize + '/' + page + '/' + retry;
   const loaded = result?.key === key ? result : undefined;
   const tracks = snapshot ? loaded?.tracks : library.state?.queue;
   const { getQueuePage, refresh } = library;
@@ -52,7 +52,7 @@ export default function QueuePanel({ library }: { library: ReturnType<typeof use
     if (!open || !version || count <= 0) return;
     const controller = new AbortController();
     const signal = controller.signal;
-    void getQueuePage({ version, count }, page, signal).then(rows => {
+    void getQueuePage({ version, count, pageSize }, page, signal).then(rows => {
       if (!signal.aborted) setResult({ key, tracks: rows });
     }).catch(async error => {
       if (signal.aborted) return;
@@ -60,7 +60,7 @@ export default function QueuePanel({ library }: { library: ReturnType<typeof use
       if (!signal.aborted) setResult({ key });
     });
     return () => controller.abort();
-  }, [open, version, count, page, key, getQueuePage, refresh]);
+  }, [open, version, count, page, pageSize, key, getQueuePage, refresh]);
   useEffect(() => {
     if (open) currentRow.current?.scrollIntoView({ block: 'nearest' });
   }, [open, selectionKey, loaded]);

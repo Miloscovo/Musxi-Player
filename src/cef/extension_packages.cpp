@@ -10,6 +10,9 @@
 #endif
 
 namespace musxi::cef_adapter {
+#ifdef MUSXI_MUSIC_SOURCE_TEST
+void probePackageRead(std::string_view operation);
+#endif
 namespace {
 namespace fs=std::filesystem;
 using Json=nlohmann::json;
@@ -173,6 +176,9 @@ LibraryReply extensionPackageCommand(const std::string& command,const std::strin
             std::lock_guard cacheLock(musicSourcesMutex);
             cachedMusicSources=nullptr;
         }
+#ifdef MUSXI_MUSIC_SOURCE_TEST
+        probePackageRead(operation);
+#endif
         if(operation=="prepare")return {0,{},run(publisherRequest(std::move(data))).dump()};
         data["includeMusicSources"]=true;
         auto result=run(publisherRequest(std::move(data)),root,20000,{},localPackageOutputLimit);

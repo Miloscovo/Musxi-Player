@@ -77,8 +77,8 @@ export interface TrackPage {
   tracks: Track[];
 }
 export const trackPageSize = 50;
-export function trackPageLength(count: number, page: number) {
-  return Math.max(0, Math.min(trackPageSize, count - (page - 1) * trackPageSize));
+export function trackPageLength(count: number, page: number, pageSize = trackPageSize) {
+  return Math.max(0, Math.min(pageSize, count - (page - 1) * pageSize));
 }
 export interface QueueSnapshot { version: string; count: number; currentIndex: number }
 export interface LibraryState {
@@ -212,17 +212,17 @@ export function parseLibraryState(value: unknown): LibraryState {
   for (const key of ['playlists', 'tracks', 'search']) validateRows(v[key]);
   if(v.localPlaylists !== undefined) validateRows(v.localPlaylists);
   if(v.queue !== undefined) validateRows(v.queue);
+  if (v.pageSize !== undefined && (typeof v.pageSize !== 'number' || !Number.isSafeInteger(v.pageSize) || v.pageSize < 10 || v.pageSize > 500))
+    throw new NativeError(502, 'Invalid page size');
   if (v.queueSnapshot !== undefined) {
     const { version, count, currentIndex } = object(v.queueSnapshot);
     if (typeof version !== 'string' || !version || typeof count !== 'number' || !Number.isSafeInteger(count) ||
-        count <= trackPageSize || typeof currentIndex !== 'number' || !Number.isSafeInteger(currentIndex) ||
+        count <= (v.pageSize ?? trackPageSize) || typeof currentIndex !== 'number' || !Number.isSafeInteger(currentIndex) ||
         currentIndex < -1 || currentIndex >= count || !Array.isArray(v.queue) || v.queue.length)
       throw new NativeError(502, 'Invalid queue snapshot');
   }
   if(v.recent !== undefined) {validateRows(v.recent);if((v.recent as unknown[]).length>500)throw new NativeError(502,'Invalid recent history');}
   if(v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
-  if (v.pageSize !== undefined && (typeof v.pageSize !== 'number' || !Number.isSafeInteger(v.pageSize) || v.pageSize < 10 || v.pageSize > 500))
-    throw new NativeError(502, 'Invalid page size');
   if (v.queueSelection !== undefined && v.queueSelection !== null) {
     const sel = object(v.queueSelection);
     if (typeof sel.id !== 'string' || !sel.id || typeof sel.index !== 'number' || !Number.isSafeInteger(sel.index) || sel.index < 0)
@@ -328,7 +328,7 @@ export function createLibraryClient(host: CefTransport) {
       return getState(page, signal);
     }
     const state = parseLibraryState(response);
-    if (state.trackSnapshot && state.tracks.length !== trackPageLength(state.trackCount, page))
+    if (state.trackSnapshot && state.tracks.length !== trackPageLength(state.trackCount, page, state.pageSize))
       throw new NativeError(502, 'Invalid track page length');
     return state;
   }
@@ -348,11 +348,11 @@ export function createLibraryClient(host: CefTransport) {
       return parsePlaybackSettings(await request(host, 'library.setExclusiveMode', { enabled }));
     },
     getState,
-    async getQueuePage(snapshot: Pick<QueueSnapshot, 'version' | 'count'>, page: number, signal?: AbortSignal) {
+    async getQueuePage(snapshot: Pick<QueueSnapshot, 'version' | 'count'> & Pick<LibraryState, 'pageSize'>, page: number, signal?: AbortSignal) {
       const { version, count } = snapshot;
       const result = object(await request(host, 'library.getQueuePage', { page, version }, { signal }));
       validateRows(result.queue);
-      if (result.page !== page || result.version !== version || result.queue.length !== trackPageLength(count, page))
+      if (result.page !== page || result.version !== version || result.queue.length !== trackPageLength(count, page, snapshot.pageSize))
         throw new NativeError(502, 'Invalid queue page');
       return result.queue;
     },
@@ -369,7 +369,7 @@ export function createLibraryClient(host: CefTransport) {
       const v = object(response);
       validateTrackSnapshot(v.trackSnapshot);
       validateRows(v.tracks);
-      const expected = trackPageLength(state.trackCount, page);
+      const expected = trackPageLength(state.trackCount, page, state.pageSize);
       if (v.page !== page || v.playlistId !== state.playlistId || v.trackSnapshot.session !== session
         || v.trackSnapshot.revision !== revision || v.tracks.length !== expected)
         throw new NativeError(502, 'Invalid track page');

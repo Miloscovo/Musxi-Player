@@ -345,6 +345,13 @@ test('hasMoreTracks and loadNextPage respect state.pageSize (e.g. 25) instead of
   assert.equal(loadedAgain, false);
   assert.deepEqual(mock.requestedPages, [1, 2]);
 
+  // A new page size invalidates both the previous page number and cached rows.
+  mock.setCurrentState(makeState({ pageSize: 10, trackCount: 30, tracks: rows.slice(0, 10) }));
+  await store.refresh();
+  assert.deepEqual(mock.requestedPages, [1, 2, 2, 1]);
+  assert.equal(store.getSnapshot().page, 1);
+  assert.deepEqual(store.getSnapshot().state?.tracks, rows.slice(0, 10));
+
   release();
   store.destroy();
 });

@@ -1060,7 +1060,18 @@ export async function verifyWebPage() {
     }, 'Audio quality options did not open');
     const listboxId = qualityControl.getAttribute('aria-controls');
     const listbox = listboxId ? document.getElementById(listboxId) : document.querySelector('[role="listbox"]');
-    (listbox ?? document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    // OSR can have a DOM active element without matching the :focus pseudo-class.
+    await waitFor(() => !!listbox?.contains(document.activeElement) &&
+      document.activeElement?.getAttribute('role') === 'option', 'Audio quality option did not receive focus');
+    const focused = document.activeElement as HTMLElement;
+    const other = Array.from(listbox!.querySelectorAll<HTMLElement>('[role="option"]:enabled'))
+      .find(option => option !== focused);
+    if (!other) throw new Error('No alternative audio quality option');
+    other.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    if (document.activeElement !== focused || focused.tabIndex !== 0 || other.tabIndex !== -1)
+      throw new Error('Hover changed the keyboard selection');
+    focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await waitFor(() => {
       const remainingListbox = listboxId ? document.getElementById(listboxId) : document.querySelector('[role="listbox"]');
       return qualityControl.getAttribute('aria-expanded') === 'false' && !remainingListbox;

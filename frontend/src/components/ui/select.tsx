@@ -289,9 +289,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(function Select(
                   data-slot="select-option"
                   data-state={isSelected ? 'checked' : 'unchecked'}
                   tabIndex={activeIndex === index ? 0 : -1}
-                  onMouseEnter={() => {
-                    if (!option.disabled) setActiveIndex(index);
-                  }}
+                  onFocus={() => setActiveIndex(index)}
                   onClick={() => commitSelection(option)}
                   className={cn(
                     'tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2 tw:rounded-[var(--radius-sm)] tw:border-0 tw:bg-transparent tw:px-2.5 tw:py-1.5 tw:text-left tw:text-sm tw:[font-family:inherit] tw:cursor-pointer tw:outline-none tw:transition-colors tw:duration-[var(--dur-fast,120ms)] tw:enabled:hover:bg-[var(--hover-surface)] tw:focus-visible:bg-[var(--hover-surface)] tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50 tw:disabled:cursor-not-allowed tw:disabled:opacity-50',

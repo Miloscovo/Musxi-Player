@@ -4,9 +4,28 @@
 #include "../src/cef/extension_broker.hpp"
 #include "../src/cef/extension_crypto.hpp"
 #include <fstream>
+#include <future>
 #include <iostream>
 
 namespace musxi::cef_adapter {
+namespace {
+std::future<nlohmann::json> pendingRead;
+}
+
+// Called with packageMutex held and any invalidation already applied.
+void probePackageRead(std::string_view operation) {
+    if(operation!="list" && operation!="remove")return;
+    std::promise<void> started;
+    auto ready=started.get_future();
+    pendingRead=std::async(std::launch::async,[signal=std::move(started)]() mutable {
+        signal.set_value();
+        return installedMusicSources();
+    });
+    ready.wait();
+    if(operation=="list" && pendingRead.wait_for(std::chrono::seconds(2))!=std::future_status::ready)
+        throw std::runtime_error("cached read blocked behind package listing");
+}
+
 LibraryReply accessWallpaperExtension(std::optional<bool>,ExtensionState& state){
     state={0,{{"source","official"}}};
     return {};
@@ -55,6 +74,8 @@ int wmain(int argc,wchar_t** argv){
         Json search={{"op","search"},{"id",id},{"keywords","tone"},{"page",1}};
         require(musicSourceRequest(search.dump()).code==503,"ran without consent");
         const auto approval=installedMusicSources().at(0).at("approval");
+        result(extensionPackageCommand("extensions.packages.list","{}",{}));
+        require(pendingRead.get().at(0).at("approval")==approval,"cached approval changed during list");
         const auto enabled=Json{{"id",id},{"enabled",true},{"approval",approval}};
         result(extensionsCommand("extensions.setEnabled",enabled.dump()));
         const auto digest=extension_crypto::sha256({reinterpret_cast<const unsigned char*>(id.data()),id.size()});
@@ -83,6 +104,7 @@ int wmain(int argc,wchar_t** argv){
         result(extensionsCommand("extensions.retry",Json{{"id",id}}.dump()));
         result(musicSourceRequest(search.dump()));
         result(extensionPackageCommand("extensions.packages.remove",Json{{"id",id},{"keepData",false}}.dump(),{}));
+        require(pendingRead.get().empty(),"concurrent reader retained a removed source");
         reconcileMusicSourceWorkers();
         eraseMusicSourceCredentials(id);
         require(fs::is_empty(profile/L"extension-credentials"/id),"retained credentials");

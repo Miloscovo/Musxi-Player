@@ -347,6 +347,30 @@ test('crossed revisions or sessions abort without committing partial pages', asy
   assert.deepEqual(switched?.state.tracks, rows);
 });
 
+test('native client validates playlist and queue pages with the advertised size', async () => {
+  const rows = pagedRows(30);
+  const initial = { ...pagedState(rows, 1, 3, 0), pageSize: 25, tracks: rows.slice(0, 25),
+    queue: [], queueSnapshot: { version: 'v1', count: 30, currentIndex: 26 } };
+  let response: unknown = initial;
+  const { library } = createNativeClient({ cefQuery(query) {
+    query.onSuccess(JSON.stringify({ version: 1, result: response }));
+    return 1;
+  }, cefQueryCancel() {} });
+  const state = await library.getState(1, undefined, true);
+  const queue = { ...initial.queueSnapshot, pageSize: state.pageSize };
+  const tail = rows.slice(25);
+  response = { playlistId: state.playlistId, trackSnapshot: state.trackSnapshot, page: 2, tracks: tail };
+  assert.deepEqual((await library.getTrackPage(state, 2))?.tracks, tail);
+  response = { version: 'v1', page: 2, queue: tail };
+  assert.deepEqual(await library.getQueuePage(queue, 2), tail);
+  response = { version: 'v1', page: 2, queue: [] };
+  await assert.rejects(library.getQueuePage(queue, 2), { code: 502 });
+  for (const invalid of [{ tracks: rows }, { pageSize: 0 }, { pageSize: 25.5 }, { pageSize: 50 }]) {
+    response = { ...initial, ...invalid };
+    await assert.rejects(library.getState(), { code: 502 });
+  }
+});
+
 test('lightweight page requests are opt-in, version-bound and only retry stale snapshots', async () => {
   const rows = pagedRows(51);
   const versioned = pagedState(rows, 1, 3, 0);
