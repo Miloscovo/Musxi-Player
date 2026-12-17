@@ -263,7 +263,11 @@ const deadline=setTimeout(()=>{console.error('CDP timed out');process.exit(1)},1
     else if(request.command==='player.getState')result={version:1,result:state};
     else if(request.command==='library.lyrics')result={version:1,result:lyrics};
     else if(request.command==='library.getState')return query({...options,onSuccess:text=>{
-     const reply=JSON.parse(text);reply.result.now.cover=cover;options.onSuccess(JSON.stringify(reply));
+     const reply=JSON.parse(text);
+     // The native test player is idle. Match the fixture player so its cover passes the metadata guard.
+     reply.result.queueCurrentId=state.trackId;
+     reply.result.now.cover=cover;
+     options.onSuccess(JSON.stringify(reply));
     }});
     else if(request.command==='library.image' && request.params.url===cover)result={version:1,result:image};
     else return query(options);

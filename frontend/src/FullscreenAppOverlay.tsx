@@ -88,7 +88,9 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
     const resize = new ResizeObserver(center); resize.observe(container, { box: 'border-box' });
     return () => { resize.disconnect(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
   }, [active, lines, synced, following, display.fontSize, display.alignment, translation, visible, mode]);
-  const status = !connected ? '正在连接播放器…' : !trackId ? '尚未播放歌曲' : failed ? '歌词暂不可用，正在重试…'
+  // Hiding the widget suspends the player subscription. Keep the current track's
+  // list mounted while reconnecting so manual browsing retains its scroll position.
+  const status = !connected && !lyrics ? '正在连接播放器…' : !trackId ? '尚未播放歌曲' : failed ? '歌词暂不可用，正在重试…'
     : !lyrics ? '正在获取歌词…' : !lines?.length ? '暂无歌词' : '';
   const manualScroll = () => {
     if (!editing) return;
