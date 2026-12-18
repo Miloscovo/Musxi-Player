@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -81,8 +83,28 @@ fun UpdateSheet(
     // Kept so the sheet slides out showing what it showed, instead of going blank first.
     val shown = tech.musxi.player.ui.components.rememberLastNonNull(release)
     val dismiss by rememberUpdatedState(onDismiss)
+    val latestActions by rememberUpdatedState(actions)
+    var autoInstallPending by remember(shown?.version) { mutableStateOf(false) }
     LaunchedEffect(visible, release == null) {
         if (visible && release == null) dismiss()
+    }
+    LaunchedEffect(visible) {
+        if (visible) latestActions.onRefreshNetwork() else autoInstallPending = false
+    }
+    LaunchedEffect(visible, shown?.version, shown?.download) {
+        val download = shown?.download ?: return@LaunchedEffect
+        when {
+            !visible -> autoInstallPending = false
+            download == DownloadUi.Ready && autoInstallPending -> {
+                autoInstallPending = false
+                latestActions.onInstall()
+            }
+            download is DownloadUi.Idle ||
+                download == DownloadUi.NeedsPermission ||
+                download == DownloadUi.Installing -> {
+                autoInstallPending = false
+            }
+        }
     }
     MusxiSheet(
         visible = visible && release != null,
@@ -90,12 +112,27 @@ fun UpdateSheet(
         initialDetent = SheetDetent.FULL,
         onDetentChange = { if (it == SheetDetent.MEDIUM) onDismiss() },
     ) {
-        if (shown != null) SheetBody(shown, actions)
+        if (shown != null) {
+            SheetBody(
+                release = shown,
+                actions = actions,
+                onStartDownload = { version ->
+                    autoInstallPending = true
+                    actions.onDownload(version)
+                },
+                onDismiss = onDismiss,
+            )
+        }
     }
 }
 
 @Composable
-private fun ColumnScope.SheetBody(release: ReleaseUi, actions: UpdateActions) {
+private fun ColumnScope.SheetBody(
+    release: ReleaseUi,
+    actions: UpdateActions,
+    onStartDownload: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 4.dp, bottom = 12.dp)) {
         Text(release.title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
@@ -117,7 +154,7 @@ private fun ColumnScope.SheetBody(release: ReleaseUi, actions: UpdateActions) {
             ReleaseNotes(release.notes)
         }
     }
-    StepArea(release, actions, divided = notesScroll.canScrollForward)
+    StepArea(release, actions, divided = notesScroll.canScrollForward, onStartDownload = onStartDownload, onDismiss = onDismiss)
 }
 
 /** Plain-text notes; headings in ink, items with a bullet hanging in the margin of their wrap. */
@@ -152,7 +189,13 @@ private fun ReleaseNotes(lines: List<NoteLine>) {
  * floating in the empty sheet.
  */
 @Composable
-private fun StepArea(release: ReleaseUi, actions: UpdateActions, divided: Boolean) {
+private fun StepArea(
+    release: ReleaseUi,
+    actions: UpdateActions,
+    divided: Boolean,
+    onStartDownload: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(Modifier.fillMaxWidth()) {
         RowDivider(Modifier.alpha(if (divided) 1f else 0f))
@@ -161,10 +204,10 @@ private fun StepArea(release: ReleaseUi, actions: UpdateActions, divided: Boolea
                 .padding(top = 16.dp, bottom = navBottom + 8.dp),
         ) {
             when (val download = release.download) {
-                is DownloadUi.Idle -> IdleStep(release, download, actions)
+                is DownloadUi.Idle -> IdleStep(release, download, actions, onStartDownload, onDismiss)
                 is DownloadUi.Downloading -> DownloadingStep(download, actions.onCancelDownload)
                 DownloadUi.Verifying -> BusyStep("正在校验…")
-                DownloadUi.Ready -> ReadyStep(actions.onInstall, actions.onCancelDownload)
+                DownloadUi.Ready -> ReadyStep(release.installCancelled, actions.onInstall, actions.onCancelDownload, onDismiss)
                 DownloadUi.NeedsPermission -> PermissionStep(actions)
                 DownloadUi.Installing -> BusyStep("正在打开系统安装…")
             }
@@ -173,7 +216,13 @@ private fun StepArea(release: ReleaseUi, actions: UpdateActions, divided: Boolea
 }
 
 @Composable
-private fun IdleStep(release: ReleaseUi, idle: DownloadUi.Idle, actions: UpdateActions) {
+private fun IdleStep(
+    release: ReleaseUi,
+    idle: DownloadUi.Idle,
+    actions: UpdateActions,
+    onStartDownload: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     // Asked after each tap, never on its own; dropped when the connection stops being metered.
     var confirming by remember(release.version, release.metered) { mutableStateOf(false) }
@@ -182,7 +231,7 @@ private fun IdleStep(release: ReleaseUi, idle: DownloadUi.Idle, actions: UpdateA
         StepNote(release.confirmText, cs.onSurface)
         InkButton("继续下载") {
             confirming = false
-            actions.onDownload(release.version)
+            onStartDownload(release.version)
         }
         QuietRow { QuietAction("取消") { confirming = false } }
     } else {
@@ -190,10 +239,11 @@ private fun IdleStep(release: ReleaseUi, idle: DownloadUi.Idle, actions: UpdateA
         idle.unavailableNote?.let { StepNote(it) }
         if (idle.canDownload) {
             InkButton(if (idle.failure != null) "重试" else "下载并安装") {
-                if (release.metered) confirming = true else actions.onDownload(release.version)
+                if (release.metered) confirming = true else onStartDownload(release.version)
             }
         }
         QuietRow {
+            QuietAction("稍后再说", onClick = onDismiss)
             if (release.ignored) QuietAction("取消忽略") { actions.onClearIgnore() }
             else QuietAction("忽略此版本") { actions.onIgnore(release.version) }
             release.releasePage?.let { page -> QuietAction("在 GitHub 查看") { actions.onOpenRelease(page) } }
@@ -240,12 +290,26 @@ private fun BusyStep(text: String) {
 }
 
 @Composable
-private fun ReadyStep(onInstall: () -> Unit, onDiscard: () -> Unit) {
-    StepNote("安装时应用会关闭，播放会停止")
-    InkButton("安装", onClick = onInstall)
-    // A way out for someone who downloaded and changed their mind: the contract lets cancel drop a
-    // finished file, so it does not sit in storage until the next start.
-    QuietRow { QuietAction("删除安装包", onClick = onDiscard) }
+private fun ReadyStep(
+    installCancelled: Boolean,
+    onInstall: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (installCancelled) {
+        StepNote("安装包已校验保留，可随时继续安装")
+        InkButton("继续安装", onClick = onInstall)
+        QuietRow {
+            QuietAction("稍后再说", onClick = onDismiss)
+            QuietAction("删除安装包", onClick = onDiscard)
+        }
+    } else {
+        StepNote("安装时应用会关闭，播放会停止")
+        InkButton("安装", onClick = onInstall)
+        // A way out for someone who downloaded and changed their mind: the contract lets cancel drop a
+        // finished file, so it does not sit in storage until the next start.
+        QuietRow { QuietAction("删除安装包", onClick = onDiscard) }
+    }
 }
 
 /**
@@ -290,12 +354,13 @@ private fun InkButton(text: String, onClick: () -> Unit) {
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuietRow(content: @Composable RowScope.() -> Unit) {
-    Row(
+private fun QuietRow(content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(
         Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.Center,
         content = content,
     )
 }

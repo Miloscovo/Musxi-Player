@@ -1,8 +1,13 @@
 package tech.musxi.player.ui.player
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,12 +32,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tech.musxi.player.ui.components.Cover
@@ -74,6 +83,7 @@ fun SourcePanel(
     onCancel: () -> Unit = {},
     onSkip: () -> Unit = {},
     onRetry: () -> Unit = {},
+    onInspectCandidate: ((Int) -> Unit)? = null,
 ) {
     val shown = remember { ShownFace() }
     if (ui.phase != SourcePhase.HIDDEN) {
@@ -90,7 +100,7 @@ fun SourcePanel(
             onCancel()
         },
     ) {
-        SourceFaces(face, shown.byPhase, dark, onPick, onSkip, onRetry)
+        SourceFaces(face, shown.byPhase, dark, onPick, onSkip, onRetry, onInspectCandidate)
     }
 }
 
@@ -107,6 +117,7 @@ private fun ColumnScope.SourceFaces(
     onPick: (Int) -> Unit,
     onSkip: () -> Unit,
     onRetry: () -> Unit,
+    onInspectCandidate: ((Int) -> Unit)?,
 ) {
     Crossfade(
         targetState = face.phase,
@@ -116,7 +127,7 @@ private fun ColumnScope.SourceFaces(
         val ui = if (phase == face.phase) face else lastByPhase[phase] ?: face
         when (phase) {
             SourcePhase.SEARCHING -> SearchingBody(ui, dark)
-            SourcePhase.CHOOSING -> ChooseBody(ui, dark, onPick)
+            SourcePhase.CHOOSING -> ChooseBody(ui, dark, onPick, onInspectCandidate)
             SourcePhase.FAILED -> FailedBody(ui, dark, onSkip, onRetry)
             SourcePhase.HIDDEN -> Unit
         }
@@ -188,8 +199,19 @@ private fun SearchingBody(ui: SourcePanelUi, dark: Boolean) {
 }
 
 @Composable
-private fun ChooseBody(ui: SourcePanelUi, dark: Boolean, onPick: (Int) -> Unit) {
+private fun ChooseBody(
+    ui: SourcePanelUi,
+    dark: Boolean,
+    onPick: (Int) -> Unit,
+    onInspectCandidate: ((Int) -> Unit)?,
+) {
     val navBottom = navBottomPadding()
+    LaunchedEffect(ui.revision, ui.candidates.size, onInspectCandidate != null) {
+        val inspect = onInspectCandidate ?: return@LaunchedEffect
+        for (index in ui.candidates.indices) {
+            inspect(index)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         SheetHeader(ui)
         Spacer(Modifier.height(4.dp))
@@ -210,6 +232,7 @@ private fun ChooseBody(ui: SourcePanelUi, dark: Boolean, onPick: (Int) -> Unit) 
  * is not the same recording, and a live take is usually the one that runs longer. The length is
  * never displaced, it is the number the user needs to judge the recording.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CandidateRow(candidate: CandidateRowUi, dark: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -235,7 +258,19 @@ private fun CandidateRow(candidate: CandidateRowUi, dark: Boolean, onClick: () -
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            PlatformTag(candidate.platform, dark)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                PlatformTag(candidate.platform, dark)
+                candidate.qualityLabel?.let { label ->
+                    CandidateBadge(label, blocked = false, dark = dark)
+                }
+                candidate.playabilityLabel?.let { label ->
+                    CandidateBadge(label, blocked = candidate.inspectBlocked, dark = dark)
+                }
+            }
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
@@ -251,6 +286,22 @@ private fun CandidateRow(candidate: CandidateRowUi, dark: Boolean, onClick: () -
                 Text(note, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant.copy(alpha = 0.75f))
             }
         }
+    }
+}
+
+@Composable
+private fun CandidateBadge(label: String, blocked: Boolean, dark: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val bg = when {
+        blocked -> cs.error.copy(alpha = if (dark) 0.22f else 0.12f)
+        else -> cs.onSurface.copy(alpha = if (dark) 0.10f else 0.06f)
+    }
+    val fg = if (blocked) cs.error else cs.onSurfaceVariant
+    Box(
+        Modifier.clip(CircleShape).background(bg).padding(horizontal = 7.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = fg)
     }
 }
 

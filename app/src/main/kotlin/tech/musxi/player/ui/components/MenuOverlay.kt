@@ -51,13 +51,12 @@ import tech.musxi.player.ui.theme.Motion
 import kotlin.math.roundToInt
 
 /**
- * The shell's same-window menu layer (spec section 3): menus opened from the pages are drawn here,
- * in the glass host's overlay, so their card is real glass over the page they came from. A system
- * `Popup` is a window of its own and can only ever be solid.
- *
- * Provided by the shell to the pages only. The player, the sheets and anything else in the
- * overlay do not see it, so their menus stay `Popup`s with a solid card: what is behind them is not
- * recorded, and a blur that does not match what is on screen is worse than none.
+ * The shell's same-window glass menu layer (spec section 3 & 9):
+ * - Provided to pages via [GlassHost]'s overlay (`menuOverlay`) and to the player surface via
+ *   [GlassLayer]'s overlay (`playerMenuOverlay`), so L1 menus in both pages and player draw real
+ *   thin liquid glass over what is behind them without RenderNode cycles.
+ * - Sheets in `overPlayer` and nested L2 overlays intentionally see `null`, so their menus (such
+ *   as `QueueRowMenu`) render as crisp L2 solid `Popup` cards rather than blurring glass over glass.
  */
 val LocalMenuOverlay = staticCompositionLocalOf<MenuOverlayState?> { null }
 

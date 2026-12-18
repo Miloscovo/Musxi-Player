@@ -8,7 +8,9 @@ import tech.musxi.core.playback.FailureReason
 import tech.musxi.playback.PlaybackRepeatMode
 import tech.musxi.playback.PlaybackState
 import tech.musxi.playback.PlaybackSuppression
+import tech.musxi.player.ui.components.LocalCoverStyle
 import tech.musxi.player.ui.components.coverColors
+import tech.musxi.player.ui.components.localAcrylicHue
 import tech.musxi.player.ui.theme.displayName
 
 /** What the player is doing, reduced to the states that need to be said out loud. */
@@ -81,6 +83,8 @@ data class PlayerUi(
     val localRecovery: tech.musxi.core.localaudio.LocalAudioRecoveryAction? = null,
     /** Normal third line while [local]: the folder the queue came from, or "本地音频". */
     val localSourceLine: String? = null,
+    /** Translucent acrylic cover metadata for local audio without artwork. */
+    val localCover: LocalCoverStyle? = null,
 ) {
     /**
      * 0..1, clamped; the thumb and the filled part read this unless the shell hands the page a live
@@ -98,6 +102,8 @@ fun playerUiOf(
     swapSearching: Boolean = false,
     /** Name of the local folder the queue came from; ignored for platform songs. */
     localFolderName: String? = null,
+    /** Optional resolved format badge (e.g. "DSD64", "CUE · FLAC") for the local acrylic sleeve. */
+    localFormatBadge: String? = null,
 ): PlayerUi {
     val local = isLocalPlayback(state)
     val status = when {
@@ -112,6 +118,16 @@ fun playerUiOf(
     // and the recording that is really playing gets its own line.
     val actual = swappedRecordingOf(state)
     val original = state.original.takeIf { actual != null }
+    val localCover = if (local) {
+        localCoverStyleOf(
+            item = state.localAudio,
+            title = state.title,
+            folderName = localFolderName,
+            trackNumber = (state.queueIndex + 1).takeIf { state.queueSize > 0 },
+            trackTotal = state.queueSize.takeIf { it > 0 },
+            formatBadge = localFormatBadge ?: localFormatBadgeOf(state.localAudio),
+        )
+    } else null
     return PlayerUi(
         title = original?.title?.takeIf { it.isNotBlank() } ?: state.title,
         artist = original?.artists?.joinToString(" / ")?.takeIf { it.isNotBlank() } ?: state.artist,
@@ -142,6 +158,7 @@ fun playerUiOf(
         localError = state.localError.takeIf { local },
         localRecovery = state.localRecovery.takeIf { local },
         localSourceLine = if (local) localSourceLineOf(localFolderName) else null,
+        localCover = localCover,
     )
 }
 
@@ -318,6 +335,33 @@ private fun hslWithChroma(hue: Float, lightness: Float, chroma: Float): Color {
 }
 
 internal fun Color.chroma(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
+
+/** Same-hue backdrop and luminous accent for coverless local acrylic sleeves. */
+fun localAcrylicPalette(hue: Float, dark: Boolean): PlayerPalette = if (dark) {
+    PlayerPalette(
+        backdropTop = Color.hsl(hue, 0.22f, 0.11f),
+        backdropBottom = Color.hsl((hue + 26f) % 360f, 0.20f, 0.07f),
+        accent = Color.hsl(hue, 0.64f, 0.72f),
+        onAccent = Color.hsl(hue, 0.34f, 0.12f),
+    )
+} else {
+    PlayerPalette(
+        backdropTop = Color.hsl(hue, 0.36f, 0.955f),
+        backdropBottom = Color.hsl((hue + 24f) % 360f, 0.24f, 0.98f),
+        accent = Color.hsl(hue, 0.56f, 0.40f),
+        onAccent = Color.White,
+    )
+}
+
+/** Resolves the player palette, preferring folder-anchored hue for coverless local recordings. */
+fun playerPaletteFor(ui: PlayerUi, dark: Boolean, cover: Int? = null): PlayerPalette {
+    val localStyle = ui.localCover
+    return if (ui.local && cover == null && localStyle != null) {
+        localAcrylicPalette(localAcrylicHue(localStyle), dark)
+    } else {
+        playerPalette(ui.coverSeed, dark, cover)
+    }
+}
 
 /** Backdrop only, for callers that just need the gradient. */
 fun playerBackdrop(seed: String, dark: Boolean): Pair<Color, Color> {

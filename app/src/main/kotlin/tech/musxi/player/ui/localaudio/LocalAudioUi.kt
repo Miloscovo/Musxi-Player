@@ -11,7 +11,9 @@ import tech.musxi.core.localaudio.LocalAudioLibraryState
 import tech.musxi.core.localaudio.LocalAudioProgress
 import tech.musxi.core.localaudio.LocalAudioRecoveryAction
 import tech.musxi.core.localaudio.LocalImportMode
+import tech.musxi.player.ui.components.LocalCoverStyle
 import tech.musxi.player.ui.model.formatDuration
+import tech.musxi.player.ui.player.localCoverStyleOf
 
 /**
  * Plain mappings from the local library state to what the 本地音频 pages show. No Android types, so
@@ -84,6 +86,8 @@ data class LocalAudioRowUi(
     val artworkCustom: Boolean = false,
     /** False when unavailable or when the item is a CUE segment track sharing one source file. */
     val canExport: Boolean = false,
+    /** Folder-anchored acrylic thumbnail identity when the item has no image cover. */
+    val localCover: LocalCoverStyle? = null,
 )
 
 /** One folder on the list page. */
@@ -115,18 +119,48 @@ class LocalLibraryIndex(
     /** Member ids of each folder in its manual order. Positions may have gaps; only their order counts. */
     private val members: Map<String, List<String>> = state.members.groupBy { it.folderId }
         .mapValues { (_, list) -> list.sortedBy { it.position }.map { it.audioId }.filter { it in items } }
+    private val folderNames: Map<String, String> = state.folders.associate { it.id to it.name }
+    private val trackNumbers = members.mapValues { (_, ids) ->
+        ids.withIndex().associate { (index, id) -> id to index + 1 }
+    }
+    private val primaryFolderByAudio: Map<String, String> = buildMap {
+        for (folder in state.folders) {
+            val list = members[folder.id].orEmpty()
+            for (audioId in list) {
+                putIfAbsent(audioId, folder.id)
+            }
+        }
+    }
     private val filed: Set<String> = state.members.mapTo(HashSet()) { it.audioId }
     val folders: List<LocalAudioFolder> = state.folders
     val directories: List<LocalAudioDirectoryLink> = state.directories
     val totalItems: Int = state.items.size
     val unfiled: List<String> = state.items.filter { it.id !in filed }.map { it.id }
+    private val unfiledTrackNumbers = unfiled.withIndex().associate { (index, id) -> id to index + 1 }
 
     fun folder(id: String): LocalAudioFolder? = folders.firstOrNull { it.id == id }
     fun memberIds(folderId: String): List<String> = members[folderId].orEmpty()
     fun item(id: String): LocalAudioItem? = items[id]
     fun bookmarksOf(id: String): Int = bookmarks[id] ?: 0
 
-    fun row(id: String): LocalAudioRowUi? {
+    fun row(id: String): LocalAudioRowUi? = rowInFolder(id, primaryFolderByAudio[id])
+
+    fun rowInFolder(id: String, folderId: String?): LocalAudioRowUi? {
+        val numbers = if (folderId == null) unfiledTrackNumbers else trackNumbers[folderId].orEmpty()
+        return row(
+            id = id,
+            folderName = folderId?.let(folderNames::get),
+            trackNumber = numbers[id],
+            trackTotal = numbers.size.takeIf { id in numbers },
+        )
+    }
+
+    private fun row(
+        id: String,
+        folderName: String?,
+        trackNumber: Int? = null,
+        trackTotal: Int? = null,
+    ): LocalAudioRowUi? {
         val item = items[id] ?: return null
         val listen = listenStateOf(progress[id], item.metadata.durationMs)
         val unavailable = availabilityText(item.availability)
@@ -147,10 +181,11 @@ class LocalLibraryIndex(
             artworkKey = item.artworkKey.takeIf { item.artworkCustom || autoArtwork },
             artworkCustom = item.artworkCustom,
             canExport = canExportLocalItem(item, unavailable != null),
+            localCover = localCoverStyleOf(item, item.title, folderName, trackNumber, trackTotal),
         )
     }
 
-    fun rows(folderId: String): List<LocalAudioRowUi> = memberIds(folderId).mapNotNull(::row)
+    fun rows(folderId: String): List<LocalAudioRowUi> = memberIds(folderId).mapNotNull { rowInFolder(it, folderId) }
 
     fun folderUi(folder: LocalAudioFolder): LocalFolderUi {
         val ids = memberIds(folder.id)

@@ -71,8 +71,9 @@ fun localQueueUiOf(
     state: LocalAudioQueueState,
     editing: Boolean,
     cover: (LocalAudioItem) -> String? = { null },
+    folderName: String? = null,
 ): QueueUi = QueueUi(
-    items = state.items.map { item ->
+    items = state.items.mapIndexed { index, item ->
         QueueRowUi(
             key = LOCAL_MEDIA_PREFIX + item.id,
             title = item.title,
@@ -82,6 +83,7 @@ fun localQueueUiOf(
             unavailable = item.availability
                 .takeIf { it != LocalAudioAvailability.AVAILABLE }
                 ?.let(::localAvailabilityText),
+            localCover = localCoverStyleOf(item, item.title, folderName, index + 1, state.items.size),
         )
     },
     currentIndex = state.currentIndex,
@@ -93,9 +95,7 @@ fun localQueueUiOf(
 
 /**
  * The cover beside slot [index] of a local queue, [step] rows away. [index] is the player's own
- * position, the one the cover swipe is anchored to. The cover comes from [cover], as in the queue;
- * without one it is the placeholder seeded by the title, the seed the player's own cover uses. Under
- * shuffle the next recording is not the next row, so none is drawn, as for platform songs.
+ * position, the one the cover swipe is anchored to.
  */
 internal fun localNeighbourCover(
     state: LocalAudioQueueState,
@@ -103,9 +103,17 @@ internal fun localNeighbourCover(
     step: Int,
     shuffle: Boolean,
     cover: (LocalAudioItem) -> String? = { null },
+    folderName: String? = null,
+    includeLocalCover: Boolean = false,
 ): CoverRef? {
     if (shuffle || index < 0) return null
-    return state.items.getOrNull(index + step)?.let { CoverRef(it.title, cover(it)) }
+    val targetIndex = index + step
+    return state.items.getOrNull(targetIndex)?.let { item ->
+        val localCover = if (includeLocalCover) {
+            localCoverStyleOf(item, item.title, folderName, targetIndex + 1, state.items.size)
+        } else null
+        CoverRef(item.title, cover(item), localCover)
+    }
 }
 
 /**

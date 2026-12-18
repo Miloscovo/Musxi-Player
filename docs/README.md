@@ -1,10 +1,10 @@
 # Musxi Android 文档导航
 
-更新：2026-12-08。按“当前任务 → 能力状态 → 专门合同 → 当次证据”阅读。入口职责固定；日期记录中的当前状态、测试数和设备结果都属于当次范围。
+更新：2026-12-17。按“当前任务 → 能力状态 → 专门合同 → 当次证据”阅读。入口职责固定；日期记录中的当前状态、测试数和设备结果都属于当次范围。
 
 ## 先读这些
 
-[v0.3.2 发布说明](android-v0.3.2-release.md)汇总 v0.3.1 以来的完整变更、PJF110 同包验收、许可、正式签名与覆盖升级结果。[12-05 开发更新](android-development-update-20261205.md)保留当时的实现与验证记录。
+[12-17 开发更新](android-development-update-20261217.md)汇总 v0.3.2 以来的应用内更新通道、本地亚克力封面与批量管理、微件冷启及恢复时长修复与 PJF110 实机结果；[v0.3.2 发布说明](android-v0.3.2-release.md)与[12-05 开发更新](android-development-update-20261205.md)保留对应阶段记录。
 
 **前端（12-01 起）**：[前端优化路线图](frontend-roadmap-20261201.md)是前端任务的唯一计划和进度入口，按"底子 → 待接页面 → 手感和精致感 → 横屏分屏"推进；收官后的持续打磨（浅色统一、「我的」重构、G2 连续圆角与全局文案润色）见[12-05 前端打磨与接续计划](frontend-polish-plan-20261205.md)，后续五大新方向与梯队规划见[12-06 前端下一阶段方向规划](frontend-next-frontiers-20261206.md)。接手前端先读[前端接手指南](frontend-handoff-guide.md)；依据是[前端现状审查](frontend-audit-20261201.md)、[待接页面接口盘点](frontend-pending-pages-20261201.md)和[MeiloX 27d8267 借鉴](reference-meilox-20261201.md)（附[调研笔记](reference/meilox-27d8267-frontend-notes.md)）。后端配套见[12-01 需求单](backend-requests-20261201.md)（已交付）、[12-03 需求单](backend-requests-20261203.md)、[12-05 需求单](backend-requests-20261205.md)。
 
@@ -88,7 +88,7 @@
 | 换源与音质 | [保守匹配](frontend-backend-contract-b4.md)、[音质与输出](frontend-backend-contract-quality.md) |
 | 数据恢复、最近播放、歌词基础 | [P1](frontend-backend-contract-p1.md)、[早期 v2 增量](frontend-backend-contract-v2.md)；新能力以对应专门合同覆盖旧阶段备注 |
 | 设置、会员、缓存和实体歌曲 | [第四批合同](backend-batch4-contract.md) |
-| 应用内更新 | [更新状态与安装](android-app-updates.md) |
+| 应用内更新 | [更新状态与安装](android-app-updates.md)、[12-08 更新需求单](backend-requests-20261208.md) |
 
 ## 构建、发布与规则
 

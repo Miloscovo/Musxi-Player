@@ -3,6 +3,8 @@ package tech.musxi.player.ui.localaudio
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.net.Uri
+import android.os.Parcel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +26,7 @@ import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -134,5 +137,69 @@ class CoverCropSheetTest {
         compose.onNodeWithText("无法读取该图片，请重新选择").assertExists()
         compose.onNodeWithTag(CoverCropConfirmTag).performClick()
         assertTrue(confirmed.isEmpty())
+    }
+
+    @Test fun aLargeSelectionSurvivesHostRecreationThroughOneSavedToken() {
+        val ids = List(20_000) { "00000000-0000-4000-8000-%012d".format(it) }
+        val session = CoverCropSession()
+        var token = ""
+        val original = CoverCropHost(session).apply {
+            launchPicker = { token = session.startPick(it) }
+        }
+        original.pick(ids.first(), "专辑", ids, defaultApplyToFolder = true, wholeFolderId = "folder")
+        val parcel = Parcel.obtain()
+        val restoredToken = try {
+            parcel.writeString(token)
+            assertTrue(parcel.dataSize() < 128)
+            parcel.setDataPosition(0)
+            requireNotNull(parcel.readString())
+        } finally {
+            parcel.recycle()
+        }
+        assertNull(CoverCropSession().takePick(restoredToken))
+        val restored = CoverCropHost(session)
+        val target = requireNotNull(session.takePick(restoredToken))
+        restored.picked(target, Uri.parse("content://photos/cover"), 0)
+        val request = requireNotNull(restored.request)
+        assertEquals(ids, request.folderAudioIds)
+        assertEquals("folder", request.wholeFolderId)
+        request.applyToFolder = false
+        var repicked: PendingCoverPick? = null
+        CoverCropHost(session).apply { launchPicker = { repicked = it } }.repick()
+        assertEquals(false, repicked?.defaultApplyToFolder)
+        assertEquals(ids, repicked?.folderAudioIds)
+        assertNull(session.takePick(restoredToken))
+    }
+
+    @Test fun partialMultiSelectWordingAvoidsWholeFolderClaimAndRestoreRespectsSaving() {
+        val session = CoverCropSession()
+        val host = CoverCropHost(session)
+        var cleared = 0
+        host.clear = { cleared++ }
+        session.saving = true
+        host.restore("a1")
+        assertEquals(0, cleared)
+        session.saving = false
+        host.restore("a1")
+        assertEquals(1, cleared)
+
+        compose.setContent {
+            MusxiTheme {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    CoverCropContent(
+                        preview = picture(),
+                        saving = false,
+                        onDismiss = {},
+                        onConfirm = {},
+                        folderScopeLabel = "已选 3 条",
+                        wholeFolder = false,
+                        applyToFolder = true,
+                        onApplyToFolderChange = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("同时应用到所选音频（已选 3 条，不选则只改第 1 首）").assertExists()
     }
 }

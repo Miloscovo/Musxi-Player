@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import tech.musxi.core.update.*
@@ -26,7 +27,8 @@ class AppUpdateRepository internal constructor(
 ) {
     constructor(context: Context, currentVersion: String, releaseBuild: Boolean = false,
         beforeInstall: ((Result<Unit>) -> Unit) -> Unit = { it(Result.success(Unit)) }) :
-        this(context, currentVersion, releaseBuild, beforeInstall, UpdateHttpClient(), UpdateHttpClient(), System::currentTimeMillis)
+        this(context, currentVersion, releaseBuild, beforeInstall, UpdateHttpClient(),
+            UpdateHttpClient(connectTimeoutMs = 20_000, readTimeoutMs = 45_000), System::currentTimeMillis)
 
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences("release-check-v1", Context.MODE_PRIVATE)
@@ -49,8 +51,13 @@ class AppUpdateRepository internal constructor(
     private var readyFile: File? = null
     private var readyRelease: SelectedRelease? = null
     private var cancellation: AtomicBoolean? = null
-    private var downloadEpoch = 0L
-    private val callbacks = mutableListOf<(UpdateCheckResult) -> Unit>()
+    @Volatile private var downloadEpoch = 0L
+    private class InstallAttempt(val epoch: Long, val file: File, val release: SelectedRelease) {
+        val token = UUID.randomUUID().toString()
+        var awaitingResult = false
+    }
+    private var installAttempt: InstallAttempt? = null
+    private val callbacks = mutableListOf<Pair<Boolean?, (UpdateCheckResult) -> Unit>>()
     private val installer = UpdateInstaller(app, ::onInstallResult)
 
     init {
@@ -71,7 +78,8 @@ class AppUpdateRepository internal constructor(
         return UpdateState(current, development, preferences.getBoolean("auto-check", true),
             preferences.getLong("last-success", 0).takeIf { it > 0 },
             justUpdatedFrom = if (development) null else if (updated) previous else preferences.getString("just-updated-from", null),
-            meteredNetwork = isMetered(), installOutcome = null)
+            meteredNetwork = isMetered(), installOutcome = null,
+            includePrerelease = preferences.getBoolean("include-prerelease", false))
     }
 
     /** Application starts this once; development builds have no timer or startup request. */
@@ -79,17 +87,20 @@ class AppUpdateRepository internal constructor(
         if (!started && !development) {
             started = true
             main.postDelayed({ if (DailyUpdatePolicy.shouldCheck(true, state.value.autoCheck, state.value.lastSuccessAt, now()))
-                checkInternal(true, null) }, 5_000)
+                checkInternal() }, 5_000)
         }
     }
-    fun check() = onMain { checkInternal(true, null) }
-    /** Compatibility: the observable state also carries development/latest metadata. */
-    fun check(includePrerelease: Boolean = true, result: (UpdateCheckResult) -> Unit) =
-        onMain { checkInternal(includePrerelease, result) }
-    private fun checkInternal(includePrerelease: Boolean, callback: ((UpdateCheckResult) -> Unit)?) {
-        callback?.let(callbacks::add)
+    fun check() = onMain { checkInternal() }
+    /** An explicit legacy filter applies to that callback. The observable selection uses the persisted channel. */
+    fun check(result: (UpdateCheckResult) -> Unit) = checkWithCallback(null, result)
+    fun check(includePrerelease: Boolean, result: (UpdateCheckResult) -> Unit) = checkWithCallback(includePrerelease, result)
+    private fun checkWithCallback(includePrerelease: Boolean?, result: (UpdateCheckResult) -> Unit) = onMain {
+        callbacks.add(includePrerelease to result)
+        checkInternal()
+    }
+    private fun checkInternal() {
         if (checking) return
-        if (now() < nextCheckAt) { finishCheck(cached, lastCheckFailure, includePrerelease, false); return }
+        if (now() < nextCheckAt) { finishCheck(lastCheckFailure, false); return }
         checking = true
         mutable.value = state.value.copy(check = UpdateCheckState(UpdateCheckPhase.CHECKING), meteredNetwork = isMetered())
         worker.execute {
@@ -98,34 +109,61 @@ class AppUpdateRepository internal constructor(
                 checking = false
                 val failure = result.exceptionOrNull()
                 nextCheckAt = now() + if (failure is UpdateRateLimit) maxOf(30_000, failure.seconds * 1000) else 30_000
-                cached = result.getOrNull(); lastCheckFailure = failure?.let(::reason)
-                finishCheck(cached, lastCheckFailure, includePrerelease, failure == null)
+                result.onSuccess { cached = it }
+                lastCheckFailure = failure?.let(::reason)
+                finishCheck(lastCheckFailure, failure == null)
             }
         }
     }
-    private fun finishCheck(releases: List<SelectedRelease>?, failure: UpdateFailure?, includePrerelease: Boolean, fresh: Boolean) {
+    private fun finishCheck(failure: UpdateFailure?, fresh: Boolean) {
+        val releases = cached
         if (failure != null || releases == null) {
             mutable.value = state.value.copy(check = UpdateCheckState(UpdateCheckPhase.FAILED, failure ?: UpdateFailure.NETWORK,
                 nextCheckAt.takeIf { failure == UpdateFailure.RATE_LIMITED }))
         } else {
-            val latest = releases.filter { includePrerelease || !it.prerelease }.maxByOrNull { SemanticVersion.parse(it.tag)!! }
-            if (selected?.identity != latest?.identity && state.value.download.phase != UpdateDownloadPhase.NONE)
-                discardDownload(UpdateFailure.RELEASE_CHANGED)
-            selected = latest
             val success = if (fresh) now() else state.value.lastSuccessAt
             if (fresh) preferences.edit().putLong("last-success", success!!).apply()
-            mutable.value = state.value.copy(check = UpdateCheckState(UpdateCheckPhase.SUCCEEDED), latest = latest?.publicInfo(), lastSuccessAt = success)
+            val next = state.value.copy(check = UpdateCheckState(UpdateCheckPhase.SUCCEEDED), lastSuccessAt = success)
+            mutable.value = selectRelease(releases, next)
         }
-        val legacy = when {
-            failure == UpdateFailure.RATE_LIMITED -> UpdateCheckResult.RateLimited(nextCheckAt)
-            failure != null || releases == null -> UpdateCheckResult.Failed
-            development -> UpdateCheckResult.NoUpdate
-            state.value.latest?.let { it.newer && !it.ignored } == true -> state.value.latest!!.let {
-                UpdateCheckResult.UpdateAvailable(it.version, it.notes, it.releasePage)
+        val preference = state.value.includePrerelease
+        val pending = callbacks.toList()
+        callbacks.clear()
+        val deliveries = pending.map { (includePrerelease, callback) ->
+            val result = when {
+                failure == UpdateFailure.RATE_LIMITED -> UpdateCheckResult.RateLimited(nextCheckAt)
+                failure != null || releases == null -> UpdateCheckResult.Failed
+                development -> UpdateCheckResult.NoUpdate
+                else -> latestRelease(releases, includePrerelease ?: preference)?.publicInfo()
+                    ?.takeIf { it.newer && !it.ignored }?.let {
+                        UpdateCheckResult.UpdateAvailable(it.version, it.notes, it.releasePage)
+                    } ?: UpdateCheckResult.NoUpdate
             }
-            else -> UpdateCheckResult.NoUpdate
+            callback to result
         }
-        val pending = callbacks.toList(); callbacks.clear(); pending.forEach { it(legacy) }
+        deliveries.forEach { (callback, result) -> callback(result) }
+    }
+
+    fun setIncludePrerelease(enabled: Boolean) = onMain {
+        if (state.value.includePrerelease == enabled) return@onMain
+        preferences.edit().putBoolean("include-prerelease", enabled).apply()
+        val next = state.value.copy(includePrerelease = enabled)
+        mutable.value = cached?.let { selectRelease(it, next) } ?: next
+    }
+
+    private fun latestRelease(releases: List<SelectedRelease>, includePrerelease: Boolean): SelectedRelease? =
+        releases.asSequence().filter { includePrerelease || !it.prerelease }.maxByOrNull { SemanticVersion.parse(it.tag)!! }
+
+    private fun selectRelease(releases: List<SelectedRelease>, next: UpdateState): UpdateState {
+        val latest = latestRelease(releases, next.includePrerelease)
+        val changed = selected?.identity != latest?.identity
+        selected = latest
+        if (changed && next.download.phase != UpdateDownloadPhase.NONE) {
+            clearDownload()
+            return next.copy(latest = latest?.publicInfo(), download = next.download.copy(
+                phase = UpdateDownloadPhase.FAILED, reason = UpdateFailure.RELEASE_CHANGED), installOutcome = null)
+        }
+        return next.copy(latest = latest?.publicInfo())
     }
     fun setAutoCheck(enabled: Boolean) = onMain {
         preferences.edit().putBoolean("auto-check", enabled).apply(); mutable.value = state.value.copy(autoCheck = enabled)
@@ -145,10 +183,19 @@ class AppUpdateRepository internal constructor(
     /** UI obtains metered-network consent before this explicit command. */
     fun startDownload(version: String) = onMain {
         val release = selected
+        val downloadActive = cancellation != null || state.value.download.phase !in setOf(
+            UpdateDownloadPhase.NONE, UpdateDownloadPhase.FAILED,
+        )
         when {
             development -> return@onMain fail(UpdateFailure.DEVELOPMENT_BUILD)
-            release == null || (version != release.tag && version != release.version) -> return@onMain fail(UpdateFailure.RELEASE_CHANGED)
-            cancellation != null || state.value.download.phase == UpdateDownloadPhase.INSTALLING -> return@onMain
+            release == null || (version != release.tag && version != release.version) -> {
+                if (!downloadActive) fail(UpdateFailure.RELEASE_CHANGED)
+                return@onMain
+            }
+            state.value.download.phase == UpdateDownloadPhase.INSTALLING -> return@onMain
+            cancellation != null -> return@onMain
+            state.value.download.phase in setOf(UpdateDownloadPhase.READY, UpdateDownloadPhase.NEEDS_PERMISSION) &&
+                readyFile?.isFile == true && readyRelease?.identity == release.identity -> return@onMain
             !release.publicInfo().canDownload -> return@onMain fail(release.manifestFailure ?: UpdateFailure.DOWNLOAD_UNAVAILABLE)
         }
         discardDownload()
@@ -201,23 +248,43 @@ class AppUpdateRepository internal constructor(
             }
         }
     }
-    fun cancelDownload() = onMain { if (state.value.download.phase != UpdateDownloadPhase.INSTALLING) discardDownload(UpdateFailure.CANCELLED) }
+    fun cancelDownload() = onMain {
+        if (state.value.download.phase != UpdateDownloadPhase.INSTALLING || installAttempt == null)
+            discardDownload(UpdateFailure.CANCELLED)
+    }
     fun install() = onMain {
         if (development) return@onMain fail(UpdateFailure.DEVELOPMENT_BUILD)
+        if (installAttempt != null || state.value.download.phase == UpdateDownloadPhase.INSTALLING) return@onMain
         val file = readyFile ?: return@onMain fail(UpdateFailure.NOT_READY)
         val release = readyRelease ?: return@onMain fail(UpdateFailure.NOT_READY)
         if (release.identity != selected?.identity) return@onMain discardDownload(UpdateFailure.RELEASE_CHANGED)
-        if (state.value.download.phase == UpdateDownloadPhase.INSTALLING) return@onMain
         if (!app.packageManager.canRequestPackageInstalls()) {
             mutable.value = state.value.copy(download = state.value.download.copy(phase = UpdateDownloadPhase.NEEDS_PERMISSION, reason = UpdateFailure.PERMISSION_DENIED)); return@onMain
         }
-        mutable.value = state.value.copy(download = state.value.download.copy(phase = UpdateDownloadPhase.INSTALLING, reason = null))
+        val attempt = InstallAttempt(downloadEpoch, file, release)
+        installAttempt = attempt
+        mutable.value = state.value.copy(download = state.value.download.copy(phase = UpdateDownloadPhase.INSTALLING, reason = null),
+            installOutcome = null)
         beforeInstall { response -> onMain checkpoint@{
-            if (response.isFailure) return@checkpoint fail(UpdateFailure.CHECKPOINT_FAILED)
-            if (release.identity != selected?.identity) return@checkpoint discardDownload(UpdateFailure.RELEASE_CHANGED)
+            if (installAttempt !== attempt || attempt.awaitingResult) return@checkpoint
+            if (response.isFailure) {
+                installAttempt = null
+                return@checkpoint fail(UpdateFailure.CHECKPOINT_FAILED)
+            }
+            attempt.awaitingResult = true
             downloads.execute {
-                val result = runCatching { val manifest = release.manifest!!; verify(file, manifest); installer.install(file, manifest.bytes) }
-                main.post { if (result.isFailure) discardDownload(reason(result.exceptionOrNull()!!)) }
+                val result = runCatching {
+                    val manifest = requireNotNull(release.manifest)
+                    verify(file, manifest)
+                    installer.install(file, manifest.bytes, attempt.token) { attempt.epoch == downloadEpoch }
+                }
+                result.onFailure { error -> main.post {
+                    if (attempt.epoch != downloadEpoch) file.delete()
+                    if (installAttempt === attempt) {
+                        installAttempt = null
+                        if (attempt.epoch == downloadEpoch) discardDownload(reason(error))
+                    }
+                } }
             }
         } }
     }
@@ -226,25 +293,62 @@ class AppUpdateRepository internal constructor(
         runCatching { app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { fail(UpdateFailure.PERMISSION_DENIED) }
     }
-    private fun onInstallResult(failure: UpdateFailure?) = onMain {
-        readyFile?.delete(); readyFile = null; readyRelease = null
+    private fun onInstallResult(token: String, failure: UpdateFailure?) = onMain {
+        val attempt = installAttempt?.takeIf { it.awaitingResult && it.token == token } ?: return@onMain
+        installAttempt = null
+        if (attempt.epoch != downloadEpoch) return@onMain
+        val manifest = attempt.release.manifest
+        if (failure == UpdateFailure.CANCELLED && manifest != null && readyFile == attempt.file &&
+            readyRelease?.identity == attempt.release.identity && selected?.identity == attempt.release.identity) {
+            downloads.execute {
+                val verification = runCatching { verify(attempt.file, manifest) }
+                main.post {
+                    if (attempt.epoch != downloadEpoch) {
+                        // The file may have still been open when the request was discarded.
+                        attempt.file.delete()
+                        return@post
+                    }
+                    verification.fold(onSuccess = {
+                        mutable.value = state.value.copy(download = UpdateDownloadState(UpdateDownloadPhase.READY,
+                            attempt.release.version, manifest.bytes, manifest.bytes), installOutcome = UpdateInstallOutcome.CANCELLED)
+                    }, onFailure = { finishInstall(reason(it), UpdateInstallOutcome.CANCELLED) })
+                }
+            }
+        } else finishInstall(failure, when (failure) {
+            null -> UpdateInstallOutcome.SUCCEEDED
+            UpdateFailure.CANCELLED -> UpdateInstallOutcome.CANCELLED
+            else -> UpdateInstallOutcome.FAILED
+        })
+    }
+    private fun finishInstall(failure: UpdateFailure?, outcome: UpdateInstallOutcome) {
+        clearDownload()
         mutable.value = state.value.copy(download = if (failure == null) UpdateDownloadState()
             else state.value.download.copy(phase = UpdateDownloadPhase.FAILED, reason = failure),
-            installOutcome = if (failure == null) UpdateInstallOutcome.SUCCEEDED else if (failure == UpdateFailure.CANCELLED)
-                UpdateInstallOutcome.CANCELLED else UpdateInstallOutcome.FAILED)
+            installOutcome = outcome)
     }
     private fun verify(file: File, manifest: UpdateManifest) {
+        if (!file.isFile) throw UpdateException(UpdateFailure.STORAGE)
         if (file.length() != manifest.bytes) throw UpdateException(UpdateFailure.SIZE_MISMATCH)
         file.inputStream().use { input -> copyUpdateBytes(input, object : java.io.OutputStream() { override fun write(b: Int) = Unit
             override fun write(b: ByteArray, off: Int, len: Int) = Unit }, manifest.bytes, manifest.sha256, AtomicBoolean()) {} }
         verifyApkUpdate(app, file, manifest, versionCode)
     }
-    private fun discardDownload(failure: UpdateFailure? = null) {
-        ++downloadEpoch; cancellation?.set(true); cancellation = null; downloadHttp.cancel()
+    private fun clearDownload() {
+        val hadActiveDownload = cancellation?.getAndSet(true) == false
+        ++downloadEpoch; cancellation = null
+        if (hadActiveDownload) runCatching { downloadHttp.cancel() }
         readyFile?.delete(); readyFile = null; readyRelease = null
+        val attempt = installAttempt
+        installAttempt = null
+        attempt?.let { installer.invalidate(it.token) }?.let { sessionId ->
+            downloads.execute { installer.abandon(sessionId) }
+        }
+    }
+    private fun discardDownload(failure: UpdateFailure? = null) {
+        clearDownload()
         if (state.value.download.phase != UpdateDownloadPhase.NONE || failure != null)
             mutable.value = state.value.copy(download = if (failure == null) UpdateDownloadState()
-                else state.value.download.copy(phase = UpdateDownloadPhase.FAILED, reason = failure))
+                else state.value.download.copy(phase = UpdateDownloadPhase.FAILED, reason = failure), installOutcome = null)
     }
     private fun fail(failure: UpdateFailure) { mutable.value = state.value.copy(download = state.value.download.copy(phase = UpdateDownloadPhase.FAILED, reason = failure)) }
     private fun isMetered() = runCatching { (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered }.getOrDefault(true)
@@ -271,8 +375,7 @@ class AppUpdateRepository internal constructor(
                     ReleaseAsset(it.getLong("id"), it.getString("name"), it.getLong("size"), it.getString("browser_download_url"), it.optString("state") == "uploaded")
                 } })
         }
-        val candidates = listOfNotNull(releases.maxByOrNull { SemanticVersion.parse(it.tag)!! },
-            releases.filter { !it.prerelease }.maxByOrNull { SemanticVersion.parse(it.tag)!! }).distinct()
+        val candidates = listOfNotNull(latestRelease(releases, true), latestRelease(releases, false)).distinct()
         candidates.forEach { latest ->
             if (latest.assets.any { it.name == MANIFEST_NAME }) runCatching { loadManifest(latest, checkHttp, AtomicBoolean()) }
                 .onSuccess { latest.manifest = it }.onFailure { latest.manifestFailure = reason(it) }

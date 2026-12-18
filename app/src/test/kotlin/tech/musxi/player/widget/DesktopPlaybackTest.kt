@@ -60,4 +60,11 @@ class DesktopPlaybackTest {
         requests.finish(token)
         assertTrue(requests.isCurrent(next))
     }
+
+    @Test fun coldExistingSlotRejectsMismatchedExpectedMediaIdAndOnlyResumesWhenStopped() {
+        assertEquals(ColdSlotAction.SUPERSEDED, coldExistingSlotOutcome(true, "local:a", "local:b", true))
+        assertEquals(ColdSlotAction.READY, coldExistingSlotOutcome(true, "local:a", "local:a", false))
+        assertEquals(ColdSlotAction.RESUME, coldExistingSlotOutcome(true, "local:a", "local:a", true))
+        assertEquals(ColdSlotAction.READY, coldExistingSlotOutcome(false, null, "local:b", true))
+    }
 }

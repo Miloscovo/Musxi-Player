@@ -244,6 +244,8 @@ interface LocalAudioStore : AutoCloseable {
     fun setPlaybackSpeed(audioId: String, speed: Float)
     /** The user's cover; null clears it and restores the automatic one instead of deleting it. */
     fun setCustomArtwork(audioId: String, artworkKey: String?)
+    /** Applies or clears one cover atomically, optionally requiring the same whole-folder membership. */
+    fun setCustomArtworkBatch(audioIds: List<String>, artworkKey: String?, wholeFolderId: String? = null)
     /** Keys the caller must keep in the artwork cache; the default reads the snapshot. */
     fun retainedArtworkKeys(): Set<String> = read().items.flatMap {
         listOfNotNull(it.customArtworkKey, it.metadata.artworkKey)

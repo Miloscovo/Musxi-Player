@@ -128,6 +128,55 @@ class UpdateHttpClientTest {
     }
 
     @Test
+    fun `default timeouts are applied to update connection`() {
+        val connection = FakeConnection(200, emptyMap(), "ok".toByteArray())
+        val client = UpdateHttpClient { connection }
+
+        client.read(assetUrl, 2)
+
+        assertEquals(10_000, connection.connectTimeout)
+        assertEquals(10_000, connection.readTimeout)
+    }
+
+    @Test
+    fun `custom timeouts are applied to every redirected connection`() {
+        val connections = ArrayDeque(
+            listOf(
+                FakeConnection(
+                    302,
+                    mapOf("Location" to "https://release-assets.githubusercontent.com/asset/body?sig=test"),
+                    ByteArray(0),
+                ),
+                FakeConnection(200, emptyMap(), "ok".toByteArray()),
+            ),
+        )
+        val opened = mutableListOf<FakeConnection>()
+        val client = UpdateHttpClient(connectTimeoutMs = 20_000, readTimeoutMs = 45_000) {
+            connections.removeFirst().also(opened::add)
+        }
+
+        client.read(assetUrl, 2)
+
+        assertEquals(2, opened.size)
+        assertTrue(opened.all { it.connectTimeout == 20_000 && it.readTimeout == 45_000 })
+    }
+
+    @Test
+    fun `cancel during connection creation avoids waiting for a response`() {
+        val cancelled = AtomicBoolean()
+        val connection = FakeConnection(200, emptyMap(), "ok".toByteArray())
+        val client = UpdateHttpClient(readTimeoutMs = 45_000) {
+            cancelled.set(true)
+            connection
+        }
+
+        val error = assertThrows(UpdateException::class.java) { client.read(assetUrl, 2, cancelled) }
+        assertEquals(UpdateFailure.CANCELLED, error.reason)
+        assertEquals(0, connection.responseRequests)
+        assertTrue(connection.disconnected)
+    }
+
+    @Test
     fun `unsafe redirect target is rejected before opening the next connection`() {
         val opened = mutableListOf<String>()
         val client = UpdateHttpClient { url ->
@@ -174,12 +223,29 @@ class UpdateHttpClientTest {
         private val body: ByteArray,
     ) : HttpURLConnection(URL("https://github.com")) {
         private val requestHeaders = mutableMapOf<String, String>()
+        private var configuredConnectTimeout = 0
+        private var configuredReadTimeout = 0
+        var responseRequests = 0
+            private set
+        var disconnected = false
+            private set
 
         fun setHeader(name: String, value: String) {
             requestHeaders[name] = value
         }
 
-        override fun getResponseCode(): Int = status
+        override fun getConnectTimeout(): Int = configuredConnectTimeout
+        override fun setConnectTimeout(timeout: Int) {
+            configuredConnectTimeout = timeout
+        }
+        override fun getReadTimeout(): Int = configuredReadTimeout
+        override fun setReadTimeout(timeout: Int) {
+            configuredReadTimeout = timeout
+        }
+        override fun getResponseCode(): Int {
+            responseRequests++
+            return status
+        }
         override fun getHeaderField(name: String?): String? =
             headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
         override fun getContentLengthLong(): Long = if (body.isEmpty()) -1L else body.size.toLong()
@@ -187,7 +253,7 @@ class UpdateHttpClientTest {
         override fun setRequestProperty(key: String?, value: String?) {
             requestHeaders[key ?: return] = value.orEmpty()
         }
-        override fun disconnect() = Unit
+        override fun disconnect() { disconnected = true }
         override fun usingProxy(): Boolean = false
         override fun connect() = Unit
     }

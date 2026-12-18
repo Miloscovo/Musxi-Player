@@ -79,8 +79,8 @@ class FullPlayerShortWindowTest {
         val toolRow = compose.onNodeWithTag(PlayerToolRowTag).assertIsDisplayed().getUnclippedBoundsInRoot()
         val root = compose.onRoot().getUnclippedBoundsInRoot()
 
-        assertEquals(296f, cover.width.value, 0.5f)
-        assertEquals(296f, cover.height.value, 0.5f)
+        assertEquals(312f, cover.width.value, 0.5f)
+        assertEquals(312f, cover.height.value, 0.5f)
         assertTrue("topBar above root top", topBar.top >= root.top - 0.5.dp)
         assertTrue("cover overlaps topBar", cover.top >= topBar.bottom - 0.5.dp)
         assertTrue("title overlaps cover", title.top >= cover.bottom - 0.5.dp)

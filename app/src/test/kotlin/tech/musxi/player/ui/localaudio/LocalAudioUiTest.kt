@@ -82,6 +82,22 @@ class LocalAudioUiTest {
         assertEquals(listOf(id(1), id(2), id(3)), index.memberIds(sleep.id))
     }
 
+    @Test fun sharedAudioUsesTheOpenedFoldersHueGroupAndTrackNumber() {
+        val index = LocalLibraryIndex(state(
+            items = listOf(item(1), item(2)),
+            members = listOf(
+                LocalAudioMember(sleep.id, id(1), 2),
+                LocalAudioMember(empty.id, id(2), 4),
+                LocalAudioMember(empty.id, id(1), 8),
+            ),
+        ))
+        val cover = requireNotNull(index.rowInFolder(id(1), empty.id)?.localCover)
+        assertEquals(empty.name, cover.groupSeed)
+        assertEquals(2, cover.trackNumber)
+        assertEquals(2, cover.trackTotal)
+        assertEquals(sleep.name, index.row(id(1))?.localCover?.groupSeed)
+    }
+
     @Test fun aMemberWhoseItemIsGoneIsSkipped() {
         val index = LocalLibraryIndex(state(
             items = listOf(item(1)),

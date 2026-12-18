@@ -12,6 +12,7 @@ import tech.musxi.core.update.UpdateCheckState
 import tech.musxi.core.update.UpdateDownloadPhase
 import tech.musxi.core.update.UpdateDownloadState
 import tech.musxi.core.update.UpdateFailure
+import tech.musxi.core.update.UpdateInstallOutcome
 import tech.musxi.core.update.UpdateState
 import tech.musxi.core.update.UpdateVersion
 
@@ -359,5 +360,45 @@ class UpdateUiTest {
         assertEquals(100, percent(30_000_000L))
         assertEquals(0, percent(-5L))
         assertNull(percent(100, total = 0))
+    }
+
+    @Test
+    fun installCancelledFlagsReadyReleaseForResume() {
+        val cancelledReady = state(
+            download = UpdateDownloadState(UpdateDownloadPhase.READY, "0.2.1", 19_000_000L, 19_000_000L),
+        ).copy(installOutcome = UpdateInstallOutcome.CANCELLED)
+        val uiReady = ui(cancelledReady)
+        val cancelledRelease = uiReady.release!!
+        assertTrue(cancelledRelease.installCancelled)
+        assertEquals("已下载 · 继续安装", releaseEntryOf(cancelledRelease).note)
+
+        val freshReady = state(
+            download = UpdateDownloadState(UpdateDownloadPhase.READY, "0.2.1", 19_000_000L, 19_000_000L),
+        )
+        assertFalse(ui(freshReady).release!!.installCancelled)
+        assertEquals("可以安装", entryOf(freshReady).note)
+    }
+
+    @Test
+    fun includePrereleaseSwitchFollowsBackendAndHidesOnDevelopmentBuilds() {
+        assertEquals(false, ui(state()).includePrerelease)
+        assertEquals(true, ui(state().copy(includePrerelease = true)).includePrerelease)
+        assertNull(ui(state(development = true).copy(includePrerelease = true)).includePrerelease)
+    }
+
+    @Test
+    fun autoPromptTriggersOncePerUnignoredReleaseWhenUnblocked() {
+        val available = ui(state())
+        assertTrue(shouldAutoPromptUpdate(available, promptedVersions = emptyList(), blocked = false))
+        assertFalse(shouldAutoPromptUpdate(available, promptedVersions = setOf("0.2.1"), blocked = false))
+        assertTrue(shouldAutoPromptUpdate(available, promptedVersions = setOf("0.2.0"), blocked = false))
+        assertFalse(shouldAutoPromptUpdate(available, promptedVersions = emptyList(), blocked = true))
+        assertFalse(shouldAutoPromptUpdate(ui(state(release(ignored = true))), promptedVersions = emptyList(), blocked = false))
+        assertFalse(shouldAutoPromptUpdate(ui(state(development = true)), promptedVersions = emptyList(), blocked = false))
+        assertFalse(shouldAutoPromptUpdate(ui(state(release(newer = false))), promptedVersions = emptyList(), blocked = false))
+
+        val prerelease = ui(state(latest = release().copy(version = "0.2.2-beta.1", tag = "v0.2.2-beta.1", prerelease = true)))
+        assertTrue(shouldAutoPromptUpdate(prerelease, promptedVersions = setOf("0.2.1"), blocked = false))
+        assertFalse(shouldAutoPromptUpdate(available, promptedVersions = listOf("0.2.1", "0.2.2-beta.1"), blocked = false))
     }
 }

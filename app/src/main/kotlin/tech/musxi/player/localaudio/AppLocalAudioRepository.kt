@@ -360,12 +360,13 @@ class AppLocalAudioRepository internal constructor(
                 // Photo pickers may grant temporary read access without FLAG_GRANT_READ.
                 // The resolver open is authoritative; never invent or retain a grant.
                 @Suppress("UNUSED_VARIABLE") val returnedFlags = grantedFlags
-                lease = artwork?.prepareImage(image, crop) { context.ensureActive() }
+                val prepared = artwork?.prepareImage(image, crop) { context.ensureActive() }
                     ?: throw LocalAudioFailure(LocalAudioError.READ_FAILED)
+                lease = prepared
                 commands.withLock {
                     context.ensureActive()
                     if (customArtworkEpochs[audioId] != intent) throw LocalAudioFailure(LocalAudioError.STALE_STATE)
-                    store.setCustomArtwork(audioId, lease!!.key)
+                    store.setCustomArtwork(audioId, prepared.key)
                     publish()
                 }
             }
@@ -373,12 +374,96 @@ class AppLocalAudioRepository internal constructor(
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) { Result.failure(localAudioFailure(error)) }
         finally { releaseArtwork(lease) }
+        if (response.isSuccess) pruneArtwork()
         result(response)
     }
 
     fun clearCustomArtwork(audioId: String, result: (Result<Unit>) -> Unit = {}): Job = submit(result) {
         store.setCustomArtwork(audioId, null)
         customArtworkEpochs[audioId] = ++customArtworkEpoch
+        pruneArtwork()
+    }
+
+    /** Applies one cropped/decoded cover across multiple recordings (e.g. a whole folder or 24-track CUE). */
+    fun setCustomArtworkBatch(
+        audioIds: List<String>,
+        image: Uri,
+        grantedFlags: Int,
+        crop: LocalArtworkCrop?,
+        wholeFolderId: String? = null,
+        result: (Result<Unit>) -> Unit = {},
+    ): Job = scope.launch {
+        initialization.join()
+        val distinctIds = audioIds.distinct()
+        var lease: LocalArtworkLease? = null
+        val response = try {
+            if (distinctIds.isEmpty()) throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+            if (!LocalAudioLimits.isContentUri(image.toString())) throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+            withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                crop?.validate()
+                val intents = commands.withLock {
+                    requireReady()
+                    if (wholeFolderId != null) {
+                        val currentIds = state.value.members.asSequence().filter { it.folderId == wholeFolderId }
+                            .map { it.audioId }.toSet()
+                        if (currentIds != distinctIds.toSet()) throw LocalAudioFailure(LocalAudioError.STALE_STATE)
+                    }
+                    distinctIds.forEach { id ->
+                        store.source(id) ?: throw LocalAudioFailure(LocalAudioError.NOT_FOUND)
+                    }
+                    context.ensureActive()
+                    distinctIds.associateWith { id ->
+                        (++customArtworkEpoch).also { customArtworkEpochs[id] = it }
+                    }
+                }
+                @Suppress("UNUSED_VARIABLE") val returnedFlags = grantedFlags
+                val prepared = artwork?.prepareImage(image, crop) { context.ensureActive() }
+                    ?: throw LocalAudioFailure(LocalAudioError.READ_FAILED)
+                lease = prepared
+                commands.withLock {
+                    context.ensureActive()
+                    if (intents.any { (id, intent) -> customArtworkEpochs[id] != intent }) {
+                        throw LocalAudioFailure(LocalAudioError.STALE_STATE)
+                    }
+                    store.setCustomArtworkBatch(distinctIds, prepared.key, wholeFolderId)
+                    publish()
+                }
+            }
+            Result.success(Unit)
+        } catch (error: CancellationException) { throw error }
+        catch (error: Exception) { Result.failure(localAudioFailure(error)) }
+        finally { releaseArtwork(lease) }
+        if (response.isSuccess) pruneArtwork()
+        result(response)
+    }
+
+    fun clearCustomArtworkBatch(audioIds: List<String>, result: (Result<Unit>) -> Unit = {}): Job = submit(result) {
+        val distinctIds = audioIds.distinct()
+        if (distinctIds.isEmpty()) throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+        store.setCustomArtworkBatch(distinctIds, null)
+        for (id in distinctIds) {
+            customArtworkEpochs[id] = ++customArtworkEpoch
+        }
+        pruneArtwork()
+    }
+
+    /** Copies the user-picked artwork from [sourceAudioId] onto every id in [targetAudioIds]. */
+    fun copyCustomArtworkToBatch(
+        sourceAudioId: String,
+        targetAudioIds: List<String>,
+        result: (Result<Unit>) -> Unit = {},
+    ): Job = submit(result) {
+        val distinctTargets = targetAudioIds.distinct()
+        if (distinctTargets.isEmpty()) throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+        val sourceItem = store.read().items.firstOrNull { it.id == sourceAudioId }
+            ?: throw LocalAudioFailure(LocalAudioError.NOT_FOUND)
+        val key = sourceItem.customArtworkKey?.takeIf { it.isNotBlank() }
+            ?: throw LocalAudioFailure(LocalAudioError.INVALID_TARGET)
+        store.setCustomArtworkBatch(distinctTargets, key)
+        for (id in distinctTargets) {
+            customArtworkEpochs[id] = ++customArtworkEpoch
+        }
         pruneArtwork()
     }
 

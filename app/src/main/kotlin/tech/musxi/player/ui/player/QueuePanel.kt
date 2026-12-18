@@ -64,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tech.musxi.player.ui.components.AnchoredMenu
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.LocalCoverStyle
 import tech.musxi.player.ui.components.MenuItem
 import tech.musxi.player.ui.components.PlayingBars
 import tech.musxi.player.ui.components.RowSpec
@@ -88,6 +89,7 @@ data class QueueRowUi(
     val coverUrl: String? = null,
     /** Set when the row cannot play as it is (a local file gone or no longer readable): the reason, shown on the row. */
     val unavailable: String? = null,
+    val localCover: LocalCoverStyle? = null,
 )
 
 /**
@@ -483,7 +485,13 @@ private fun NowPlayingCard(row: QueueRowUi, showCover: Boolean, onClick: () -> U
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showCover) {
-            Cover(seed = row.title, modifier = Modifier.size(48.dp), shape = MaterialTheme.shapes.small, url = row.coverUrl)
+            Cover(
+                seed = row.title,
+                modifier = Modifier.size(48.dp),
+                shape = MaterialTheme.shapes.small,
+                url = row.coverUrl,
+                localCover = row.localCover,
+            )
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -638,6 +646,7 @@ private fun QueueLine(
                         modifier = Modifier.size(40.dp).graphicsLayer { alpha = dim },
                         shape = MaterialTheme.shapes.small,
                         url = row.coverUrl,
+                        localCover = row.localCover,
                     )
                     Spacer(Modifier.width(12.dp))
                 }

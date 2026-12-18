@@ -13,6 +13,8 @@ import tech.musxi.core.update.*
 
 /** No cookies, credentials, arbitrary hosts or automatic redirects. */
 internal open class UpdateHttpClient(
+    private val connectTimeoutMs: Int = 10_000,
+    private val readTimeoutMs: Int = 10_000,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     @Volatile private var active: HttpURLConnection? = null
@@ -33,8 +35,10 @@ internal open class UpdateHttpClient(
                 if (!api && !OfficialUpdateSource.isRedirect(current)) throw UpdateException(UpdateFailure.UNSAFE_REDIRECT)
                 val connection = connect(URL(current)); active = connection
                 try {
+                    if (cancelled.get()) throw UpdateException(UpdateFailure.CANCELLED)
                     connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 10_000; connection.readTimeout = 10_000
+                    connection.connectTimeout = connectTimeoutMs
+                    connection.readTimeout = readTimeoutMs
                     connection.setRequestProperty("User-Agent", "Musxi-Android-Update")
                     connection.setRequestProperty("Accept", if (api) "application/vnd.github+json" else "application/octet-stream")
                     connection.setRequestProperty("Accept-Encoding", "identity")

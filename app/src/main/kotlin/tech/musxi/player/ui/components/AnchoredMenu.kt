@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,10 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import tech.musxi.player.ui.theme.Motion
+import tech.musxi.player.ui.theme.isDarkSurface
 
 /** Which edge of the menu lines up with the matching edge of its anchor button. */
 enum class MenuAlign { START, END }
@@ -110,7 +111,7 @@ fun AnchoredMenu(
     PopupAnchoredMenu(expanded, onDismiss, align, preferAbove, maxHeight, content)
 }
 
-/** The solid menu in a window of its own: over the player, the sheets, and outside the shell. */
+/** The solid L2 menu in a window of its own: over glass sheets (e.g. queue row menu) and outside the shell. */
 @Composable
 private fun PopupAnchoredMenu(
     expanded: Boolean,
@@ -178,9 +179,26 @@ private fun guessOrigin(align: MenuAlign, above: Boolean) =
 private fun MenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = MenuSpec.Shape
-    val dark = cs.background.luminance() < 0.5f
+    val dark = cs.background.isDarkSurface()
     // Always remembered, so a card that gains or loses a height cap keeps its scroll position.
     val scroll = rememberScrollState()
+    val rimBrush = if (dark) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.06f),
+                Color.White.copy(alpha = 0.14f),
+            ),
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.85f),
+                cs.outlineVariant.copy(alpha = 0.28f),
+                cs.outlineVariant.copy(alpha = 0.42f),
+            ),
+        )
+    }
     Column(
         Modifier
             // Natural width of the widest row, kept between 168 and 260dp.
@@ -189,15 +207,30 @@ private fun MenuCard(maxHeight: Dp, content: @Composable ColumnScope.() -> Unit)
             .shadow(
                 elevation = 12.dp,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.10f),
-                spotColor = Color.Black.copy(alpha = 0.18f),
+                ambientColor = Color.Black.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.20f),
             )
+            .clip(shape)
             .background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLowest, shape)
-            // A dark card on a dark page has no shadow worth speaking of; a hairline separates it.
-            .then(
-                if (dark) Modifier.border(BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)), shape)
-                else Modifier,
-            )
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        if (dark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.06f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.08f),
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.30f),
+                                Color.Transparent,
+                            )
+                        },
+                    ),
+                )
+            }
+            .border(1.dp, rimBrush, shape)
             // The cap sits inside the background and the scroll before the padding, so the padding
             // scrolls with the rows and the card as a whole never exceeds [maxHeight].
             .then(

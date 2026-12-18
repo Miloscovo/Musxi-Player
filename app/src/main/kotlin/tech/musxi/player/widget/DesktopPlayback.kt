@@ -33,14 +33,19 @@ internal class DesktopQueueRestore(private val app: MusxiApplication) {
     fun invalidate() = requests.invalidate()
 
     /** A live queue wins if it was already visible at the time of the click. */
-    suspend fun open(playWhenReady: Boolean): DesktopPlaybackResult {
-        val token = requests.begin()
-        fun current() = requests.isCurrent(token)
+    suspend fun open(playWhenReady: Boolean, expectedMediaId: String? = null): DesktopPlaybackResult {
         val playback = app.playback
         val liveSlot = playback.currentGestureSlot()
+        if (liveSlot != null && expectedMediaId != null && liveSlot.second != expectedMediaId) {
+            PlaybackWidgetSync.refreshNow(app)
+            return DesktopPlaybackResult.SUPERSEDED
+        }
+        val token = requests.begin()
+        fun current() = requests.isCurrent(token)
         try {
             if (liveSlot != null) {
-                if (playWhenReady) playback.resume()
+                val state = playback.state.value
+                if (playWhenReady && (!state.playWhenReady || state.ended)) playback.resume()
                 return DesktopPlaybackResult.READY
             }
             app.playbackJournal.accountChanged()
@@ -52,24 +57,30 @@ internal class DesktopQueueRestore(private val app: MusxiApplication) {
             if (!current()) return DesktopPlaybackResult.SUPERSEDED
             if (connected?.connected != true) return DesktopPlaybackResult.UNAVAILABLE
 
+            val initialEpoch = playback.queueState.value.queueEpoch
+            val initialSlot = playback.currentGestureSlot()
+            fun queueUnchanged() = playback.queueState.value.queueEpoch == initialEpoch && playback.currentGestureSlot() == initialSlot
             withTimeoutOrNull(2_500L) {
                 while (current() && (!app.localAudioPlayback.restoreState.value.ready || !app.localAudio.state.value.ready ||
                         app.accounts.states.value.values.any { it.phase == AccountPhase.VERIFYING || it.phase == AccountPhase.REVALIDATING } ||
                         app.playbackJournal.state.value.values.any { it.loading })) delay(50L)
             }
-            if (!current()) return DesktopPlaybackResult.SUPERSEDED
-
-            val initialEpoch = playback.queueState.value.queueEpoch
-            val initialSlot = playback.currentGestureSlot()
+            if (!current() || !queueUnchanged()) return DesktopPlaybackResult.SUPERSEDED
             val candidate = currentWidgetResumeCandidate(app)
             if (candidate == null) {
                 if (initialSlot == null) return DesktopPlaybackResult.UNAVAILABLE
-                if (playWhenReady) playback.resume()
-                return DesktopPlaybackResult.READY
+                val state = playback.state.value
+                return when (coldExistingSlotOutcome(playWhenReady, expectedMediaId, initialSlot.second, !state.playWhenReady || state.ended)) {
+                    ColdSlotAction.SUPERSEDED -> DesktopPlaybackResult.SUPERSEDED
+                    ColdSlotAction.RESUME -> {
+                        playback.resume()
+                        DesktopPlaybackResult.READY
+                    }
+                    ColdSlotAction.READY -> DesktopPlaybackResult.READY
+                }
             }
             val local = app.localAudioPlayback.savedQueue.value
             val online = app.playbackJournal.state.value
-            fun queueUnchanged() = playback.queueState.value.queueEpoch == initialEpoch && playback.currentGestureSlot() == initialSlot
             val result = awaitDesktopRestore(20_000L, ::current) { active, complete ->
                 val canInstall = { active() && queueUnchanged() }
                 when (val source = candidate.source) {
@@ -104,6 +115,19 @@ internal class DesktopQueueRestore(private val app: MusxiApplication) {
 }
 
 internal enum class DesktopPlaybackResult { READY, UNAVAILABLE, SUPERSEDED }
+
+internal enum class ColdSlotAction { RESUME, READY, SUPERSEDED }
+
+internal fun coldExistingSlotOutcome(
+    playWhenReady: Boolean,
+    expectedMediaId: String?,
+    slotMediaId: String?,
+    needsResume: Boolean,
+): ColdSlotAction = when {
+    expectedMediaId != null && slotMediaId != expectedMediaId -> ColdSlotAction.SUPERSEDED
+    playWhenReady && needsResume -> ColdSlotAction.RESUME
+    else -> ColdSlotAction.READY
+}
 
 internal suspend fun awaitDesktopRestore(
     timeoutMs: Long,
@@ -169,11 +193,16 @@ class DesktopPlaybackReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
+                // RemoteViews can outlive the process. A cold PLAY must restore the
+                // latest journal even when the old button still names a track.
+                if (action == ACTION_PLAY) {
+                    withTimeoutOrNull(9_000L) { app.desktopQueueRestore.open(true, mediaId) }
+                    return@launch
+                }
                 val state = awaitDesktopPlayback(app.playback.state, mediaId) ?: return@launch
                 // Recheck after a suspended collector resumes, and never skip a newer track/queue.
                 if (app.playback.state.value.mediaId != state.mediaId || !app.playback.state.value.connected) return@launch
                 when (action) {
-                    ACTION_PLAY -> if (!app.playback.state.value.playWhenReady || state.ended) app.playback.resume()
                     ACTION_PAUSE -> app.playback.pause()
                     ACTION_PREVIOUS -> if (state.hasPrevious) app.playback.previous()
                     ACTION_NEXT -> if (state.hasNext) app.playback.next()

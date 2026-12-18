@@ -2,12 +2,21 @@ package tech.musxi.player.ui.player
 
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Forward30
-import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PersonSearch
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -36,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,16 +79,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -98,7 +113,12 @@ import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import tech.musxi.player.ui.components.AnchoredMenu
 import tech.musxi.player.ui.components.Cover
+import tech.musxi.player.ui.components.MenuAlign
+import tech.musxi.player.ui.components.MenuDivider
+import tech.musxi.player.ui.components.MenuHeader
+import tech.musxi.player.ui.components.MenuItem
 import tech.musxi.player.ui.components.OpticallyCentredText
 import tech.musxi.player.ui.components.ProgressArc
 import tech.musxi.player.ui.components.TactileIconButton
@@ -107,14 +127,16 @@ import tech.musxi.player.ui.components.isLargeFont
 import tech.musxi.player.ui.components.WideWidthBreakpoint
 import tech.musxi.player.ui.components.readableWidth
 import tech.musxi.player.ui.model.formatDuration
+import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Motion
 import tech.musxi.player.ui.theme.displayName
+import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.rememberReducedMotion
 import tech.musxi.player.ui.theme.tabular
 import tech.musxi.playback.PlaybackRepeatMode
 import tech.musxi.player.ui.theme.SystemBarIcons
 
-private val PlayerContentInset = 32.dp
+private val PlayerContentInset = 24.dp
 
 private data class FullPlayerMetrics(
     val outerSpacer: Dp,
@@ -140,26 +162,26 @@ private object FullPlayerSpec {
     val WideShortHeightThreshold = 420.dp
 
     val TopBarHeight = 56.dp
-    val ProgressHeight = 48.dp
+    val ProgressHeight = 56.dp
     val TransportHeight = 80.dp
     val ToolRowHeight = 48.dp
 
-    val MinTitleHeight = 72.dp
-    val MaxCoverSide = 296.dp
+    val MinTitleHeight = 58.dp
+    val MaxCoverSide = 368.dp
     val MaxWideCoverSide = 220.dp
     val MinLargeCoverSide = 88.dp
     val MinWideLargeCoverSide = 112.dp
     val CompactCoverSize = 56.dp
     val CompactCoverGap = 12.dp
-    val CoverHorizontalMargin = 64.dp
+    val CoverHorizontalMargin = 48.dp
     val CoverTopBreath = 8.dp
 
-    val MinTitleGap = 8.dp
-    val MaxTitleGap = 28.dp
+    val MinTitleGap = 12.dp
+    val MaxTitleGap = 32.dp
     val TitleGapBaseHeight = 320.dp
     val TitleGapFraction = 0.1f
 
-    val BottomGap = 13.dp
+    val BottomGap = 0.dp
     val CompactBottomGap = 6.dp
     val LyricsProgressGap = 4.dp
     val MinLyricsBarUpperHeight = 104.dp
@@ -183,13 +205,13 @@ private object FullPlayerSpec {
         windowHeight < CompactWindowHeightThreshold -> FullPlayerMetrics(
             outerSpacer = CompactOuterSpacer,
             topBarHeight = 48.dp,
-            progressHeight = 44.dp,
+            progressHeight = 54.dp,
             transportHeight = 68.dp,
             playButtonSize = 56.dp,
             playGlyphSize = 28.dp,
             skipGlyphSize = 28.dp,
             toolRowHeight = 44.dp,
-            minTitleHeight = 64.dp,
+            minTitleHeight = 56.dp,
             bottomGap = CompactBottomGap,
             lyricsBarMinHeight = 56.dp,
             ultraCompact = false,
@@ -251,6 +273,9 @@ fun FullPlayer(
     lyricsFontSize: tech.musxi.core.settings.LyricsFontSize = tech.musxi.core.settings.LyricsFontSize.MEDIUM,
     /** Where the song is between playback updates; lets a line with word timing sweep. */
     lyricsPlayhead: LyricsPlayhead? = null,
+    lyricsOffsetDeltaMs: Long = 0L,
+    onAdjustLyricsOffset: ((Long) -> Unit)? = null,
+    onResetLyricsOffset: (() -> Unit)? = null,
     onSeekLine: (Long) -> Unit = {},
     onRetryLyrics: () -> Unit = {},
     onReloginLyrics: () -> Unit = {},
@@ -323,7 +348,7 @@ fun FullPlayer(
     // The seed colour stands in until the cover's own colour is known; the palette then eases to it,
     // and eases again on every track change, so the room's light changes instead of cutting.
     val palette = surface?.palette
-        ?: animatedPalette(playerPalette(ui.coverSeed, dark, rememberCoverColor(ui.coverUrl)))
+        ?: animatedPalette(playerPaletteFor(ui, dark, rememberCoverColor(ui.coverUrl)))
     // The room's colour is under the status bar here, not the shell's.
     if (surface == null) SystemBarIcons(palette.backdropTop)
     val cs = MaterialTheme.colorScheme
@@ -356,6 +381,40 @@ fun FullPlayer(
                 if (isWideTwoPane) probe.hideCover = false
             }
         }
+        var morePage by remember { mutableStateOf(MorePage.MAIN) }
+        var moreFromTimer by remember { mutableStateOf(false) }
+        val moreActionsMenu: @Composable (MoreMenuUi?) -> Unit = { menu ->
+            MoreMenu(
+                menu = menu,
+                page = morePage,
+                onPage = { morePage = it },
+                onDismiss = onDismissMore,
+                onAction = onMoreAction,
+                onManagePlaylists = onManagePlaylists,
+                onMatchLyrics = onMatchLyrics,
+                onShareLyrics = onShareLyrics,
+                onFindSources = onFindSources,
+                onSleepFinishTrackChange = onSleepFinishTrackChange,
+                lyricsOffsetDeltaMs = lyricsOffsetDeltaMs,
+                onAdjustLyricsOffset = onAdjustLyricsOffset,
+                onResetLyricsOffset = onResetLyricsOffset,
+            )
+        }
+        val openTitleMenu = {
+            moreFromTimer = false
+            morePage = MorePage.MAIN
+            onShowMore()
+        }
+        var chromeDimmed by remember { mutableStateOf(false) }
+        val anyMenuOpen = playModeMenuOpen || qualityMenu != null || outputMenu != null || moreMenu != null
+        LaunchedEffect(ui.playing, ui.title, ui.artist, anyMenuOpen) {
+            if (!ui.playing || anyMenuOpen) chromeDimmed = false
+        }
+        val controlsDimAlpha by animateFloatAsState(
+            targetValue = if (ui.playing && chromeDimmed) 0.16f else 1f,
+            animationSpec = Motion.enter(),
+            label = "playerDimControls",
+        )
         // The gradient bleeds behind system bars, content stays clear of status/caption/nav/cutout.
         Column(
             Modifier.fillMaxSize()
@@ -364,7 +423,10 @@ fun FullPlayer(
                         .union(WindowInsets.captionBar)
                         .union(WindowInsets.navigationBars)
                         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                ),
+                )
+                .onUnconsumedDoubleTap(enabled = ui.playing) {
+                    chromeDimmed = !chromeDimmed
+                },
         ) {
             if (surface == null) {
                 Spacer(Modifier.height(outerSpacer))
@@ -379,9 +441,16 @@ fun FullPlayer(
                 }
             }
             PlayerTopBar(
-                ui, onCollapse, moreMenu, sleepTimerActive, onShowMore, onDismissMore, onMoreAction,
-                onManagePlaylists, onMatchLyrics, onShareLyrics, onFindSources, onSleepFinishTrackChange,
-                onSkip = if (ui.local) localActions?.onSkip else null,
+                ui = ui,
+                onCollapse = onCollapse,
+                sleepTimerActive = sleepTimerActive,
+                onOpenSleepTimer = {
+                    moreFromTimer = true
+                    morePage = MorePage.SLEEP
+                    onShowMore()
+                },
+                timerMenu = { moreActionsMenu(moreMenu.takeIf { moreFromTimer }) },
+                modifier = Modifier.graphicsLayer { alpha = controlsDimAlpha },
                 height = metrics.topBarHeight,
             )
             val heart = favorite
@@ -416,7 +485,7 @@ fun FullPlayer(
                                     if (showLargeWideCover) {
                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                             Box(Modifier.size(wideCoverSide).testTag(PlayerCoverTag)) {
-                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge)
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge, dark = dark)
                                             }
                                         }
                                         Spacer(Modifier.height(titleGap))
@@ -429,7 +498,7 @@ fun FullPlayer(
                                             Box(
                                                 Modifier.size(FullPlayerSpec.CompactCoverSize).testTag(PlayerCompactCoverTag),
                                             ) {
-                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium)
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium, dark = dark, largeAcrylic = false)
                                             }
                                             Spacer(Modifier.width(FullPlayerSpec.CompactCoverGap))
                                         }
@@ -438,6 +507,7 @@ fun FullPlayer(
                                                 ui = ui,
                                                 onFindSources = onFindSources,
                                                 onOpenSongInfo = onOpenSongInfo,
+                                                onMoreAction = onMoreAction,
                                                 startPadding = 0.dp,
                                                 endPadding = 0.dp,
                                                 compact = metrics.ultraCompact,
@@ -448,30 +518,38 @@ fun FullPlayer(
                                                 FavoriteButton(favorite = heart, onClick = onToggleFavorite, onLongPress = onCollectTo)
                                             }
                                         }
+                                        TitleMoreButton(
+                                            sleepTimerActive = sleepTimerActive,
+                                            onClick = openTitleMenu,
+                                        ) { moreActionsMenu(moreMenu.takeUnless { moreFromTimer }) }
                                     }
                                 }
                             }
                             Column(Modifier.fillMaxWidth()) {
                                 ProgressBlock(
                                     ui, palette, onSeek, dark, liveProgress,
-                                    modifier = if (surface == null) {
+                                    modifier = (if (surface == null) {
                                         Modifier
                                     } else {
                                         Modifier.onGloballyPositioned { coords ->
                                             val r = coords.unclippedBoundsInRoot()
                                             if (surface.probe.scrub != r) surface.probe.scrub = r
                                         }
-                                    },
+                                    }).graphicsLayer { alpha = controlsDimAlpha },
                                     height = metrics.progressHeight,
                                     horizontalPadding = 0.dp,
                                     seekSlot = seekSlot,
                                     currentSlot = currentSeekSlot,
+                                    qualityMenu = qualityMenu,
+                                    onShowQuality = onShowQuality,
+                                    onDismissQuality = onDismissQuality,
+                                    onSelectQuality = onSelectQuality,
+                                    localActions = localActions,
                                 )
                                 TransportRow(
-                                    ui, palette, onPlayPause, onPrevious, onNext, onShowPlayMode, onShowQuality,
-                                    playModeMenuOpen, onDismissPlayMode, onSelectPlayMode,
-                                    qualityMenu, onDismissQuality, onSelectQuality,
+                                    ui, palette, onPlayPause, onPrevious, onNext,
                                     localActions = localActions,
+                                    modifier = Modifier.graphicsLayer { alpha = controlsDimAlpha },
                                     height = metrics.transportHeight,
                                     playButtonSize = metrics.playButtonSize,
                                     playGlyphSize = metrics.playGlyphSize,
@@ -484,6 +562,12 @@ fun FullPlayer(
                                     showLyrics = !ui.local,
                                     outputMenu = outputMenu, onDismissOutput = onDismissOutput,
                                     onSelectOutput = onSelectOutput, onOpenSystemOutput = onOpenSystemOutput,
+                                    playMode = playModeOf(ui.shuffle, ui.repeat),
+                                    playModeMenuOpen = playModeMenuOpen,
+                                    onShowPlayMode = onShowPlayMode,
+                                    onDismissPlayMode = onDismissPlayMode,
+                                    onSelectPlayMode = onSelectPlayMode,
+                                    modifier = Modifier.graphicsLayer { alpha = controlsDimAlpha },
                                     height = metrics.toolRowHeight,
                                     horizontalPadding = 0.dp,
                                 )
@@ -517,7 +601,17 @@ fun FullPlayer(
                             anchorFraction = 0.42f,
                             horizontalPadding = 16.dp,
                             onShareLyricLine = onShareLyricLine,
+                            onMatchLyrics = onMatchLyrics,
                         )
+                        if (lyricsOffsetDeltaMs != 0L && onAdjustLyricsOffset != null && twoPaneLyrics.phase == LyricsPhase.TIMED) {
+                            LyricsOffsetPill(
+                                offsetDeltaMs = lyricsOffsetDeltaMs,
+                                accentColor = palette.accent,
+                                onAdjust = onAdjustLyricsOffset,
+                                onReset = onResetLyricsOffset ?: {},
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+                            )
+                        }
                         Box(
                             Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp),
                             contentAlignment = Alignment.Center,
@@ -587,7 +681,7 @@ fun FullPlayer(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Box(Modifier.size(coverSide).testTag(PlayerCoverTag)) {
-                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge)
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.extraLarge, dark = dark)
                                             }
                                         }
                                         Spacer(Modifier.height(titleGap))
@@ -609,7 +703,7 @@ fun FullPlayer(
                                                 Modifier.size(FullPlayerSpec.CompactCoverSize)
                                                     .testTag(PlayerCompactCoverTag),
                                             ) {
-                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium)
+                                                PlayerCoverSlot(ui = ui, surface = surface, shape = MaterialTheme.shapes.medium, dark = dark, largeAcrylic = false)
                                             }
                                             Spacer(Modifier.width(FullPlayerSpec.CompactCoverGap))
                                         }
@@ -619,7 +713,9 @@ fun FullPlayer(
                                                 ui = ui,
                                                 onFindSources = onFindSources?.takeIf { coverRowComposed },
                                                 onOpenSongInfo = onOpenSongInfo?.takeIf { coverRowComposed },
+                                                onMoreAction = onMoreAction.takeIf { coverRowComposed },
                                                 startPadding = if (showLargeCover) PlayerContentInset else 0.dp,
+                                                endPadding = 0.dp,
                                                 compact = metrics.ultraCompact,
                                             )
                                         }
@@ -629,6 +725,12 @@ fun FullPlayer(
                                                     FavoriteButton(favorite = heart, onClick = onToggleFavorite, onLongPress = onCollectTo)
                                                 }
                                             }
+                                        }
+                                        if (coverRowComposed) {
+                                            TitleMoreButton(
+                                                sleepTimerActive = sleepTimerActive,
+                                                onClick = openTitleMenu,
+                                            ) { moreActionsMenu(moreMenu.takeUnless { moreFromTimer }) }
                                         }
                                     }
                                     Spacer(Modifier.height(bottomGap))
@@ -680,7 +782,19 @@ fun FullPlayer(
                                                     anchorFraction = 0.38f,
                                                     horizontalPadding = 24.dp,
                                                     onShareLyricLine = onShareLyricLine,
+                                                    onMatchLyrics = onMatchLyrics,
                                                 )
+                                                if (lyricsOffsetDeltaMs != 0L && onAdjustLyricsOffset != null && showing.phase == LyricsPhase.TIMED) {
+                                                    LyricsOffsetPill(
+                                                        offsetDeltaMs = lyricsOffsetDeltaMs,
+                                                        accentColor = palette.accent,
+                                                        onAdjust = onAdjustLyricsOffset,
+                                                        onReset = onResetLyricsOffset ?: {},
+                                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                                            .padding(bottom = 4.dp)
+                                                            .graphicsLayer { alpha = LyricsTransition.lyricsAlpha(lyricsT.value) },
+                                                    )
+                                                }
                                                 if (!showLyricsTitleBar) {
                                                     Box(
                                                         Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp)
@@ -704,24 +818,28 @@ fun FullPlayer(
                                 ProgressBlock(
                                     ui, palette, onSeek, dark, liveProgress,
                                     // A drag that starts on the bar scrubs; the surface must not take it as a collapse.
-                                    modifier = if (surface == null) {
+                                    modifier = (if (surface == null) {
                                         Modifier
                                     } else {
                                         Modifier.onGloballyPositioned { coords ->
                                             val r = coords.unclippedBoundsInRoot()
                                             if (surface.probe.scrub != r) surface.probe.scrub = r
                                         }
-                                    },
+                                    }).graphicsLayer { alpha = controlsDimAlpha },
                                     height = metrics.progressHeight,
                                     seekSlot = seekSlot,
                                     currentSlot = currentSeekSlot,
+                                    qualityMenu = qualityMenu,
+                                    onShowQuality = onShowQuality,
+                                    onDismissQuality = onDismissQuality,
+                                    onSelectQuality = onSelectQuality,
+                                    localActions = localActions,
                                 )
                                 // 3
                                 TransportRow(
-                                    ui, palette, onPlayPause, onPrevious, onNext, onShowPlayMode, onShowQuality,
-                                    playModeMenuOpen, onDismissPlayMode, onSelectPlayMode,
-                                    qualityMenu, onDismissQuality, onSelectQuality,
+                                    ui, palette, onPlayPause, onPrevious, onNext,
                                     localActions = localActions,
+                                    modifier = Modifier.graphicsLayer { alpha = controlsDimAlpha },
                                     height = metrics.transportHeight,
                                     playButtonSize = metrics.playButtonSize,
                                     playGlyphSize = metrics.playGlyphSize,
@@ -739,15 +857,24 @@ fun FullPlayer(
                             val cover = measurables[0].measure(Constraints(minWidth = w, maxWidth = w, maxHeight = upperMaxH))
                             val lyricsPage = measurables[1].measure(Constraints.fixed(w, upperMaxH))
                             val leftover = (h - cover.height - progress.height - transport.height).coerceAtLeast(0)
-                            val coverGap = leftover * 0.45f / 1.45f
+                            val topBreathAtRest = leftover * 0.24f
+                            val progressTransportGapAtRest = leftover * 0.38f
+                            val bottomBreathAtRest = leftover * 0.32f
+                            val titleProgressGapAtRest = minOf(leftover * 0.06f, 6.dp.toPx())
                             layout(w, h) {
                                 // Read here, in placement only: the motion moves rows, it does not recompose them.
                                 val t = lyricsT.value.coerceIn(0f, 1f)
-                                val gap = lerp(coverGap, token.toFloat(), t).roundToInt()
-                                val transportY = (h - transport.height).coerceAtLeast(0)
+                                val gap = lerp(progressTransportGapAtRest, token.toFloat(), t).roundToInt()
+                                val bottomBreath = lerp(bottomBreathAtRest, 0f, t).roundToInt()
+                                val titleProgressGap = lerp(titleProgressGapAtRest, 0f, t).roundToInt()
+                                val transportY = (h - transport.height - bottomBreath).coerceAtLeast(0)
                                 val progressY = (transportY - gap - progress.height).coerceAtLeast(0)
-                                val restProgressY = (transportY - coverGap.roundToInt() - progress.height).coerceAtLeast(0)
-                                val coverY = (restProgressY - cover.height).coerceIn(0, (upperMaxH - cover.height).coerceAtLeast(0))
+                                val restProgressY = (h - transport.height - bottomBreathAtRest - progressTransportGapAtRest - progress.height)
+                                val maxCoverY = (upperMaxH - cover.height).coerceAtLeast(0)
+                                val coverY = (restProgressY - titleProgressGap - cover.height)
+                                    .roundToInt()
+                                    .coerceIn(0, maxCoverY)
+                                    .coerceAtLeast(lerp(topBreathAtRest, 0f, t).roundToInt().coerceAtMost(maxCoverY))
                                 cover.place(0, coverY)
                                 lyricsPage.place(0, 0)
                                 progress.place(0, progressY)
@@ -757,7 +884,7 @@ fun FullPlayer(
                     }
                 }
                 Spacer(Modifier.height(outerSpacer))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().graphicsLayer { alpha = controlsDimAlpha }, contentAlignment = Alignment.Center) {
                     ToolRow(
                         onShowOutput, onShowLyrics, onShowQueue, lyricsActive = lyrics != null,
                         bookmarks = if (ui.local) localActions else null,
@@ -765,6 +892,11 @@ fun FullPlayer(
                         showLyrics = !ui.local,
                         outputMenu = outputMenu, onDismissOutput = onDismissOutput,
                         onSelectOutput = onSelectOutput, onOpenSystemOutput = onOpenSystemOutput,
+                        playMode = playModeOf(ui.shuffle, ui.repeat),
+                        playModeMenuOpen = playModeMenuOpen,
+                        onShowPlayMode = onShowPlayMode,
+                        onDismissPlayMode = onDismissPlayMode,
+                        onSelectPlayMode = onSelectPlayMode,
                         modifier = if (isWide) Modifier.readableWidth() else Modifier,
                         height = metrics.toolRowHeight,
                     )
@@ -780,6 +912,8 @@ private fun PlayerCoverSlot(
     ui: PlayerUi,
     surface: PlayerSurfaceLink?,
     shape: Shape,
+    dark: Boolean = false,
+    largeAcrylic: Boolean = true,
 ) {
     if (surface != null) {
         // The continuous player draws the cover (one image for the mini row,
@@ -810,6 +944,9 @@ private fun PlayerCoverSlot(
                 modifier = Modifier.fillMaxSize(),
                 shape = shape,
                 url = ui.coverUrl,
+                localCover = ui.localCover,
+                largeAcrylic = largeAcrylic,
+                dark = dark,
             )
             // The small image above is the one the lists already cached, so it shows at
             // once. The large rendition fades in over it when it arrives; if it never
@@ -829,34 +966,21 @@ private fun PlayerCoverSlot(
 }
 
 /**
- * 56dp: collapse, where in the queue this is, overflow.
- *
- * The label is centred on the *screen*, not on the space left over between the buttons: adding the
- * heart to the right end moved the centre by 24dp, which is enough to read as a mistake.
+ * Unified symmetric 56dp top bar: collapse on the left, queue position centered, and an optional
+ * sleep-timer badge on the right.
  */
 @Composable
 private fun PlayerTopBar(
     ui: PlayerUi,
     onCollapse: () -> Unit,
-    moreMenu: MoreMenuUi?,
     sleepTimerActive: Boolean,
-    onShowMore: () -> Unit,
-    onDismissMore: () -> Unit,
-    onMoreAction: (MoreAction) -> Unit,
-    onManagePlaylists: (() -> Unit)?,
-    onMatchLyrics: (() -> Unit)?,
-    onShareLyrics: (() -> Unit)?,
-    onFindSources: (() -> Unit)?,
-    onSleepFinishTrackChange: ((Boolean) -> Unit)?,
-    /** Local recordings: back 15 s / forward 30 s, in the place the heart has for songs. */
-    onSkip: ((Long) -> Unit)? = null,
+    onOpenSleepTimer: () -> Unit,
+    timerMenu: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
     height: Dp = FullPlayerSpec.TopBarHeight,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Which page of the overflow menu is showing. It is reset when the menu is opened rather than
-    // when it closes, so the card does not change size while it fades out.
-    var morePage by remember { mutableStateOf(MorePage.MAIN) }
-    Box(Modifier.fillMaxWidth().height(height).testTag(PlayerTopBarTag)) {
+    Box(modifier.fillMaxWidth().height(height).testTag(PlayerTopBarTag)) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -865,45 +989,18 @@ private fun PlayerTopBar(
                 Icon(Icons.Filled.KeyboardArrowDown, "收起", tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.weight(1f))
-            if (onSkip != null) {
-                IconButton(onClick = { onSkip(-LocalSkipBackMs) }) {
-                    Icon(Icons.Outlined.Replay, "后退 15 秒", tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                }
-                IconButton(onClick = { onSkip(LocalSkipForwardMs) }) {
-                    Icon(Icons.Outlined.Forward30, "前进 30 秒", tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                }
-            }
-            Box {
-                IconButton(onClick = {
-                    morePage = MorePage.MAIN
-                    onShowMore()
-                }) {
-                    Icon(
-                        Icons.Outlined.MoreHoriz,
-                        if (sleepTimerActive) "更多，定时停止已开启" else "更多",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 if (sleepTimerActive) {
-                    // A running timer must stay visible with the menu closed, or it is forgotten.
-                    Box(
-                        Modifier.align(Alignment.TopEnd).padding(top = 11.dp, end = 11.dp)
-                            .size(6.dp).clip(CircleShape).background(cs.primary),
-                    )
+                    IconButton(onClick = onOpenSleepTimer) {
+                        Icon(
+                            Icons.Outlined.Timer,
+                            "定时停止已开启",
+                            tint = cs.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
-                MoreMenu(
-                    menu = moreMenu,
-                    page = morePage,
-                    onPage = { morePage = it },
-                    onDismiss = onDismissMore,
-                    onAction = onMoreAction,
-                    onManagePlaylists = onManagePlaylists,
-                    onMatchLyrics = onMatchLyrics,
-                    onShareLyrics = onShareLyrics,
-                    onFindSources = onFindSources,
-                    onSleepFinishTrackChange = onSleepFinishTrackChange,
-                )
+                timerMenu()
             }
         }
         OpticallyCentredText(
@@ -921,96 +1018,249 @@ private fun PlayerTopBar(
     }
 }
 
+@Composable
+private fun TitleMoreButton(
+    sleepTimerActive: Boolean,
+    onClick: () -> Unit,
+    menu: @Composable () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Box {
+        TactileIconButton(
+            onClick = onClick,
+            contentDescription = if (sleepTimerActive) "更多，定时停止已开启" else "更多",
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                Icons.Outlined.MoreHoriz,
+                null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        if (sleepTimerActive) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)
+                    .size(6.dp).clip(CircleShape).background(cs.primary),
+            )
+        }
+        menu()
+    }
+}
+
 /**
- * At least 72dp for title, artist · album and the state line. Allow the group to grow with the
- * user's font scale. An empty platform still reserves its line so status changes do not jump.
+ * Clean 2-line title block (with marquee on overflow) for both online and local playback; swapped
+ * sources and problems dynamically reveal the third status/source line so the layout stays crisp and quiet.
  */
 @Composable
 private fun TitleBlock(
     ui: PlayerUi,
     onFindSources: (() -> Unit)? = null,
     onOpenSongInfo: (() -> Unit)? = null,
+    onMoreAction: ((MoreAction) -> Unit)? = null,
     startPadding: Dp = PlayerContentInset,
     endPadding: Dp = PlayerContentInset,
     compact: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
+    val haptic = rememberHaptics()
+    var titleNavOpen by remember { mutableStateOf(false) }
+    val showDynamicThirdLine = ui.actualSourceLine != null || ui.status != PlayerStatus.NORMAL
+    val interactiveOnlineTitle = !ui.local && (onMoreAction != null || onOpenSongInfo != null)
+    val interactiveLocalTitle = ui.local && (onOpenSongInfo != null || onMoreAction != null)
+    val interactiveTitle = interactiveOnlineTitle || interactiveLocalTitle
+    val titleInteraction = remember { MutableInteractionSource() }
+    val titlePressed by titleInteraction.collectIsPressedAsState()
+    val titleScale by animateFloatAsState(
+        targetValue = if (interactiveTitle && titlePressed) 0.985f else 1f,
+        animationSpec = Motion.Heart.press(),
+        label = "titlePressScale",
+    )
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (interactiveTitle && titlePressed) 0.62f else 1f,
+        animationSpec = Motion.Heart.press(),
+        label = "titlePressAlpha",
+    )
+    val subtitleLine = if (ui.local) {
+        listOfNotNull(
+            ui.artist.takeIf { it.isNotBlank() },
+            ui.localSourceLine?.takeIf { it.isNotBlank() },
+            "视频 · 仅播放声音".takeIf { ui.localVideo },
+        ).joinToString(" · ")
+    } else {
+        listOf(ui.artist, ui.album).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    Box(
         Modifier.fillMaxWidth()
-            .heightIn(min = if (compact) 52.dp else FullPlayerSpec.MinTitleHeight)
+            .heightIn(min = if (compact) 48.dp else FullPlayerSpec.MinTitleHeight)
             .padding(start = startPadding, end = endPadding)
             .testTag(PlayerTitleBlockTag),
     ) {
-        Text(
-            ui.title,
-            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
-            color = cs.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            listOf(ui.artist, ui.album).filter { it.isNotBlank() }.joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        // After a source swap the title and artist above stay the queue's song; this says which
-        // recording is really playing. Absent otherwise, so the common case keeps its three lines.
-        ui.actualSourceLine?.let { line ->
+        Column(
+            Modifier.fillMaxWidth()
+                .then(
+                    if (interactiveTitle) {
+                        Modifier
+                            .graphicsLayer {
+                                scaleX = titleScale
+                                scaleY = titleScale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                alpha = titleAlpha
+                            }
+                            .combinedClickable(
+                                interactionSource = titleInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = if (ui.local) "查看音频信息" else "歌曲导航",
+                                onLongClickLabel = if (ui.local) "复制名称" else "复制歌名与歌手",
+                                hapticFeedbackEnabled = false,
+                                onClick = {
+                                    if (ui.local) {
+                                        onOpenSongInfo?.invoke()
+                                    } else {
+                                        titleNavOpen = true
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic(Haptic.LONG_PRESS)
+                                    onMoreAction?.invoke(MoreAction.COPY)
+                                },
+                            )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             Text(
-                line, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                ui.title,
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, velocity = 36.dp),
             )
-        }
-        Spacer(Modifier.height(2.dp))
-        val problem = isProblemLine(ui)
-        // A failed song offers the way out next to its reason: search the other platforms.
-        val canSwitch = onFindSources != null &&
-            ui.status == tech.musxi.player.ui.player.PlayerStatus.FAILED && !ui.swapSearching
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val thirdLine = thirdLineOf(ui)
-            val canOpenInfo = !problem && onOpenSongInfo != null && thirdLine.isNotBlank()
-            val infoInteraction = remember { MutableInteractionSource() }
-            val infoPressed by infoInteraction.collectIsPressedAsState()
-            Box(
-                Modifier
-                    .weight(1f, fill = false)
-                    .then(
-                        if (canOpenInfo) {
-                            Modifier
-                                .graphicsLayer { alpha = if (infoPressed) 0.55f else 1f }
-                                .clickable(
-                                    interactionSource = infoInteraction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClickLabel = "查看歌曲与音频链路信息",
-                                    onClick = onOpenSongInfo,
-                                )
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
-                OpticallyCentredText(
-                    thirdLine,
-                    MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (problem) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (problem) cs.error else cs.onSurfaceVariant,
+            Text(
+                subtitleLine,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // After a source swap the title and artist above stay the queue's song; this says which
+            // recording is really playing.
+            ui.actualSourceLine?.let { line ->
+                Text(
+                    line, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (canSwitch) {
-                androidx.compose.material3.TextButton(
-                    onClick = { onFindSources() },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 32.dp),
-                ) {
-                    Text("切换音源", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+            if (showDynamicThirdLine) {
+                Spacer(Modifier.height(2.dp))
+                val problem = isProblemLine(ui)
+                val canSwitch = onFindSources != null &&
+                    ui.status == tech.musxi.player.ui.player.PlayerStatus.FAILED && !ui.swapSearching
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val thirdLine = thirdLineOf(ui)
+                    val canOpenInfo = !problem && onOpenSongInfo != null && thirdLine.isNotBlank()
+                    val infoInteraction = remember { MutableInteractionSource() }
+                    val infoPressed by infoInteraction.collectIsPressedAsState()
+                    Box(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .then(
+                                if (canOpenInfo) {
+                                    Modifier
+                                        .graphicsLayer { alpha = if (infoPressed) 0.55f else 1f }
+                                        .clickable(
+                                            interactionSource = infoInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClickLabel = "查看歌曲与音频链路信息",
+                                            onClick = onOpenSongInfo,
+                                        )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        OpticallyCentredText(
+                            thirdLine,
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (problem) FontWeight.Medium else FontWeight.Normal,
+                            ),
+                            color = if (problem) cs.error else cs.onSurfaceVariant,
+                        )
+                    }
+                    if (canSwitch) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { onFindSources() },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        ) {
+                            Text("切换音源", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                        }
+                    }
+                }
+            }
+        }
+        if (interactiveOnlineTitle) {
+            AnchoredMenu(
+                expanded = titleNavOpen,
+                onDismiss = { titleNavOpen = false },
+                align = MenuAlign.START,
+                preferAbove = true,
+            ) {
+                MenuHeader("歌曲导航")
+                if (ui.artist.isNotBlank() && onMoreAction != null) {
+                    MenuItem(
+                        label = "搜索歌手 · ${ui.artist}",
+                        icon = Icons.Outlined.PersonSearch,
+                        onClick = {
+                            titleNavOpen = false
+                            onMoreAction(MoreAction.SEARCH_ARTIST)
+                        },
+                    )
+                }
+                if (ui.album.isNotBlank() && onMoreAction != null) {
+                    MenuItem(
+                        label = "搜索专辑 · ${ui.album}",
+                        icon = Icons.Outlined.Album,
+                        onClick = {
+                            titleNavOpen = false
+                            onMoreAction(MoreAction.SEARCH_ALBUM)
+                        },
+                    )
+                }
+                if (onOpenSongInfo != null) {
+                    MenuItem(
+                        label = "歌曲与音频链路",
+                        icon = Icons.Outlined.Info,
+                        onClick = {
+                            titleNavOpen = false
+                            onOpenSongInfo()
+                        },
+                    )
+                }
+                if (onMoreAction != null) {
+                    MenuDivider()
+                    MenuItem(
+                        label = "复制歌名与歌手",
+                        icon = Icons.Outlined.ContentCopy,
+                        onClick = {
+                            titleNavOpen = false
+                            onMoreAction(MoreAction.COPY)
+                        },
+                    )
                 }
             }
         }
     }
 }
 
-/** 48dp: 4dp track (6dp while dragging), 12dp thumb, tabular times underneath. */
+/**
+ * Dotless elastic capsule seekbar + centered clickable quality/format-speed pill.
+ * Local recordings also plot subtle bookmark tick dots along the seek track.
+ */
 @Composable
 private fun ProgressBlock(
     ui: PlayerUi,
@@ -1023,19 +1273,21 @@ private fun ProgressBlock(
     horizontalPadding: Dp = PlayerContentInset,
     seekSlot: Any?,
     currentSlot: () -> Any?,
+    qualityMenu: QualityMenuUi? = null,
+    onShowQuality: () -> Unit = {},
+    onDismissQuality: () -> Unit = {},
+    onSelectQuality: (String) -> Unit = {},
+    localActions: LocalPlayerActions? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    // While a finger is down, the bar draws the finger's position and nothing else. Without this
-    // the service keeps reporting the old position during the drag and the thumb snaps backwards
-    // under the finger, which reads as "the app did not hear me".
     val drag = remember(seekSlot, ui.durationMs) { mutableStateOf<Float?>(null) }
     var dragFraction by drag
-    // Composition only learns whether a finger is down (the track thickens), not where it is.
     val dragging by remember(drag) { androidx.compose.runtime.derivedStateOf { drag.value != null } }
-    // The live position is read where it is drawn, never in this function's body (audit M6): the
-    // fill and the thumb read it while they are placed, the elapsed time in its own small scope.
-    // A tick (twice a second) then re-places two boxes and redraws one text, instead of
-    // recomposing and re-measuring the whole bar.
+    val trackHeight by animateDpAsState(
+        targetValue = if (dragging) 9.dp else 5.dp,
+        animationSpec = Motion.menu(),
+        label = "seekTrackHeight",
+    )
     val liveUi = androidx.compose.runtime.rememberUpdatedState(ui)
     val shownFraction: () -> Float = remember(liveProgress, drag) {
         { drag.value ?: liveProgress?.invoke()?.fraction ?: liveUi.value.progress }
@@ -1052,14 +1304,13 @@ private fun ProgressBlock(
     }
     Column(
         modifier.fillMaxWidth()
-            .height(height)
+            .heightIn(min = height)
             .padding(horizontal = horizontalPadding)
             .testTag(PlayerProgressBlockTag),
+        verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            Modifier.fillMaxWidth().height(12.dp)
-                // TalkBack: a slider it can read and set (audit M6). The value is read when the
-                // semantics are asked for; swiping up or down moves it by 5%.
+            Modifier.fillMaxWidth().height(36.dp)
                 .semantics {
                     contentDescription = "播放进度"
                     progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(shownFraction(), 0f..1f, steps = 0)
@@ -1068,8 +1319,6 @@ private fun ProgressBlock(
                         seekIfCurrent(target)
                     }
                 }
-                // Tap to jump, drag to scrub. Two detectors because a tap must land immediately
-                // while a drag only claims the pointer once it passes touch slop.
                 .pointerInput(seekSlot, ui.durationMs) {
                     detectTapGestures { offset ->
                         if (size.width > 0) {
@@ -1090,8 +1339,6 @@ private fun ProgressBlock(
                                 dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
                             }
                         },
-                        // Committed once, on release: seeking on every move would fight the
-                        // service's own position updates.
                         onDragEnd = {
                             dragFraction?.let { seekIfCurrent(it) }
                             dragFraction = null
@@ -1102,26 +1349,129 @@ private fun ProgressBlock(
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
-                Modifier.fillMaxWidth().height(if (dragging) 6.dp else 4.dp).clip(CircleShape)
-                    // Tinted, not neutral: a grey track on a tinted page reads as a leftover.
-                    .background(palette.accent.copy(alpha = if (dark) 0.32f else 0.22f)),
+                Modifier.fillMaxWidth().height(trackHeight).clip(CircleShape)
+                    .background(palette.accent.copy(alpha = if (dark) 0.30f else 0.22f)),
             )
             Box(
-                Modifier.fractionWide(shownFraction).height(if (dragging) 6.dp else 4.dp).clip(CircleShape)
+                Modifier.fractionWide(shownFraction).height(trackHeight).clip(CircleShape)
                     .background(palette.accent).testTag(PlayerProgressFillTag),
             )
-            // The thumb travels with the filled part: its right edge on the fill's end, as before.
-            Box(
-                Modifier.fillMaxWidth().thumbAt(shownFraction)
-                    .size(12.dp).clip(CircleShape).background(palette.accent),
-            )
+            val bookmarks = localActions?.bookmarkPositionsMs.orEmpty()
+            if (ui.local && ui.durationMs > 0L && bookmarks.isNotEmpty()) {
+                val durationMs = ui.durationMs.toFloat()
+                val filledTick = palette.onAccent.copy(alpha = 0.78f)
+                val unfilledTick = cs.onSurface.copy(alpha = if (dark) 0.56f else 0.42f)
+                Canvas(Modifier.fillMaxWidth().height(trackHeight)) {
+                    val r = if (dragging) 2.dp.toPx() else 1.5.dp.toPx()
+                    val cy = size.height * 0.5f
+                    val activeFraction = shownFraction().coerceIn(0f, 1f)
+                    bookmarks.forEach { posMs ->
+                        val f = (posMs / durationMs).coerceIn(0f, 1f)
+                        val cx = (size.width * f).coerceIn(r, (size.width - r).coerceAtLeast(r))
+                        drawCircle(
+                            color = if (f <= activeFraction) filledTick else unfilledTick,
+                            radius = r,
+                            center = Offset(cx, cy),
+                        )
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth()) {
-            ElapsedText(shownPositionMs, color = cs.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.widthIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                ElapsedText(shownPositionMs, color = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.weight(1f))
+            if (!ui.local) {
+                val qualityText = ui.qualityName?.takeIf { it.isNotBlank() } ?: "音质"
+                Box {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(cs.onSurface.copy(alpha = if (dark) 0.10f else 0.06f))
+                            .border(1.dp, cs.onSurface.copy(alpha = if (dark) 0.16f else 0.10f), CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "音质选择", onClick = onShowQuality)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .semantics { contentDescription = "音质选择：$qualityText" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            qualityText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = cs.onSurface,
+                        )
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    QualityMenu(
+                        menu = qualityMenu,
+                        onDismiss = onDismissQuality,
+                        onSelect = onSelectQuality,
+                    )
+                }
+            } else if (localActions?.onSelectSpeed != null) {
+                var speedMenu by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                val label = localCapsuleLabel(localActions.formatBadge, localActions.speed)
+                val speedActive = Math.round(localActions.speed * 100) / 100f != 1f
+                Box {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (speedActive) palette.accent.copy(alpha = if (dark) 0.18f else 0.12f)
+                                else cs.onSurface.copy(alpha = if (dark) 0.10f else 0.06f),
+                            )
+                            .border(
+                                1.dp,
+                                if (speedActive) palette.accent.copy(alpha = 0.42f)
+                                else cs.onSurface.copy(alpha = if (dark) 0.16f else 0.10f),
+                                CircleShape,
+                            )
+                            .clickable(role = Role.Button, onClickLabel = "格式与播放速度", onClick = { speedMenu = true })
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .semantics { contentDescription = "格式与播放速度：$label" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall.tabular.copy(fontWeight = FontWeight.Medium),
+                            color = if (speedActive) palette.accent else cs.onSurface,
+                        )
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (speedActive) palette.accent else cs.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    SpeedMenu(
+                        expanded = speedMenu,
+                        current = localActions.speed,
+                        onDismiss = { speedMenu = false },
+                        onSelect = { value ->
+                            speedMenu = false
+                            if (value != localActions.speed) localActions.onSelectSpeed.invoke(value)
+                        },
+                        subtitle = localActions.formatSubtitle,
+                    )
+                }
+            }
             Spacer(Modifier.weight(1f))
             Text(
                 formatDuration(ui.durationMs),
-                style = MaterialTheme.typography.labelSmall.tabular, color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.tabular,
+                color = cs.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = 48.dp),
             )
         }
     }
@@ -1140,21 +1490,6 @@ private fun Modifier.fractionWide(fraction: () -> Float): Modifier = layout { me
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
-/**
- * Places the content (the 12dp thumb) so its right edge is at [fraction] of the track, as the old
- * `fillMaxWidth(fraction)` box with end alignment did: at zero it sits just left of the start, at one
- * it ends on the track's end. The offset is read while placing, so the thumb moves without a
- * recomposition.
- */
-private fun Modifier.thumbAt(fraction: () -> Float): Modifier = layout { measurable, constraints ->
-    val track = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-    val placeable = measurable.measure(constraints.copy(minWidth = 0))
-    layout(track, placeable.height) {
-        val end = (track * fraction().coerceIn(0f, 1f)).roundToInt()
-        placeable.place((end - placeable.width).coerceAtLeast(0), 0)
-    }
-}
-
 /** The elapsed time, in its own scope: a tick redraws this one text and nothing around it. */
 @Composable
 private fun ElapsedText(positionMs: () -> Long, color: androidx.compose.ui.graphics.Color) {
@@ -1162,8 +1497,9 @@ private fun ElapsedText(positionMs: () -> Long, color: androidx.compose.ui.graph
 }
 
 /**
- * 80dp transport row. Only the centre button takes the accent; shuffle and repeat are deliberately
- * neutral, and they are the only two that also carry an "on" state.
+ * 80dp transport row. Centered 3-button layout for online songs and short local music (< 10 min),
+ * expanding seamlessly into a symmetric frameless 5-slot layout (`↺15 · ⏮ · ▶ · ⏭ · 30↻`) for
+ * long local audio (>= 10 min).
  */
 @Composable
 private fun TransportRow(
@@ -1172,15 +1508,8 @@ private fun TransportRow(
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onShowPlayMode: () -> Unit,
-    onShowQuality: () -> Unit,
-    playModeMenuOpen: Boolean,
-    onDismissPlayMode: () -> Unit,
-    onSelectPlayMode: (PlayMode) -> Unit,
-    qualityMenu: QualityMenuUi?,
-    onDismissQuality: () -> Unit,
-    onSelectQuality: (String) -> Unit,
     localActions: LocalPlayerActions? = null,
+    modifier: Modifier = Modifier,
     height: Dp = FullPlayerSpec.TransportHeight,
     playButtonSize: Dp = 72.dp,
     playGlyphSize: Dp = 32.dp,
@@ -1188,33 +1517,29 @@ private fun TransportRow(
     horizontalPadding: Dp = 16.dp,
 ) {
     val cs = MaterialTheme.colorScheme
-    val mode = playModeOf(ui.shuffle, ui.repeat)
     val reduced = rememberReducedMotion()
+    val onSkip = localActions?.onSkip
+    val longLocal = isLongLocalAudio(ui.local, ui.durationMs) && onSkip != null
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .height(height)
             .padding(horizontal = horizontalPadding)
             .testTag(PlayerTransportRowTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = if (longLocal) {
+            Arrangement.SpaceEvenly
+        } else {
+            Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally)
+        },
     ) {
-        // One button names the current order and opens the choice, as on PC: the glyph is the mode,
-        // so nothing has to be decoded from a shade of grey or a dot.
-        // The menu is the button's sibling in one Box so the popup anchors to the button itself.
-        Box {
+        if (longLocal) {
             TactileIconButton(
-                onClick = onShowPlayMode,
-                contentDescription = "播放顺序：${mode.label}",
+                onClick = { onSkip(-LocalSkipBackMs) },
+                contentDescription = "后退 15 秒",
                 modifier = Modifier.size(48.dp),
             ) {
-                Icon(mode.icon(), null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                Icon(Replay15Icon, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(26.dp))
             }
-            PlayModeMenu(
-                expanded = playModeMenuOpen,
-                current = mode,
-                onDismiss = onDismissPlayMode,
-                onSelect = onSelectPlayMode,
-            )
         }
         TactileIconButton(
             onClick = onPrevious,
@@ -1278,47 +1603,13 @@ private fun TransportRow(
                 modifier = Modifier.size(skipGlyphSize),
             )
         }
-        if (ui.local) {
-            // A local file has one fixed quality: its slot shows the playback speed instead, the
-            // control long recordings actually need. Same width, so the transport never moves.
-            val speed = localActions
-            val onSelectSpeed = speed?.onSelectSpeed
-            if (onSelectSpeed != null) {
-                // The chooser is the button's sibling in one Box, so the popup anchors to the button.
-                var speedMenu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-                Box {
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape)
-                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { speedMenu = true })
-                            .semantics { contentDescription = "播放速度 ${speedLabel(speed.speed)}" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            speedLabel(speed.speed),
-                            style = MaterialTheme.typography.labelLarge.tabular,
-                            color = if (speed.speed == 1f) cs.onSurfaceVariant else palette.accent,
-                        )
-                    }
-                    SpeedMenu(
-                        expanded = speedMenu,
-                        current = speed.speed,
-                        onDismiss = { speedMenu = false },
-                        onSelect = { value -> speedMenu = false; if (value != speed.speed) onSelectSpeed(value) },
-                    )
-                }
-            } else {
-                Spacer(Modifier.size(48.dp))
-            }
-        } else {
-            Box {
-                TactileIconButton(
-                    onClick = onShowQuality,
-                    contentDescription = "音质选择",
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Outlined.HighQuality, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
-                }
-                QualityMenu(menu = qualityMenu, onDismiss = onDismissQuality, onSelect = onSelectQuality)
+        if (longLocal) {
+            TactileIconButton(
+                onClick = { onSkip(LocalSkipForwardMs) },
+                contentDescription = "前进 30 秒",
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Outlined.Forward30, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(26.dp))
             }
         }
     }
@@ -1418,7 +1709,7 @@ private fun LyricsTitleBar(
     }
 }
 
-/** 48dp: output device, lyrics, queue. All neutral — none of these is the page's main action. */
+/** Bottom utility row: mirrored 4 icons online (PlayMode, Output, Lyrics, Queue) and local (PlayMode, Output, Bookmarks, Queue). */
 @Composable
 private fun ToolRow(
     onShowOutput: () -> Unit,
@@ -1426,15 +1717,20 @@ private fun ToolRow(
     onShowQueue: () -> Unit,
     lyricsActive: Boolean,
     showLyrics: Boolean = true,
-    /** Local recordings: the lyrics slot holds bookmarks. Tap adds one here, long press lists them. */
+    /** Local recordings: the lyrics slot holds bookmarks. Tap opens list, long press quick-adds current position. */
     bookmarks: LocalPlayerActions? = null,
     outputMenu: OutputMenuUi?,
     onDismissOutput: () -> Unit,
     onSelectOutput: (String) -> Unit,
     onOpenSystemOutput: () -> Unit,
+    playMode: PlayMode = PlayMode.SEQUENTIAL,
+    playModeMenuOpen: Boolean = false,
+    onShowPlayMode: () -> Unit = {},
+    onDismissPlayMode: () -> Unit = {},
+    onSelectPlayMode: (PlayMode) -> Unit = {},
     modifier: Modifier = Modifier,
     height: Dp = FullPlayerSpec.ToolRowHeight,
-    horizontalPadding: Dp = 32.dp,
+    horizontalPadding: Dp = 24.dp,
 ) {
     Row(
         modifier.fillMaxWidth()
@@ -1444,6 +1740,15 @@ private fun ToolRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
+        Box {
+            ToolIcon(playMode.icon(), "播放顺序：${playMode.label}", onShowPlayMode)
+            PlayModeMenu(
+                expanded = playModeMenuOpen,
+                current = playMode,
+                onDismiss = onDismissPlayMode,
+                onSelect = onSelectPlayMode,
+            )
+        }
         Box {
             ToolIcon(Icons.Outlined.Speaker, "输出设备", onShowOutput)
             OutputMenu(
@@ -1457,16 +1762,155 @@ private fun ToolRow(
         // hint of how to get back to the artwork.
         // The slot stays when the entry is hidden, so output and queue keep their places.
         val add = bookmarks?.onAddBookmark
+        val showBookmarks = bookmarks?.onShowBookmarks
         when {
             showLyrics -> ToolIcon(Icons.Outlined.Lyrics, "歌词", onShowLyrics, active = lyricsActive)
-            add != null -> BookmarkTool(
+            add != null || showBookmarks != null -> BookmarkTool(
                 count = bookmarks.bookmarkCount,
+                onList = showBookmarks,
                 onAdd = add,
-                onList = bookmarks.onShowBookmarks,
             )
             else -> Spacer(Modifier.size(48.dp))
         }
         ToolIcon(Icons.AutoMirrored.Outlined.QueueMusic, "播放队列", onShowQueue)
+    }
+}
+
+@Composable
+private fun LyricsOffsetPill(
+    offsetDeltaMs: Long,
+    accentColor: Color,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val secs = offsetDeltaMs / 1000.0
+    val label = if (offsetDeltaMs == 0L) "0.0s" else String.format(java.util.Locale.US, "%+.1fs", secs)
+    val minusSource = remember { MutableInteractionSource() }
+    val minusPressed by minusSource.collectIsPressedAsState()
+    val resetSource = remember { MutableInteractionSource() }
+    val resetPressed by resetSource.collectIsPressedAsState()
+    val plusSource = remember { MutableInteractionSource() }
+    val plusPressed by plusSource.collectIsPressedAsState()
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(cs.surface.copy(alpha = 0.55f))
+            .border(1.dp, cs.onSurface.copy(alpha = 0.14f), CircleShape)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clip(CircleShape)
+                .graphicsLayer { alpha = if (minusPressed) 0.5f else 1f }
+                .clickable(
+                    interactionSource = minusSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "歌词提前 0.5 秒",
+                ) { onAdjust(-500L) }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("-0.5s", style = MaterialTheme.typography.labelSmall.tabular, color = cs.onSurfaceVariant)
+        }
+        Box(
+            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clip(CircleShape)
+                .graphicsLayer { alpha = if (resetPressed && offsetDeltaMs != 0L) 0.5f else 1f }
+                .clickable(
+                    interactionSource = resetSource,
+                    indication = null,
+                    enabled = offsetDeltaMs != 0L,
+                    role = Role.Button,
+                    onClickLabel = "重置歌词偏移",
+                ) { onReset() }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall.tabular.copy(fontWeight = FontWeight.Medium),
+                color = if (offsetDeltaMs == 0L) cs.onSurfaceVariant else accentColor,
+            )
+        }
+        Box(
+            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clip(CircleShape)
+                .graphicsLayer { alpha = if (plusPressed) 0.5f else 1f }
+                .clickable(
+                    interactionSource = plusSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "歌词延后 0.5 秒",
+                ) { onAdjust(500L) }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("+0.5s", style = MaterialTheme.typography.labelSmall.tabular, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.onUnconsumedDoubleTap(
+    enabled: Boolean,
+    onDoubleTap: () -> Unit,
+): Modifier {
+    if (!enabled) return this
+    val latestOnDoubleTap = androidx.compose.runtime.rememberUpdatedState(onDoubleTap)
+    return pointerInput(Unit) {
+        val maxDistancePx = 100.dp.toPx()
+        var lastTapUpPos: Offset? = null
+        var lastTapUpTimeMs = 0L
+        awaitPointerEventScope {
+            while (true) {
+                val downEvent = awaitPointerEvent(PointerEventPass.Final)
+                val downs = downEvent.changes
+                if (downs.size != 1) continue
+                val down = downs[0]
+                if (!down.pressed || down.previousPressed || down.isConsumed) continue
+
+                val firstDownTimeMs = down.uptimeMillis
+                val startPos = down.position
+                var upPos: Offset? = null
+                var upTimeMs = 0L
+                var valid = true
+                while (valid) {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    if (event.changes.size != 1) {
+                        valid = false
+                        break
+                    }
+                    val c = event.changes[0]
+                    if (c.isConsumed || (c.position - startPos).getDistance() > viewConfiguration.touchSlop) {
+                        valid = false
+                        break
+                    }
+                    if (!c.pressed) {
+                        upPos = c.position
+                        upTimeMs = c.uptimeMillis
+                        break
+                    }
+                }
+                if (!valid || upPos == null || upTimeMs - firstDownTimeMs > viewConfiguration.longPressTimeoutMillis) {
+                    lastTapUpPos = null
+                    continue
+                }
+                val prevPos = lastTapUpPos
+                if (prevPos != null &&
+                    upTimeMs - lastTapUpTimeMs <= viewConfiguration.doubleTapTimeoutMillis &&
+                    (upPos - prevPos).getDistance() <= maxDistancePx
+                ) {
+                    lastTapUpPos = null
+                    lastTapUpTimeMs = 0L
+                    latestOnDoubleTap.value()
+                } else {
+                    lastTapUpPos = upPos
+                    lastTapUpTimeMs = upTimeMs
+                }
+            }
+        }
     }
 }
 
@@ -1507,31 +1951,40 @@ private fun ToolIcon(
 }
 
 /**
- * The bookmark button of a local recording: a tap marks where the listener is now, a long press
- * (or a tap when there are bookmarks to show) is not needed to discover them — the count beside the
- * glyph says they exist, and the long press opens the list.
+ * The bookmark button of a local recording: a tap opens the bookmark sheet; a long press
+ * quickly records the current playback position.
  */
 @Composable
-private fun BookmarkTool(count: Int, onAdd: () -> Unit, onList: (() -> Unit)?) {
+private fun BookmarkTool(count: Int, onList: (() -> Unit)?, onAdd: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
-    val haptic = tech.musxi.player.ui.theme.rememberHaptics()
+    val haptic = rememberHaptics()
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) Motion.Scale.IconPress else 1f, Motion.Heart.press(), label = "bookmarkPress")
     Box(
         Modifier
             .size(48.dp)
             .clip(CircleShape)
             .combinedClickable(
-                role = androidx.compose.ui.semantics.Role.Button,
-                onClickLabel = "在当前位置加书签",
-                onLongClickLabel = if (onList != null) "查看书签" else null,
-                onClick = onAdd,
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = if (onList != null) "查看书签" else "在当前位置加书签",
+                onLongClickLabel = if (onAdd != null) "在当前位置加书签" else null,
+                onClick = { (onList ?: onAdd)?.invoke() },
                 // One vocabulary (spec section 5): the long press plays Haptic.LONG_PRESS.
                 hapticFeedbackEnabled = false,
-                onLongClick = onList?.let { open -> { haptic(tech.musxi.player.ui.theme.Haptic.LONG_PRESS); open() } },
+                onLongClick = onAdd?.let { quickAdd -> { haptic(Haptic.LONG_PRESS); quickAdd() } },
             )
             .semantics { contentDescription = if (count > 0) "书签，已有 $count 个" else "书签" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.BookmarkAdd, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Icon(
+            if (count > 0) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+            null,
+            tint = cs.onSurfaceVariant,
+            modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+        )
         if (count > 0) {
             Text(
                 "$count",

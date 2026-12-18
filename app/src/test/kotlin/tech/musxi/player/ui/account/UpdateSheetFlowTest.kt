@@ -34,6 +34,7 @@ import tech.musxi.core.update.UpdateCheckState
 import tech.musxi.core.update.UpdateDownloadPhase
 import tech.musxi.core.update.UpdateDownloadState
 import tech.musxi.core.update.UpdateFailure
+import tech.musxi.core.update.UpdateInstallOutcome
 import tech.musxi.core.update.UpdateState
 import tech.musxi.core.update.UpdateVersion
 import tech.musxi.player.design.DesignTestApplication
@@ -260,5 +261,96 @@ class UpdateSheetFlowTest {
         showSheet(state(), mode = ThemeMode.DARK)
         compose.onNodeWithText("下载并安装").assertExists()
         capture("update_sheet_idle_dark")
+    }
+
+    @Test fun remindLaterDismissesWithoutIgnoringOrDownloading() {
+        var dismissed = 0
+        var ignored = 0
+        var downloads = 0
+        val ui = about(state())
+        compose.setContent {
+            MusxiTheme {
+                UpdateSheet(
+                    visible = true,
+                    release = ui.release,
+                    actions = UpdateActions(
+                        onIgnore = { ignored++ },
+                        onDownload = { downloads++ },
+                    ),
+                    onDismiss = { dismissed++ },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("稍后再说").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(0, ignored)
+        assertEquals(0, downloads)
+    }
+
+    @Test fun downloadTransitionsThroughVerifyToAutoInstallWhenSheetStaysOpen() {
+        var currentState by mutableStateOf(state())
+        var installs = 0
+        compose.setContent {
+            MusxiTheme {
+                UpdateSheet(
+                    visible = true,
+                    release = about(currentState).release,
+                    actions = UpdateActions(
+                        onDownload = {
+                            currentState = state(download(UpdateDownloadPhase.DOWNLOADING, received = 9_500_000L))
+                        },
+                        onInstall = { installs++ },
+                    ),
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("下载并安装").performClick()
+        compose.waitForIdle()
+        assertEquals(0, installs)
+
+        currentState = state(download(UpdateDownloadPhase.VERIFYING))
+        compose.waitForIdle()
+        assertEquals(0, installs)
+
+        currentState = state(download(UpdateDownloadPhase.READY))
+        compose.waitForIdle()
+        assertEquals(1, installs)
+    }
+
+    @Test fun cancelledInstallShowsResumeActionInReadyStep() {
+        var installs = 0
+        val cancelledState = state(download(UpdateDownloadPhase.READY)).copy(
+            installOutcome = UpdateInstallOutcome.CANCELLED,
+        )
+        showSheet(cancelledState, UpdateActions(onInstall = { installs++ }))
+        compose.onNodeWithText("安装包已校验保留，可随时继续安装").assertExists()
+        compose.onNodeWithText("稍后再说").assertExists()
+        compose.onNodeWithText("继续安装").performClick()
+        assertEquals(1, installs)
+    }
+
+    @Test fun prereleaseSwitchTogglesOnReleaseAndHidesOnDevelopment() {
+        val changes = mutableListOf<Boolean>()
+        var currentState by mutableStateOf(state())
+        compose.setContent {
+            MusxiTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    AboutCard(
+                        about(currentState),
+                        UpdateActions(onSetIncludePrerelease = { changes += it }),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("接收预发布版本").performClick()
+        assertEquals(listOf(true), changes)
+
+        currentState = state().copy(developmentBuild = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("接收预发布版本").assertDoesNotExist()
     }
 }

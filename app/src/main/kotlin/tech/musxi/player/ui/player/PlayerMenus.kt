@@ -1,9 +1,14 @@
 package tech.musxi.player.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,18 +44,27 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import tech.musxi.player.ui.theme.nowPlayingAccent
+import tech.musxi.player.ui.theme.tabular
 import tech.musxi.player.ui.components.AnchoredMenu
+import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.MenuAlign
 import tech.musxi.player.ui.components.MenuChevron
 import tech.musxi.player.ui.components.MenuDivider
@@ -84,6 +98,7 @@ data class QualityMenuUi(
     val choices: List<MenuChoice>,
     val message: String?,
     val loading: Boolean = false,
+    val subtitle: String? = null,
 )
 
 data class OutputMenuUi(val choices: List<MenuChoice>, val message: String?)
@@ -173,10 +188,11 @@ internal fun SpeedMenu(
     current: Float,
     onDismiss: () -> Unit,
     onSelect: (Float) -> Unit,
+    subtitle: String? = null,
 ) {
     val haptic = rememberHaptics()
     AnchoredMenu(expanded = expanded, onDismiss = onDismiss, align = MenuAlign.END) {
-        MenuHeader("播放速度", "只对这一条生效")
+        MenuHeader("播放速度", subtitle?.takeIf { it.isNotBlank() } ?: "只对这一条生效")
         LocalSpeeds.forEach { value ->
             MenuItem(
                 label = if (value == 1f) "${speedLabel(value)}（正常）" else speedLabel(value),
@@ -199,7 +215,7 @@ internal fun QualityMenu(
     val shown = rememberLatest(menu)
     val haptic = rememberHaptics()
     AnchoredMenu(expanded = menu != null, onDismiss = onDismiss, align = MenuAlign.END) {
-        MenuHeader("音质")
+        MenuHeader("音质", shown?.subtitle)
         if (shown != null) {
             shown.choices.forEach { choice ->
                 MenuItem(
@@ -257,17 +273,11 @@ internal fun OutputMenu(
 }
 
 /** Which page of the overflow menu is showing. */
-internal enum class MorePage { MAIN, SLEEP }
+internal enum class MorePage { MAIN, SLEEP, LYRICS }
 
 /**
- * The overflow menu under the top bar's "更多" button. [page] picks between its pages; the caller
- * owns it so that reopening the menu can always start on the first one.
- *
- * "加入歌单" is on the first page when [onManagePlaylists] is given. It closes the menu and the shell
- * opens the same playlist sheet the song menus use.
- *
- * "匹配歌词" is shown when [onMatchLyrics] is given. It closes the menu first, then calls it; the
- * caller opens the lyrics match sheet.
+ * The overflow menu under the top bar's / title row's "更多" button. [page] picks between its
+ * inline pages; the caller owns it so that reopening the menu can always start on MAIN.
  */
 @Composable
 internal fun MoreMenu(
@@ -284,8 +294,12 @@ internal fun MoreMenu(
     onFindSources: (() -> Unit)? = null,
     /** Flips "到点后播完当前…" on the timer page. The menu stays open: it is a setting, not a choice. */
     onSleepFinishTrackChange: ((Boolean) -> Unit)? = null,
+    lyricsOffsetDeltaMs: Long = 0L,
+    onAdjustLyricsOffset: ((Long) -> Unit)? = null,
+    onResetLyricsOffset: (() -> Unit)? = null,
 ) {
     val shown = rememberLatest(menu)
+    val haptic = rememberHaptics()
     AnchoredMenu(
         expanded = menu != null,
         onDismiss = onDismiss,
@@ -293,120 +307,255 @@ internal fun MoreMenu(
         preferAbove = false,
     ) {
         if (shown == null) return@AnchoredMenu
-        if (page == MorePage.SLEEP) {
-            MenuItem(
-                label = "返回",
-                onClick = { onPage(MorePage.MAIN) },
-                icon = Icons.AutoMirrored.Outlined.ArrowBack,
-            )
-            MenuDivider()
-            MenuItem(
-                label = "关闭定时",
-                onClick = { onAction(MoreAction.SLEEP_OFF) },
-                selected = shown.sleepStatus == null,
-            )
-            MenuItem(
-                label = "播完当前${shown.trackNoun}后停止",
-                onClick = { onAction(MoreAction.SLEEP_END_OF_TRACK) },
-                selected = shown.sleepEndOfTrack,
-            )
-            MenuDivider()
-            // A setting for the minute rows below it, so it sits above them and keeps the menu open.
-            if (onSleepFinishTrackChange != null) {
+        when (page) {
+            MorePage.SLEEP -> {
                 MenuItem(
-                    label = "到点后播完当前${shown.trackNoun}",
-                    onClick = { onSleepFinishTrackChange(!shown.sleepFinishTrack) },
-                    trailing = { RowSwitch(shown.sleepFinishTrack) },
-                )
-            }
-            listOf(
-                15 to MoreAction.SLEEP_15,
-                30 to MoreAction.SLEEP_30,
-                45 to MoreAction.SLEEP_45,
-                60 to MoreAction.SLEEP_60,
-                90 to MoreAction.SLEEP_90,
-            ).forEach { (minutes, action) ->
-                MenuItem(label = "$minutes 分钟", onClick = { onAction(action) })
-            }
-        } else {
-            // No song heading: the page behind already names the song, and "歌曲信息" has the rest.
-            // The card's own inset is then the same above "定时停止" as below "歌曲信息".
-            MenuItem(
-                label = "定时停止",
-                onClick = { onPage(MorePage.SLEEP) },
-                icon = Icons.Outlined.Timer,
-                supporting = shown.sleepStatus,
-                trailing = { MenuChevron() },
-            )
-            MenuDivider()
-            if (!shown.local) {
-                MenuItem(
-                    label = "搜索该歌手",
-                    onClick = { onAction(MoreAction.SEARCH_ARTIST) },
-                    icon = Icons.Outlined.PersonSearch,
-                    enabled = shown.artist.isNotBlank(),
-                )
-                MenuItem(
-                    label = "搜索该专辑",
-                    onClick = { onAction(MoreAction.SEARCH_ALBUM) },
-                    icon = Icons.Outlined.Album,
-                    enabled = shown.album.isNotBlank(),
+                    label = "返回",
+                    onClick = { onPage(MorePage.MAIN) },
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
                 )
                 MenuDivider()
-            }
-            if (onManagePlaylists != null) {
                 MenuItem(
-                    label = "加入歌单",
-                    onClick = {
-                        onDismiss()
-                        onManagePlaylists()
-                    },
-                    icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    label = "关闭定时",
+                    onClick = { onAction(MoreAction.SLEEP_OFF) },
+                    selected = shown.sleepStatus == null,
+                )
+                MenuItem(
+                    label = "播完当前${shown.trackNoun}后停止",
+                    onClick = { onAction(MoreAction.SLEEP_END_OF_TRACK) },
+                    selected = shown.sleepEndOfTrack,
+                )
+                MenuDivider()
+                // A setting for the minute rows below it, so it sits above them and keeps the menu open.
+                if (onSleepFinishTrackChange != null) {
+                    MenuItem(
+                        label = "到点后播完当前${shown.trackNoun}",
+                        onClick = { onSleepFinishTrackChange(!shown.sleepFinishTrack) },
+                        trailing = { RowSwitch(shown.sleepFinishTrack) },
+                    )
+                }
+                listOf(
+                    15 to MoreAction.SLEEP_15,
+                    30 to MoreAction.SLEEP_30,
+                    45 to MoreAction.SLEEP_45,
+                    60 to MoreAction.SLEEP_60,
+                    90 to MoreAction.SLEEP_90,
+                ).forEach { (minutes, action) ->
+                    MenuItem(label = "$minutes 分钟", onClick = { onAction(action) })
+                }
+            }
+            MorePage.LYRICS -> {
+                MenuItem(
+                    label = "返回",
+                    onClick = { onPage(MorePage.MAIN) },
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                )
+                if (onAdjustLyricsOffset != null) {
+                    MenuDivider()
+                    val secs = lyricsOffsetDeltaMs / 1000.0
+                    val offsetText = if (lyricsOffsetDeltaMs == 0L) "0.0s" else String.format(Locale.US, "%+.1fs", secs)
+                    MenuHeader("时间轴微调", if (lyricsOffsetDeltaMs == 0L) "与当前歌曲同步" else "点按中间数值可归零")
+                    val cs = MaterialTheme.colorScheme
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OffsetStepChip(
+                            label = "-0.5s",
+                            description = "歌词提前 0.5 秒",
+                            onClick = {
+                                haptic(Haptic.TICK)
+                                onAdjustLyricsOffset(-500L)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OffsetStepChip(
+                            label = offsetText,
+                            description = if (lyricsOffsetDeltaMs == 0L) "当前无偏移" else "重置歌词偏移 $offsetText",
+                            highlighted = lyricsOffsetDeltaMs != 0L,
+                            enabled = lyricsOffsetDeltaMs != 0L,
+                            onClick = {
+                                haptic(Haptic.TICK)
+                                onResetLyricsOffset?.invoke()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OffsetStepChip(
+                            label = "+0.5s",
+                            description = "歌词延后 0.5 秒",
+                            onClick = {
+                                haptic(Haptic.TICK)
+                                onAdjustLyricsOffset(500L)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (onMatchLyrics != null || onShareLyrics != null) {
+                    MenuDivider()
+                }
+                if (onMatchLyrics != null) {
+                    MenuItem(
+                        label = "匹配歌词",
+                        onClick = {
+                            onDismiss()
+                            onMatchLyrics()
+                        },
+                        icon = Icons.Outlined.Lyrics,
+                    )
+                }
+                if (onShareLyrics != null) {
+                    MenuItem(
+                        label = "分享歌词",
+                        onClick = {
+                            onDismiss()
+                            onShareLyrics()
+                        },
+                        icon = Icons.Outlined.FormatQuote,
+                    )
+                }
+            }
+            MorePage.MAIN -> {
+                // Keep "定时停止" first and "歌曲信息" last; online mode groups lyrics actions
+                // into one inline "歌词" subpage so the main menu stays concise (<= 5 items).
+                MenuItem(
+                    label = "定时停止",
+                    onClick = { onPage(MorePage.SLEEP) },
+                    icon = Icons.Outlined.Timer,
+                    supporting = shown.sleepStatus,
+                    trailing = { MenuChevron() },
+                )
+                MenuDivider()
+                if (onManagePlaylists != null) {
+                    MenuItem(
+                        label = "加入歌单",
+                        onClick = {
+                            onDismiss()
+                            onManagePlaylists()
+                        },
+                        icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    )
+                }
+                if (onFindSources != null) {
+                    MenuItem(
+                        label = "切换音源",
+                        onClick = {
+                            onDismiss()
+                            onFindSources()
+                        },
+                        icon = Icons.Outlined.SwapHoriz,
+                    )
+                }
+                if (!shown.local && (onMatchLyrics != null || onShareLyrics != null || onAdjustLyricsOffset != null)) {
+                    val offsetSupporting = if (lyricsOffsetDeltaMs != 0L) {
+                        String.format(Locale.US, "偏移 %+.1fs", lyricsOffsetDeltaMs / 1000.0)
+                    } else null
+                    MenuItem(
+                        label = "歌词",
+                        onClick = { onPage(MorePage.LYRICS) },
+                        icon = Icons.Outlined.Lyrics,
+                        supporting = offsetSupporting,
+                        trailing = { MenuChevron() },
+                    )
+                } else {
+                    if (onMatchLyrics != null) {
+                        MenuItem(
+                            label = "匹配歌词",
+                            onClick = {
+                                onDismiss()
+                                onMatchLyrics()
+                            },
+                            icon = Icons.Outlined.Lyrics,
+                        )
+                    }
+                    if (onShareLyrics != null) {
+                        MenuItem(
+                            label = "分享歌词",
+                            onClick = {
+                                onDismiss()
+                                onShareLyrics()
+                            },
+                            icon = Icons.Outlined.FormatQuote,
+                        )
+                    }
+                }
+                if (shown.local) {
+                    MenuItem(
+                        "复制名称",
+                        onClick = { onAction(MoreAction.COPY) },
+                        icon = Icons.Outlined.ContentCopy,
+                    )
+                }
+                MenuItem(
+                    if (shown.local) "分享" else "分享歌曲",
+                    onClick = { onAction(MoreAction.SHARE) },
+                    icon = Icons.Outlined.Share,
+                )
+                MenuItem(
+                    if (shown.local) "音频信息" else "歌曲信息",
+                    onClick = { onAction(MoreAction.INFO) },
+                    icon = Icons.Outlined.Info,
                 )
             }
-            // Also offered while the song plays: the user may want another platform's version.
-            if (onFindSources != null) {
-                MenuItem(
-                    label = "切换音源",
-                    onClick = {
-                        onDismiss()
-                        onFindSources()
-                    },
-                    icon = Icons.Outlined.SwapHoriz,
-                )
-            }
-            if (onMatchLyrics != null) {
-                MenuItem(
-                    label = "匹配歌词",
-                    onClick = {
-                        onDismiss()
-                        onMatchLyrics()
-                    },
-                    icon = Icons.Outlined.Lyrics,
-                )
-            }
-            if (onShareLyrics != null) {
-                MenuItem(
-                    label = "分享歌词",
-                    onClick = {
-                        onDismiss()
-                        onShareLyrics()
-                    },
-                    icon = Icons.Outlined.FormatQuote,
-                )
-            }
-            MenuItem(
-                if (shown.local) "复制名称" else "复制歌名",
-                onClick = { onAction(MoreAction.COPY) },
-                icon = Icons.Outlined.ContentCopy,
-            )
-            MenuItem("分享", onClick = { onAction(MoreAction.SHARE) }, icon = Icons.Outlined.Share)
-            MenuItem(
-                if (shown.local) "音频信息" else "歌曲信息",
-                onClick = { onAction(MoreAction.INFO) },
-                icon = Icons.Outlined.Info,
-            )
         }
+    }
+}
+
+@Composable
+private fun OffsetStepChip(
+    label: String,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val cs = MaterialTheme.colorScheme
+    val dark = cs.background.isDarkSurface()
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .background(
+                when {
+                    highlighted -> cs.primary.copy(alpha = if (dark) 0.18f else 0.12f)
+                    else -> cs.onSurface.copy(alpha = if (dark) 0.08f else 0.05f)
+                },
+            )
+            .border(
+                1.dp,
+                when {
+                    highlighted -> cs.primary.copy(alpha = 0.45f)
+                    else -> cs.onSurface.copy(alpha = if (dark) 0.14f else 0.10f)
+                },
+                CircleShape,
+            )
+            .graphicsLayer { alpha = if (pressed && enabled) 0.55f else 1f }
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.tabular.copy(
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (highlighted) cs.primary else cs.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 
@@ -417,6 +566,8 @@ private data class SongInfoSnapshot(
     val format: AudioFormatRows,
     val activeOutputDevice: String?,
     val outputInferred: Boolean,
+    val coverUrl: String?,
+    val coverSeed: String,
 )
 
 /**
@@ -436,34 +587,72 @@ internal fun SongInfoSheet(
     /** Currently selected system output route (e.g. Bluetooth / Speaker), appended to the signal path. */
     activeOutputDevice: String? = null,
     outputInferred: Boolean = false,
+    coverUrl: String? = null,
+    coverSeed: String = title,
+    savingCover: Boolean = false,
+    onSaveCover: (() -> Unit)? = null,
+    onCopyRow: ((label: String, value: String) -> Unit)? = null,
 ) {
     val shown = tech.musxi.player.ui.components.rememberLastNonNull(
-        if (visible) SongInfoSnapshot(title, rows, heading, format, activeOutputDevice, outputInferred) else null,
+        if (visible) {
+            SongInfoSnapshot(
+                title, rows, heading, format, activeOutputDevice, outputInferred,
+                coverUrl, coverSeed,
+            )
+        } else null,
     )
     MusxiSheet(visible = visible, onDismiss = onDismiss) {
         val snapshot = shown ?: return@MusxiSheet
         val cs = MaterialTheme.colorScheme
         val dark = cs.background.isDarkSurface()
-        Column(
+        Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = Space.page)
                 .padding(top = 4.dp, bottom = Space.sibling),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                snapshot.title.ifBlank { snapshot.heading },
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (snapshot.title.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    snapshot.heading,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
+            if (!snapshot.coverUrl.isNullOrBlank()) {
+                Cover(
+                    seed = snapshot.coverSeed,
+                    modifier = Modifier.size(56.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    url = snapshot.coverUrl,
                 )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    snapshot.title.ifBlank { snapshot.heading },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (snapshot.title.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        snapshot.heading,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+            if (onSaveCover != null && !snapshot.coverUrl.isNullOrBlank()) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(cs.onSurface.copy(alpha = if (dark) 0.12f else 0.07f))
+                        .clickable(enabled = !savingCover, role = Role.Button, onClick = onSaveCover)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (savingCover) "保存中…" else "保存原图",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurface,
+                    )
+                }
             }
         }
         val largeFont = isLargeFont()
@@ -476,7 +665,7 @@ internal fun SongInfoSheet(
                 .padding(horizontal = Space.page),
         ) {
             if (snapshot.rows.isNotEmpty()) {
-                InfoGroup(snapshot.rows, largeFont, labelWidth, dark)
+                InfoGroup(snapshot.rows, largeFont, labelWidth, dark, onCopyRow)
             }
             // The format facts are their own signal-path group: they describe the observed audio
             // chain boundary without inventing physical DAC claims.
@@ -581,6 +770,7 @@ private fun InfoGroup(
     largeFont: Boolean,
     labelWidth: androidx.compose.ui.unit.Dp,
     dark: Boolean,
+    onCopyRow: ((label: String, value: String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -593,10 +783,20 @@ private fun InfoGroup(
             if (index > 0) {
                 RowDivider(start = Space.inner)
             }
+            val clickMod = if (onCopyRow != null) {
+                Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = "复制$label",
+                    onClick = { onCopyRow(label, value) },
+                )
+            } else {
+                Modifier
+            }
             if (largeFont) {
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .then(clickMod)
                         .padding(horizontal = Space.inner, vertical = Space.sibling),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -607,8 +807,10 @@ private fun InfoGroup(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .then(clickMod)
                         .padding(horizontal = Space.inner, vertical = Space.sibling),
                     horizontalArrangement = Arrangement.spacedBy(RowSpec.leadGap),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         label,
@@ -622,6 +824,14 @@ private fun InfoGroup(
                         color = cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
+                    if (onCopyRow != null) {
+                        androidx.compose.material3.Icon(
+                            Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }

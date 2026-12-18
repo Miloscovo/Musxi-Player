@@ -17,6 +17,9 @@ import java.util.concurrent.Executor
 import tech.musxi.core.library.PlaybackQueue
 import tech.musxi.core.account.Platform
 import tech.musxi.core.library.ArtworkPolicy
+import tech.musxi.core.library.MediaKey
+import tech.musxi.core.library.SongSummary
+import tech.musxi.core.localaudio.LocalAudioItem
 import tech.musxi.core.playback.PlaybackFailure
 import tech.musxi.core.playback.QualityOption
 import tech.musxi.core.playback.QualityOptions
@@ -656,23 +659,33 @@ class PlaybackConnection(context: Context) {
     private fun update(player: Player) {
         if (player !== controller) return
         main.removeCallbacks(progressTick)
-        val extras = (player as? MediaController)?.sessionExtras ?: Bundle.EMPTY
+        val extras = player.sessionExtras
         fun category(key: String) = extras.getString(key)?.let { name -> PlaybackFailure.entries.firstOrNull { it.name == name } }
         val failure = category(MusxiPlaybackService.EXTRA_FAILURE)
         // Read one item's service-owned snapshot. In-band stream tags and session extras
         // may describe a different source/item while the controller changes its timeline.
-        val metadata = player.currentMediaItem?.mediaMetadata
+        val mediaItem = player.currentMediaItem
+        val mediaId = mediaItem?.mediaId
+        val metadata = mediaItem?.mediaMetadata
         val local = localQueueSnapshot.value.items.getOrNull(player.currentMediaItemIndex)
-            ?.takeIf { "local:${it.id}" == player.currentMediaItem?.mediaId }
+            ?.takeIf { "local:${it.id}" == mediaId }
+        val original = queueSnapshot.value.songs.getOrNull(player.currentMediaItemIndex)
+            ?.takeIf { it.key.stableId == mediaId }
         val queuePlatform = PlaybackMetadataSnapshot.platform(metadata?.extras?.getString(PlaybackMetadataSnapshot.EXTRA_QUEUE_PLATFORM))
         val sourcePlatform = PlaybackMetadataSnapshot.platform(metadata?.extras?.getString(PlaybackMetadataSnapshot.EXTRA_SOURCE_PLATFORM))
+        val sourceKey = sourcePlatform?.let { platform ->
+            metadata?.extras?.getString(PlaybackMetadataSnapshot.EXTRA_SOURCE_ID)?.let { id ->
+                runCatching { tech.musxi.core.library.MediaKey(platform, id) }.getOrNull()
+            }
+        }
+        val durationMs = playbackDurationMs(player.duration, local, original, sourceKey)
         val position = samplePlaybackPosition(player)
         mutable.value = PlaybackState(true, player.isPlaying,
-            player.playbackState == Player.STATE_BUFFERING, player.currentMediaItem?.mediaId,
+            player.playbackState == Player.STATE_BUFFERING, mediaId,
             if (failure != null || player.playerError != null) {
                 if (local != null) "音频暂时无法播放，请检查文件或重新授权" else "播放未完成，请重试或选择其他歌曲"
             } else null,
-            position.positionMs, player.duration.coerceAtLeast(0),
+            position.positionMs, durationMs,
             player.currentMediaItemIndex.coerceAtLeast(0), player.mediaItemCount,
             player.playWhenReady, player.playbackState == Player.STATE_ENDED,
             player.hasNextMediaItem(), player.hasPreviousMediaItem(), failure, category(MusxiPlaybackService.EXTRA_SKIPPED),
@@ -698,30 +711,26 @@ class PlaybackConnection(context: Context) {
                 else -> PlaybackRepeatMode.OFF
             },
             shuffleEnabled = player.shuffleModeEnabled,
-            sourceKey = sourcePlatform?.let { platform ->
-                metadata?.extras?.getString(PlaybackMetadataSnapshot.EXTRA_SOURCE_ID)?.let { id ->
-                    runCatching { tech.musxi.core.library.MediaKey(platform, id) }.getOrNull()
-                }
-            },
+            sourceKey = sourceKey,
             qualityName = extras.getString(MusxiPlaybackService.EXTRA_QUALITY_NAME),
             stopped = player.playbackState == Player.STATE_IDLE,
-            restoringLocalQueue = extras.getBoolean(MusxiPlaybackService.EXTRA_RESTORING_LOCAL_QUEUE),
+            // Session extras and the timeline arrive separately. A published slot
+            // with no controller item yet is still being restored, not an empty queue.
+            restoringLocalQueue = extras.getBoolean(MusxiPlaybackService.EXTRA_RESTORING_LOCAL_QUEUE) ||
+                (mediaId == null && extras.getString(MusxiPlaybackService.EXTRA_CURRENT_TICKET) != null),
             failureReason = failure?.let { coarse -> tech.musxi.core.playback.PlaybackFailureReason(
                 tech.musxi.core.playback.FailureReason.entries.firstOrNull {
                     it.name == extras.getString(MusxiPlaybackService.EXTRA_FAILURE_REASON)
                 } ?: tech.musxi.core.playback.FailureReason.fromFailure(coarse),
                 PlaybackMetadataSnapshot.platform(extras.getString(MusxiPlaybackService.EXTRA_FAILURE_PLATFORM))) },
-            original = queueSnapshot.value.songs.getOrNull(player.currentMediaItemIndex)
-                ?.takeIf { it.key.stableId == player.currentMediaItem?.mediaId },
-            actualSource = sourcePlatform?.let { platform ->
-                metadata?.extras?.getString(PlaybackMetadataSnapshot.EXTRA_SOURCE_ID)?.let { id ->
-                    runCatching { tech.musxi.core.library.SongSummary(tech.musxi.core.library.MediaKey(platform, id),
-                        metadata.title?.toString().orEmpty(),
-                        metadata.extras?.getStringArrayList(PlaybackMetadataSnapshot.EXTRA_SOURCE_ARTISTS)?.toList()
-                            ?: listOfNotNull(metadata.artist?.toString()),
-                        metadata.albumTitle?.toString().orEmpty(), player.duration.coerceAtLeast(0),
-                        ArtworkPolicy.sanitize(platform, metadata.artworkUri?.toString())) }.getOrNull()
-                }
+            original = original,
+            actualSource = sourceKey?.let { key ->
+                runCatching { tech.musxi.core.library.SongSummary(key,
+                    metadata?.title?.toString().orEmpty(),
+                    metadata?.extras?.getStringArrayList(PlaybackMetadataSnapshot.EXTRA_SOURCE_ARTISTS)?.toList()
+                        ?: listOfNotNull(metadata?.artist?.toString()),
+                    metadata?.albumTitle?.toString().orEmpty(), durationMs,
+                    ArtworkPolicy.sanitize(key.platform, metadata?.artworkUri?.toString())) }.getOrNull()
             },
             outputDevice = outputs.value.devices.firstOrNull { it.selected },
             outputInferred = outputs.value.inferred,
@@ -758,4 +767,18 @@ class PlaybackConnection(context: Context) {
         private const val VALIDATION_EXPIRY_MS = 60_000L
         private const val VALIDATION_ACK_DELAY_MS = 2_000L
     }
+}
+
+/** Idle Media3 timelines have no duration yet. Both queue items have already been matched by media ID. */
+internal fun playbackDurationMs(
+    playerDurationMs: Long,
+    local: LocalAudioItem?,
+    original: SongSummary?,
+    sourceKey: MediaKey?,
+): Long = when {
+    playerDurationMs > 0 -> playerDurationMs
+    local != null -> local.segment?.let { it.durationMs.coerceAtLeast(0L) }
+        ?: (local.metadata.durationMs ?: 0L).coerceAtLeast(0L)
+    original != null && (sourceKey == null || sourceKey == original.key) -> original.durationMs.coerceAtLeast(0L)
+    else -> 0L
 }

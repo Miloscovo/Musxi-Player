@@ -49,6 +49,7 @@ data class UpdateState(
     val justUpdatedFrom: String? = null,
     val meteredNetwork: Boolean = true,
     val installOutcome: UpdateInstallOutcome? = null,
+    val includePrerelease: Boolean = false,
 )
 
 object DailyUpdatePolicy {

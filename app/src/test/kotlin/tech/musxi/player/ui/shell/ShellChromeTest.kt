@@ -5,7 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -15,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -329,5 +332,145 @@ class ShellChromeTest {
         compose.waitForIdle()
         assertEquals(1, playerClicks)
         assertEquals(0, pageClicks)
+    }
+
+    @Test
+    fun playerAnchoredMenuHoistsIntoPlayerGlassOverlayAndBeatsPlayerBack() {
+        var playerMenuOpen by mutableStateOf(true)
+        var sheetOverPlayerOpen by mutableStateOf(true)
+        var sheetMenuOpen by mutableStateOf(false)
+        var playerExpanded by mutableStateOf(true)
+        var playerClicks = 0
+        var pageClicks = 0
+        lateinit var playerMenuOverlay: MenuOverlayState
+        lateinit var pageMenuOverlay: MenuOverlayState
+
+        compose.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            MusxiTheme {
+                val menus = remember { PlayerMenusState() }
+                val progress = rememberPlayerProgress(
+                    expanded = playerExpanded,
+                    onExpandedChange = { playerExpanded = it },
+                )
+                val scrollChrome = remember { ScrollChrome() }
+                val swipe = rememberSwipeSwitchState()
+                pageMenuOverlay = remember { MenuOverlayState() }
+                playerMenuOverlay = remember { MenuOverlayState() }
+                val dialogOverlay = remember { DialogOverlayState() }
+                val selectionHost = remember { LocalSelectionBarHost() }
+                val dockHeightNow = remember { mutableIntStateOf(0) }
+
+                ShellOverlayLayout(
+                    transparencyEnabled = true,
+                    nowPlaying = null,
+                    scrollChrome = scrollChrome,
+                    swipe = swipe,
+                    menuOverlay = pageMenuOverlay,
+                    playerMenuOverlay = playerMenuOverlay,
+                    dialogOverlay = dialogOverlay,
+                    localSelectionOverlay = selectionHost,
+                    dockHeightNow = dockHeightNow,
+                    dockHidden = false,
+                    dockFolded = false,
+                    localSelecting = false,
+                    onLibraryTab = true,
+                    interfaceWallpaperBar = false,
+                    interfaceWallpaperFraming = false,
+                    playerWallpaperBar = false,
+                    playerWallpaperFraming = false,
+                    playerActive = playerExpanded || progress.busy,
+                    playerProgress = progress,
+                    miniPlayer = MiniPlayerUi(visible = true, title = "晴天"),
+                    tab = ShellTab.LIBRARY,
+                    badges = emptySet(),
+                    dockNotice = null,
+                    onSelectTab = {},
+                    onMiniBounds = {},
+                    onExpandPlayer = { playerExpanded = true },
+                    onPlayPause = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onNoticeAction = {},
+                    onPlayerBack = {
+                        handlePlayerBack(
+                            menus = menus,
+                            isWideWindow = false,
+                            lyricsMode = false,
+                            showPlayer = playerExpanded,
+                            onExitLyrics = {},
+                            onCollapsePlayer = { progress.collapse() },
+                        )
+                    },
+                    onCancelPlayerWallpaperBar = {},
+                    onCancelInterfaceWallpaperBar = {},
+                    playerLayer = {
+                        if (playerExpanded) {
+                            Box(Modifier.fillMaxSize().clickable { playerClicks++ }) {
+                                Text("PlayerBody")
+                                Box(Modifier.size(48.dp)) {
+                                    AnchoredMenu(
+                                        expanded = playerMenuOpen,
+                                        onDismiss = { playerMenuOpen = false },
+                                    ) {
+                                        MenuItem("PlayerMenuItem", onClick = {})
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    overPlayer = {
+                        MusxiSheet(
+                            visible = sheetOverPlayerOpen,
+                            onDismiss = { sheetOverPlayerOpen = false },
+                        ) {
+                            Column {
+                                Text("OverPlayerSheet")
+                                Box(Modifier.size(48.dp)) {
+                                    AnchoredMenu(
+                                        expanded = sheetMenuOpen,
+                                        onDismiss = { sheetMenuOpen = false },
+                                    ) {
+                                        MenuItem("SheetMenuItem", onClick = {})
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    playlistDialogs = {},
+                ) {
+                    Box(Modifier.fillMaxSize().clickable { pageClicks++ }) {
+                        Text("PageContent")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // 1. L1 menu inside playerLayer hoists into playerMenuOverlay (glass), beating overPlayer sheet & Back.
+        assertTrue(playerMenuOverlay.open)
+        assertFalse(pageMenuOverlay.open)
+        compose.onNodeWithText("PlayerMenuItem").assertIsDisplayed()
+        pressBack()
+        assertFalse(playerMenuOpen)
+        assertTrue(sheetOverPlayerOpen)
+        assertTrue(playerExpanded)
+        assertEquals(0, playerClicks)
+        assertEquals(0, pageClicks)
+
+        // 2. Menu inside overPlayer Sheet stays an L2 Popup (does not enter playerMenuOverlay or pageMenuOverlay).
+        sheetMenuOpen = true
+        compose.waitForIdle()
+        compose.onNodeWithText("SheetMenuItem").assertIsDisplayed()
+        assertFalse(playerMenuOverlay.open)
+        assertFalse(pageMenuOverlay.open)
+        sheetMenuOpen = false
+        compose.waitForIdle()
+
+        // 3. Remaining Back presses peel the sheet then collapse the player.
+        pressBack()
+        assertFalse(sheetOverPlayerOpen)
+        pressBack()
+        assertFalse(playerExpanded)
     }
 }

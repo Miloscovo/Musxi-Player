@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Replay
@@ -66,22 +67,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tech.musxi.core.localaudio.LocalAudioProgressFilter
+import tech.musxi.player.ui.components.AcrylicThumbCover
+import tech.musxi.player.ui.components.acrylicThumbAccent
 import tech.musxi.player.ui.components.AnchoredMenu
 import tech.musxi.player.ui.components.AutoLoadMore
 import tech.musxi.player.ui.components.Cover
 import tech.musxi.player.ui.components.GlassStyle
 import tech.musxi.player.ui.components.LoadMorePill
+import tech.musxi.player.ui.components.LocalCoverStyle
 import tech.musxi.player.ui.components.MenuAlign
 import tech.musxi.player.ui.components.MenuHeader
 import tech.musxi.player.ui.components.MenuItem
@@ -101,9 +109,11 @@ import tech.musxi.player.ui.components.CardRow
 import tech.musxi.player.ui.components.expandedTouchSlot
 import tech.musxi.player.ui.components.glass
 import tech.musxi.player.ui.components.listLines
+import tech.musxi.player.ui.components.localAcrylicHue
 import tech.musxi.player.ui.components.sheetGlass
 import tech.musxi.player.ui.theme.Haptic
 import tech.musxi.player.ui.theme.Space
+import tech.musxi.player.ui.theme.isDarkSurface
 import tech.musxi.player.ui.theme.nowPlayingAccent
 import tech.musxi.player.ui.theme.rememberHaptics
 import tech.musxi.player.ui.theme.tabular
@@ -293,12 +303,34 @@ private fun FolderRow(
     onLongClick: () -> Unit, onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = cs.background.isDarkSurface()
+    val folderHue = remember(folder.name) { localAcrylicHue(folder.name, folder.name) }
+    val folderBg = remember(folderHue, dark) {
+        if (dark) {
+            Brush.linearGradient(
+                listOf(
+                    Color.hsl(folderHue, 0.34f, 0.24f),
+                    Color.hsl((folderHue + 22f) % 360f, 0.30f, 0.16f),
+                ),
+            )
+        } else {
+            Brush.linearGradient(
+                listOf(
+                    Color.hsl(folderHue, 0.48f, 0.93f),
+                    Color.hsl((folderHue + 24f) % 360f, 0.42f, 0.87f),
+                ),
+            )
+        }
+    }
+    val folderTint = remember(folderHue, dark) {
+        if (dark) Color.hsl(folderHue, 0.65f, 0.74f) else Color.hsl(folderHue, 0.52f, 0.38f)
+    }
     PlainRow(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "文件夹操作", menuOpen = menuOpen) {
         Box(
-            Modifier.size(RowSpec.cover).clip(MaterialTheme.shapes.small).background(cs.surfaceContainerHigh),
+            Modifier.size(RowSpec.cover).clip(MaterialTheme.shapes.small).background(folderBg),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.FolderOpen, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Icon(Icons.Outlined.FolderOpen, null, tint = folderTint, modifier = Modifier.size(22.dp))
             if (artwork != null) coil3.compose.AsyncImage(
                 model = artwork, contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -573,6 +605,7 @@ fun LocalFolderPage(
                 AudioRow(
                     row = row,
                     index = index,
+                    folderName = if (unfiled) null else ui.folder.name,
                     playing = row.id == ui.playingId,
                     selecting = ui.selecting,
                     selected = row.id in ui.selected,
@@ -581,7 +614,7 @@ fun LocalFolderPage(
                     onMore = { onMore(row.id) },
                     menu = { rowMenu(row.id) },
                 )
-                if (index < shownRows.lastIndex) RowDivider(start = 36.dp)
+                if (index < shownRows.lastIndex) RowDivider(start = RowSpec.textStart(RowSpec.coverCompact))
             }
             if (searchingActive) {
                 if (search.hasMore || search.loadingMore || search.loadMoreError != null) {
@@ -823,6 +856,7 @@ private fun FolderHeader(
 private fun AudioRow(
     row: LocalAudioRowUi,
     index: Int,
+    folderName: String?,
     playing: Boolean,
     selecting: Boolean,
     selected: Boolean,
@@ -832,6 +866,7 @@ private fun AudioRow(
     menu: @Composable () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = cs.background.isDarkSurface()
     val accent = nowPlayingAccent()
     val lines = listLines()
     val haptic = rememberHaptics()
@@ -845,34 +880,63 @@ private fun AudioRow(
                 hapticFeedbackEnabled = false,
                 onLongClick = { haptic(Haptic.LONG_PRESS); onLongClick() },
             )
-            .semantics { if (selecting) this.selected = selected }
+            .semantics {
+                if (selecting) {
+                    this.selected = selected
+                    this.toggleableState = ToggleableState(selected)
+                }
+            }
             .heightIn(min = RowSpec.minHeight)
             .padding(vertical = RowSpec.vertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
-            when {
-                selecting -> RowCheckbox(selected)
-                playing -> PlayingBars(accent)
-                else -> Text(
-                    "${index + 1}",
-                    style = MaterialTheme.typography.labelMedium.tabular,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                )
+        if (selecting) {
+            Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
+                RowCheckbox(selected)
             }
         }
-        // The recording's own picture when it has one (its embedded art, or a frame of a video);
-        // nothing at all otherwise, so a list of plain recordings does not fill up with placeholders.
         val artwork = row.artworkKey?.let { LocalArtworkFile.current(it) }
-        if (artwork != null) {
-            coil3.compose.AsyncImage(
-                model = artwork,
-                contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.size(RowSpec.coverCompact).clip(MaterialTheme.shapes.small),
-            )
-            Spacer(Modifier.width(12.dp))
+        val thumbStyle = row.localCover ?: LocalCoverStyle(
+            groupSeed = folderName?.takeIf { it.isNotBlank() } ?: row.title,
+            trackSeed = row.title,
+            trackNumber = index + 1,
+            video = row.video,
+        )
+        Box(
+            Modifier.size(RowSpec.coverCompact).clip(MaterialTheme.shapes.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (artwork != null) {
+                coil3.compose.AsyncImage(
+                    model = artwork,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+                if (playing) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(if (dark) Color.Black.copy(alpha = 0.44f) else Color.White.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlayingBars(accent, tallest = 14.dp, onPage = false)
+                    }
+                }
+            } else {
+                AcrylicThumbCover(
+                    style = thumbStyle,
+                    dark = dark,
+                    modifier = Modifier.matchParentSize(),
+                    shape = MaterialTheme.shapes.small,
+                    hideGlyph = playing,
+                )
+                if (playing) {
+                    PlayingBars(acrylicThumbAccent(thumbStyle, dark), tallest = 14.dp, onPage = false)
+                }
+            }
         }
+        Spacer(Modifier.width(RowSpec.leadGap))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (row.video) {
@@ -951,12 +1015,13 @@ enum class LocalBatchAction(val label: String, val icon: ImageVector) {
     ADD("加入", Icons.AutoMirrored.Outlined.PlaylistAdd),
     MOVE("移到", Icons.AutoMirrored.Outlined.DriveFileMove),
     REMOVE("移出", Icons.Outlined.PlaylistRemove),
+    ARTWORK("封面", Icons.Outlined.Image),
     CHECK("检查", Icons.AutoMirrored.Outlined.FactCheck),
     DELETE("删除", Icons.Outlined.DeleteOutline),
 }
 
 /**
- * The bar shown while picking: five plain actions, the destructive one last and red. It sits where
+ * The bar shown while picking: plain actions with the destructive one last and red. It sits where
  * the dock sits, so the caller hides the dock while it shows and uses the same regular glass chrome.
  */
 @Composable
@@ -971,8 +1036,7 @@ fun LocalSelectionBar(
     val shape = MaterialTheme.shapes.extraLarge
     Box(modifier.fillMaxWidth().glass(sheetGlass(), shape, GlassStyle.REGULAR)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { action ->
@@ -980,10 +1044,11 @@ fun LocalSelectionBar(
                 val enabled = count > 0
                 Column(
                     Modifier
+                        .weight(1f)
                         .clip(LocalBatchItemShape)
                         .combinedClickable(enabled = enabled, role = Role.Button, onClick = { onAction(action) })
                         .heightIn(min = LocalAudioSpec.touchTarget)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 2.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -994,7 +1059,13 @@ fun LocalSelectionBar(
                     }
                     Icon(action.icon, null, tint = tint, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.height(3.dp))
-                    Text(action.label, style = MaterialTheme.typography.labelSmall, color = tint)
+                    Text(
+                        action.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

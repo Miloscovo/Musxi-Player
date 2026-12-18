@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -141,6 +142,11 @@ fun LyricsBlock(
     horizontalPadding: Dp = 20.dp,
     /** Long-pressing a non-blank lyric line opens the lyric share card studio on that line. */
     onShareLyricLine: ((Int) -> Unit)? = null,
+    /** Opens manual lyrics matching directly from empty/unavailable states. */
+    onMatchLyrics: (() -> Unit)? = null,
+    /** Kept for call-site compatibility; chrome dimming uses double-tap on unconsumed space in [FullPlayer]. */
+    @Suppress("UNUSED_PARAMETER")
+    onTapBlank: (() -> Unit)? = null,
 ) {
     val sizes = lyricsTextSizes(fontSize).scaledBy(sizeScale)
     val timedSizes = sizes.copy(
@@ -167,12 +173,16 @@ fun LyricsBlock(
                 onShareLyricLine = onShareLyricLine,
             )
             LyricsPhase.PLAIN -> PlainLyrics(ui, sizes, alignment, horizontalPadding)
-            LyricsPhase.EMPTY -> EmptyLyrics(Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding))
+            LyricsPhase.EMPTY -> EmptyLyrics(
+                onMatchLyrics = onMatchLyrics,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
+            )
             LyricsPhase.ERROR -> FailedLyrics(
                 ui.errorKind,
                 onRetry,
                 onRelogin,
-                Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
+                onMatchLyrics = onMatchLyrics,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
             )
         }
 
@@ -496,7 +506,7 @@ private fun TimedLyrics(
                     translationFontWeight = translationFontWeight,
                     inactiveBlur = inactiveBlur,
                     horizontalPadding = horizontalPadding,
-                    onSeek = if (readOnly) null else ({ onSeekLine(line.timeMs) }),
+                    onSeek = if (readOnly) null else ({ onSeekLine(ui.playbackTimeOf(line.timeMs)) }),
                     onLongPressShare = if (
                         readOnly ||
                         onShareLyricLine == null ||
@@ -1104,13 +1114,23 @@ private fun PlainLyrics(
 }
 
 @Composable
-private fun EmptyLyrics(modifier: Modifier = Modifier) {
-    Text(
-        "这首歌没有歌词",
-        modifier = modifier,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+private fun EmptyLyrics(
+    onMatchLyrics: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "这首歌没有歌词",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (onMatchLyrics != null) {
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onMatchLyrics) {
+                Text("手动匹配歌词", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
 }
 
 /**
@@ -1125,6 +1145,7 @@ private fun FailedLyrics(
     kind: LyricsErrorKind,
     onRetry: () -> Unit,
     onRelogin: () -> Unit,
+    onMatchLyrics: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1168,7 +1189,12 @@ private fun FailedLyrics(
                     Text("重新登录", style = MaterialTheme.typography.labelLarge)
                 }
             }
-            LyricsErrorKind.UNAVAILABLE -> Unit
+            LyricsErrorKind.UNAVAILABLE -> if (onMatchLyrics != null) {
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onMatchLyrics) {
+                    Text("手动匹配歌词", style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

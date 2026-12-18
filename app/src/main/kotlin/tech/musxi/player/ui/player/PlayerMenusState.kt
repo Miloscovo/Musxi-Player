@@ -85,7 +85,7 @@ internal class PlayerMenusState(
         qualityError = result.isFailure
     }
 
-    fun qualityMenuUi(localPlaying: Boolean): QualityMenuUi? {
+    fun qualityMenuUi(localPlaying: Boolean, subtitle: String? = null): QualityMenuUi? {
         if (!showQuality || localPlaying) return null
         val options = qualityOptions
         return QualityMenuUi(
@@ -99,6 +99,7 @@ internal class PlayerMenusState(
                 else -> null
             },
             loading = qualityLoading,
+            subtitle = subtitle,
         )
     }
 

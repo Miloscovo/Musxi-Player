@@ -149,6 +149,27 @@ interface LocalAudioController {
     fun clearCustomArtwork(audioId: String, result: (Result<Unit>) -> Unit) {
         result(Result.failure(UnsupportedOperationException()))
     }
+    /** Applies one cropped image across multiple recordings (e.g. a folder or whole-track CUE). */
+    fun setCustomArtworkBatch(
+        audioIds: List<String>,
+        image: Uri,
+        grantedFlags: Int,
+        crop: LocalArtworkCrop? = null,
+        wholeFolderId: String? = null,
+        result: (Result<Unit>) -> Unit,
+    ) {
+        if (audioIds.size == 1 && wholeFolderId == null) setCustomArtwork(audioIds.single(), image, grantedFlags, crop, result)
+        else result(Result.failure(UnsupportedOperationException()))
+    }
+    /** Drops custom covers across multiple recordings so each falls back to embedded art or acrylic sleeve. */
+    fun clearCustomArtworkBatch(audioIds: List<String>, result: (Result<Unit>) -> Unit) {
+        if (audioIds.size == 1) clearCustomArtwork(audioIds.single(), result)
+        else result(Result.failure(UnsupportedOperationException()))
+    }
+    /** Applies [sourceAudioId]'s custom cover onto every recording in [targetAudioIds]. */
+    fun copyCustomArtworkToBatch(sourceAudioId: String, targetAudioIds: List<String>, result: (Result<Unit>) -> Unit) {
+        result(Result.failure(UnsupportedOperationException()))
+    }
 
     fun exportAudio(audioId: String, target: Uri, grantedFlags: Int, result: (Result<LocalAudioExportResult>) -> Unit) {
         result(Result.failure(LocalAudioFailure(LocalAudioError.STORAGE_FAILED)))
@@ -294,6 +315,22 @@ class AppLocalAudioController(private val app: MusxiApplication) : LocalAudioCon
         repo.setCustomArtwork(audioId, image, grantedFlags, crop, result)
     }
     override fun clearCustomArtwork(audioId: String, result: (Result<Unit>) -> Unit) { repo.clearCustomArtwork(audioId, result) }
+    override fun setCustomArtworkBatch(
+        audioIds: List<String>,
+        image: Uri,
+        grantedFlags: Int,
+        crop: LocalArtworkCrop?,
+        wholeFolderId: String?,
+        result: (Result<Unit>) -> Unit,
+    ) {
+        repo.setCustomArtworkBatch(audioIds, image, grantedFlags, crop, wholeFolderId, result)
+    }
+    override fun clearCustomArtworkBatch(audioIds: List<String>, result: (Result<Unit>) -> Unit) {
+        repo.clearCustomArtworkBatch(audioIds, result)
+    }
+    override fun copyCustomArtworkToBatch(sourceAudioId: String, targetAudioIds: List<String>, result: (Result<Unit>) -> Unit) {
+        repo.copyCustomArtworkToBatch(sourceAudioId, targetAudioIds, result)
+    }
     override fun exportAudio(audioId: String, target: Uri, grantedFlags: Int, result: (Result<LocalAudioExportResult>) -> Unit) {
         repo.exportAudio(audioId, target, grantedFlags, result)
     }

@@ -67,21 +67,24 @@ half4 main(float2 fragCoord) {
     // Base vertical wash matches the static cover palette so transitions never jump.
     half3 base = mix(colorTop.rgb, colorBottom.rgb, clamp(uv.y, 0.0, 1.0));
 
-    // Two gentle slow-drifting radial lobes.
-    float2 c1 = float2(0.28 + 0.16 * sin(t), 0.24 + 0.12 * cos(t * 0.7));
-    float2 c2 = float2(0.76 + 0.14 * cos(t * 0.8), 0.68 + 0.14 * sin(t * 0.6));
+    // Three gentle slow-drifting watercolor lobes for richer depth and crisp light-mode clarity.
+    float2 c1 = float2(0.24 + 0.16 * sin(t), 0.20 + 0.12 * cos(t * 0.7));
+    float2 c2 = float2(0.78 + 0.14 * cos(t * 0.8), 0.64 + 0.14 * sin(t * 0.6));
+    float2 c3 = float2(0.52 + 0.12 * sin(t * 0.5 + 1.4), 0.36 + 0.10 * cos(t * 0.9));
 
     float d1 = length((uv - c1) * float2(1.0, 1.15));
     float d2 = length((uv - c2) * float2(1.0, 1.15));
+    float d3 = length((uv - c3) * float2(1.05, 1.0));
 
     float lobe1 = smoothstep(0.95, 0.0, d1);
     float lobe2 = smoothstep(0.90, 0.0, d2);
+    float lobe3 = smoothstep(0.82, 0.0, d3);
 
-    float glowStrength = darkMode > 0.5 ? 0.22 : 0.14;
-    float liftStrength = darkMode > 0.5 ? 0.10 : 0.08;
+    float glowStrength = darkMode > 0.5 ? 0.28 : 0.22;
+    float liftStrength = darkMode > 0.5 ? 0.12 : 0.12;
 
-    half3 blended = mix(base, colorGlow.rgb, clamp(lobe1 * glowStrength, 0.0, 0.30));
-    blended = mix(blended, colorTop.rgb, clamp(lobe2 * liftStrength, 0.0, 0.18));
+    half3 blended = mix(base, colorGlow.rgb, clamp(lobe1 * glowStrength + lobe3 * glowStrength * 0.45, 0.0, 0.34));
+    blended = mix(blended, colorTop.rgb, clamp(lobe2 * liftStrength, 0.0, 0.20));
     return half4(blended, 1.0);
 }
 """

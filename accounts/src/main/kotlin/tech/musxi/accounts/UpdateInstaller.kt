@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import java.io.File
 import java.security.MessageDigest
-import java.util.UUID
 import tech.musxi.core.update.*
 
 @Suppress("DEPRECATION")
@@ -31,9 +30,25 @@ internal fun verifyApkUpdate(context: Context, file: File, manifest: UpdateManif
 }
 
 /** Session result is addressed to an unexported receiver and bound to a random one-use token. */
-internal class UpdateInstaller(private val context: Context, callback: (UpdateFailure?) -> Unit) {
+internal class UpdateInstaller(private val context: Context, callback: (String, UpdateFailure?) -> Unit) {
+    private val commitGate = Any()
+    private val preferences = context.getSharedPreferences("update-install", Context.MODE_PRIVATE)
     init { UpdateInstallReceiver.callback = callback }
-    fun install(file: File, bytes: Long) {
+
+    /** Invalidate pending confirmation and detach its session ID for background cleanup. */
+    fun invalidate(token: String): Int? = synchronized(commitGate) {
+        if (preferences.getString("token", null) != token) return@synchronized null
+        val sessionId = preferences.getInt("session", -1)
+        preferences.edit().clear().apply()
+        sessionId.takeIf { it >= 0 }
+    }
+
+    fun abandon(sessionId: Int) {
+        runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+    }
+
+    fun install(file: File, bytes: Long, token: String, isCurrent: () -> Boolean) {
+        if (!isCurrent()) throw UpdateException(UpdateFailure.RELEASE_CHANGED)
         if (!context.packageManager.canRequestPackageInstalls()) throw UpdateException(UpdateFailure.PERMISSION_DENIED)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -44,21 +59,23 @@ internal class UpdateInstaller(private val context: Context, callback: (UpdateFa
         val sessionId = try { installer.createSession(params) }
             catch (_: SecurityException) { throw UpdateException(UpdateFailure.PERMISSION_DENIED) }
             catch (_: java.io.IOException) { throw UpdateException(UpdateFailure.STORAGE) }
-        val preferences = context.getSharedPreferences("update-install", Context.MODE_PRIVATE)
-        val token = UUID.randomUUID().toString()
         try {
-            if (!preferences.edit().putString("token", token).putInt("session", sessionId).commit()) throw UpdateException(UpdateFailure.STORAGE)
             installer.openSession(sessionId).use { session ->
                 session.openWrite("base.apk", 0, bytes).use { output -> file.inputStream().use { it.copyTo(output) }; session.fsync(output) }
                 val intent = Intent(context, UpdateInstallReceiver::class.java).setAction("${context.packageName}.UPDATE_RESULT")
                     .putExtra("token", token)
                 val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 val pending = PendingIntent.getBroadcast(context, sessionId, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
-                session.commit(pending.intentSender)
+                synchronized(commitGate) {
+                    if (!isCurrent()) throw UpdateException(UpdateFailure.RELEASE_CHANGED)
+                    if (!preferences.edit().putString("token", token).putInt("session", sessionId).commit())
+                        throw UpdateException(UpdateFailure.STORAGE)
+                    session.commit(pending.intentSender)
+                }
             }
         } catch (error: Exception) {
-            runCatching { installer.abandonSession(sessionId) }
-            preferences.edit().clear().apply()
+            invalidate(token)
+            abandon(sessionId)
             if (error is UpdateException) throw error
             throw UpdateException(when (error) {
                 is SecurityException -> UpdateFailure.PERMISSION_DENIED
@@ -90,7 +107,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateFailure.STORAGE
             else -> UpdateFailure.INSTALL_FAILED
         }
-        callback?.invoke(failure)
+        callback?.invoke(token, failure)
     }
-    companion object { internal var callback: ((UpdateFailure?) -> Unit)? = null }
+    companion object { internal var callback: ((String, UpdateFailure?) -> Unit)? = null }
 }

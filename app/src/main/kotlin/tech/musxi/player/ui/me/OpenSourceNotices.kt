@@ -1,21 +1,29 @@
 package tech.musxi.player.ui.me
 
 /** Grouping of open-source notices grounded in THIRD_PARTY_NOTICES.md. */
-enum class OpenSourceCategory(val title: String, val footer: String? = null) {
+enum class OpenSourceCategory(
+    val title: String,
+    val usageNote: String,
+    val footer: String? = null,
+) {
     PROJECT(
         title = "项目与上游",
+        usageNote = "Musxi 项目自身及其上游源码。",
         footer = "本应用为自由软件，遵循 GNU GPL-3.0-or-later 许可协议。",
     ),
     LIBRARIES(
         title = "界面与运行库",
+        usageNote = "作为运行时依赖随应用一同分发。",
         footer = "仅列出随应用分发的运行时开源库与组件，不含仅用于测试的工具。",
     ),
     PROTOCOLS(
         title = "平台协议研究与适配致谢",
+        usageNote = "仅作平台接口兼容研究参考，不代表平台官方授权。",
         footer = "平台接口研究仅用于个人多源播放兼容，不代表平台官方授权或内嵌官方 SDK。",
     ),
     DESIGN(
         title = "设计参考致谢",
+        usageNote = "仅作交互与视觉参考，未复用任何代码或资源。",
         footer = "仅作交互与视觉体验参考，未引入源码或资源。",
     ),
 }
@@ -272,6 +280,30 @@ private val TrustedOpenSourceUrls: Set<String> =
 
 fun openSourceEntryById(id: String): OpenSourceEntry? =
     OpenSourceCatalog.firstOrNull { it.id == id }
+
+/** Broad license family used for restrained semantic pill tinting. */
+enum class LicenseFamily { GPL, APACHE, PERMISSIVE, OTHER }
+
+fun licenseFamily(license: String): LicenseFamily = when {
+    "GPL" in license -> LicenseFamily.GPL
+    license.startsWith("Apache") -> LicenseFamily.APACHE
+    "MIT" in license || "BSD" in license -> LicenseFamily.PERMISSIVE
+    else -> LicenseFamily.OTHER
+}
+
+const val LicenseSummaryFallback = "详见许可原文。"
+
+/** Concise plain-Chinese summary of the license terms for inline expansion cards. */
+fun licenseSummaryZh(license: String): String = when {
+    license == "Apache-2.0" -> "允许自由使用、修改与分发，需保留版权与声明。"
+    license == "Apache-2.0 / BSD-3-Clause" ->
+        "Apache-2.0 与 BSD-3-Clause 宽松许可，允许自由使用、修改与分发，需保留版权与许可声明。"
+    license == "MIT" -> "宽松许可，允许自由使用与修改，需保留版权声明。"
+    license.startsWith("GPL-3.0") -> "强传染性自由软件许可，衍生作品需以同协议开源。"
+    else -> LicenseSummaryFallback
+}
+
+fun openSourceCountText(): String = "共收录 ${OpenSourceCatalog.size} 项开源项目与参考致谢"
 
 /** Allowlist check so only fixed, known HTTPS project homepages can be opened from the notices screen. */
 fun isTrustedOpenSourceUrl(url: String): Boolean =

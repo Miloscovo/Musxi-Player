@@ -1,6 +1,8 @@
 package tech.musxi.player.ui.player
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -10,16 +12,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tech.musxi.accounts.NeteaseWebLoginSession
 import tech.musxi.core.account.Platform
 import tech.musxi.core.library.CreatedPlaylistSongResult
@@ -30,6 +42,9 @@ import tech.musxi.core.library.SongPlaylistMembership
 import tech.musxi.core.library.SongSummary
 import tech.musxi.core.localaudio.LocalAudioFormatInfo
 import tech.musxi.core.localaudio.LocalAudioLibraryState
+import tech.musxi.core.lyrics.LrcParser
+import tech.musxi.core.playback.SourceAudioQuality
+import tech.musxi.core.playback.SourcePlayability
 import tech.musxi.core.playback.SourceSelectionState
 import tech.musxi.core.settings.AppSettings
 import tech.musxi.playback.LocalAudioQueueState
@@ -165,6 +180,7 @@ internal fun PlayerLayerHost(
     playback: PlaybackState,
     localPlaying: Boolean,
     localLibrary: LocalAudioLibraryState?,
+    localQueueFolderId: String? = null,
     coverCropHost: CoverCropHost,
     wallpaperLook: WallpaperLook?,
     currentSong: SongSummary?,
@@ -174,6 +190,9 @@ internal fun PlayerLayerHost(
     lyricsActiveLine: State<Int>,
     settings: AppSettings,
     lyricsPlayhead: LyricsPlayhead,
+    lyricsOffsetMs: Long = 0L,
+    onAdjustLyricsOffset: (Long) -> Unit = {},
+    onResetLyricsOffset: () -> Unit = {},
     showTranslation: Boolean,
     menus: PlayerMenusState,
     outputs: PlaybackOutputs,
@@ -236,11 +255,51 @@ internal fun PlayerLayerHost(
             miniProgress = miniProgress,
             coverActions = playback.localAudio?.id?.takeIf { localPlaying }?.let { id ->
                 val custom = localLibrary?.items?.firstOrNull { it.id == id }?.artworkCustom == true
-                remember(id, custom, coverCropHost) {
+                val folderId = localQueueFolderId ?: localLibrary?.members?.firstOrNull { it.audioId == id }?.folderId
+                val folder = folderId?.let { fid -> localLibrary?.folders?.firstOrNull { it.id == fid } }
+                val folderAudioIds = remember(folderId, localLibrary?.members) {
+                    folderId?.let { fid ->
+                        localLibrary?.members?.filter { it.folderId == fid }?.sortedBy { it.position }?.map { it.audioId }
+                    }.orEmpty()
+                }
+                val folderHasCustom = remember(folderAudioIds, localLibrary?.items) {
+                    if (folderAudioIds.size <= 1) false else {
+                        val members = folderAudioIds.toHashSet()
+                        localLibrary?.items?.any { it.artworkCustom && it.id in members } == true
+                    }
+                }
+                remember(id, custom, folder?.id, folder?.name, folderAudioIds, folderHasCustom, coverCropHost) {
                     CoverActions(
                         custom = custom,
-                        onChange = { coverCropHost.pick(id) },
+                        onChange = {
+                            coverCropHost.pick(
+                                audioId = id,
+                                folderName = folder?.name,
+                                folderAudioIds = folderAudioIds,
+                                defaultApplyToFolder = false,
+                                wholeFolderId = folder?.id,
+                            )
+                        },
                         onRestore = { coverCropHost.restore(id) },
+                        folderName = folder?.name,
+                        folderHasCustom = folderHasCustom,
+                        onChangeFolder = if (folderAudioIds.size > 1) {
+                            {
+                                coverCropHost.pick(
+                                    audioId = id,
+                                    folderName = folder?.name,
+                                    folderAudioIds = folderAudioIds,
+                                    defaultApplyToFolder = true,
+                                    wholeFolderId = folder?.id,
+                                )
+                            }
+                        } else null,
+                        onApplyCurrentToFolder = if (custom && folderAudioIds.size > 1) {
+                            { coverCropHost.applyExistingToFolder(id, folderAudioIds, folder?.name) }
+                        } else null,
+                        onRestoreFolder = if (folderHasCustom) {
+                            { coverCropHost.restoreFolder(folderAudioIds, folder?.name) }
+                        } else null,
                     )
                 }
             },
@@ -253,7 +312,54 @@ internal fun PlayerLayerHost(
                 return p.positionMs + (elapsed * p.speed).toLong().coerceAtLeast(0L)
             }
             val localItemId = playback.localAudio?.id
+            val localItem = if (localPlaying && localItemId != null) {
+                localLibrary?.items?.firstOrNull { it.id == localItemId } ?: playback.localAudio
+            } else null
+            var localFormatHeader by remember(localItemId) { mutableStateOf<LocalAudioFormatInfo?>(null) }
+            DisposableEffect(localItemId, localPlaying) {
+                localFormatHeader = null
+                val job = if (localPlaying && localItemId != null) {
+                    app.localAudio.inspectFormat(localItemId) { result ->
+                        result.getOrNull()?.takeIf { it.audioId == localItemId }?.let { localFormatHeader = it }
+                    }
+                } else null
+                onDispose { job?.cancel() }
+            }
+            val localFormatBadge = remember(localItem, localFormatHeader) {
+                localFormatBadgeOf(localItem, localFormatHeader)
+            }
+            val localFormatSubtitle = remember(localFormatHeader, playback.mediaId) {
+                audioFormatRows(
+                    local = localFormatHeader,
+                    playback = null,
+                    currentMediaId = playback.mediaId,
+                    outputLive = false,
+                ).rows.firstOrNull()?.second
+            }
             val localBookmarks = localLibrary?.bookmarks?.filter { it.audioId == localItemId }.orEmpty()
+            val qualityAudioInfo = if (menus.showQuality && !localPlaying) {
+                app.playback.audioInfo.collectAsStateWithLifecycle().value
+            } else null
+            val qualitySubtitle = remember(qualityAudioInfo, playback.mediaId) {
+                audioFormatRows(
+                    local = null,
+                    playback = qualityAudioInfo,
+                    currentMediaId = playback.mediaId,
+                    outputLive = false,
+                ).rows.firstOrNull()?.second
+            }
+            val timedLyrics = !localPlaying && lyricsUi.phase == LyricsPhase.TIMED
+            val baseDocumentOffsetMs = lyricsUi.offsetMs
+            val totalLyricsOffset = baseDocumentOffsetMs + lyricsOffsetMs
+            val activeLyricsLineState = remember(lyricsUi, lyricsOffsetMs, totalLyricsOffset, lyricsActiveLine, playbackProgress) {
+                derivedStateOf {
+                    if (lyricsOffsetMs == 0L || lyricsUi.phase != LyricsPhase.TIMED) {
+                        lyricsActiveLine.value
+                    } else {
+                        LrcParser.activeIndex(lyricsUi.lines, playbackProgress.value.positionMs - totalLyricsOffset)
+                    }
+                }
+            }
             FullPlayer(
                 ui = playerUi,
                 dark = dark,
@@ -282,6 +388,9 @@ internal fun PlayerLayerHost(
                     },
                     onShowBookmarks = { menus.showBookmarks = true },
                     bookmarkCount = localBookmarks.size,
+                    bookmarkPositionsMs = localBookmarks.map { it.positionMs },
+                    formatBadge = localFormatBadge,
+                    formatSubtitle = localFormatSubtitle,
                 ),
                 onCollapse = { playerProgress.collapse() },
                 onPlayPause = { app.playback.toggle() },
@@ -303,10 +412,12 @@ internal fun PlayerLayerHost(
                         else onManagePlaylists(song)
                     }
                 },
-                // Read active line only inside the player's own scope and only while lyrics are shown.
+                // Read active line via derivedStateOf so position ticks recompose only when the line index changes (audit H1).
                 lyrics = if (lyricsShown) {
-                    val activeLine = lyricsActiveLine.value
-                    remember(lyricsUi, activeLine) { lyricsUi.copy(activeIndex = activeLine) }
+                    val activeLine = activeLyricsLineState.value
+                    remember(lyricsUi, activeLine, totalLyricsOffset) {
+                        lyricsUi.copy(activeIndex = activeLine, offsetMs = totalLyricsOffset)
+                    }
                 } else null,
                 lyricsAccentCurrent = settings.lyricsColorMode == tech.musxi.core.settings.LyricsColorMode.COVER,
                 lyricsFontSize = settings.lyricsFontSize,
@@ -315,9 +426,19 @@ internal fun PlayerLayerHost(
                 lyricsTranslationFontWeight = settings.lyricsTranslationFontWeight,
                 lyricsInactiveBlur = settings.lyricsInactiveBlur,
                 lyricsPlayhead = lyricsPlayhead,
+                lyricsOffsetDeltaMs = lyricsOffsetMs,
+                onAdjustLyricsOffset = onAdjustLyricsOffset.takeIf { timedLyrics },
+                onResetLyricsOffset = onResetLyricsOffset.takeIf { timedLyrics },
                 onSeekLine = { timeMs ->
-                    app.playback.seekTo(timeMs)
-                    onClearLyricsBrowsing()
+                    val live = app.playback.state.value
+                    val document = app.lyrics.state.value
+                    // Compare against the unadjusted document offset; lyricsUi copy passed down includes local lyricsOffsetMs.
+                    if (live.mediaId != null && live.mediaId == playback.mediaId && live.sourceKey == playback.sourceKey &&
+                        document.queueKey?.stableId == live.mediaId && document.sourceKey == live.sourceKey &&
+                        document.lines == lyricsUi.lines && document.offsetMs == baseDocumentOffsetMs) {
+                        app.playback.seekTo(timeMs)
+                        onClearLyricsBrowsing()
+                    }
                 },
                 onToggleTranslation = onToggleTranslation,
                 onRefreshTranslation = { app.lyrics.refreshTranslation() },
@@ -336,7 +457,7 @@ internal fun PlayerLayerHost(
                     }
                     menus.showPlayMode = false
                 },
-                qualityMenu = menus.qualityMenuUi(localPlaying),
+                qualityMenu = menus.qualityMenuUi(localPlaying, subtitle = qualitySubtitle),
                 onDismissQuality = { menus.showQuality = false },
                 onSelectQuality = { id ->
                     menus.showQuality = false
@@ -370,7 +491,11 @@ internal fun PlayerLayerHost(
                     { menus.showLyricsMatch = true }
                 } else null,
                 onShareLyrics = if (shareableLyricLines(lyricsUi).isNotEmpty()) {
-                    { openLyricsShare(lyricsActiveLine.value.takeIf { it >= 0 }) }
+                    {
+                        val active = if (lyricsOffsetMs == 0L || !timedLyrics) lyricsActiveLine.value
+                        else LrcParser.activeIndex(lyricsUi.lines, lyricsPlayhead.positionNow() - totalLyricsOffset)
+                        openLyricsShare(active.takeIf { it >= 0 })
+                    }
                 } else null,
                 onShareLyricLine = ::openLyricsShare,
                 onOpenSongInfo = { menus.showSongInfo = true },
@@ -397,6 +522,7 @@ internal fun BoxScope.PlayerOverlaysHost(
     playerCovering: Boolean,
     localPlaying: Boolean,
     playback: PlaybackState,
+    playbackProgress: State<PlaybackProgress>,
     currentSong: SongSummary?,
     selection: SourceSelectionState,
     sourcePanel: SourcePanelUi,
@@ -435,6 +561,16 @@ internal fun BoxScope.PlayerOverlaysHost(
             onCancel = { app.sourceSelection.cancel(selection.revision) },
             onSkip = { app.playback.next() },
             onRetry = { if (sourcePanel.manual) onFindSources() else app.playback.resume() },
+            onInspectCandidate = { index ->
+                val candidate = selection.candidates.getOrNull(index)
+                val audio = candidate?.audio
+                if (audio != null && !audio.loading && audio.error == null &&
+                    audio.playability == SourcePlayability.UNKNOWN &&
+                    audio.quality == SourceAudioQuality.UNKNOWN
+                ) {
+                    app.inspectAlternativeSource(selection.revision, index) { }
+                }
+            },
         )
     }
 
@@ -513,6 +649,10 @@ internal fun BoxScope.PlayerOverlaysHost(
             outputLive = playback.connected && !playback.stopped && !playback.ended,
         )
     }
+    val infoContext = LocalContext.current
+    val infoScope = rememberCoroutineScope()
+    var savingCover by remember(songInfoVisible, playback.coverUrl) { mutableStateOf(false) }
+    val resolvedInfoCover = hdCoverUrl(playback.coverUrl) ?: playback.coverUrl
     SongInfoSheet(
         visible = songInfoVisible,
         title = playback.title,
@@ -522,20 +662,57 @@ internal fun BoxScope.PlayerOverlaysHost(
         format = formatRows,
         activeOutputDevice = outputs.devices.firstOrNull { it.selected }?.displayName(),
         outputInferred = outputs.inferred,
+        coverUrl = resolvedInfoCover,
+        coverSeed = playback.title,
+        savingCover = savingCover,
+        onSaveCover = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !resolvedInfoCover.isNullOrBlank()) {
+            {
+                if (!savingCover) {
+                    savingCover = true
+                    infoScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val bmp = SingletonImageLoader.get(infoContext).execute(
+                                    ImageRequest.Builder(infoContext)
+                                        .data(resolvedInfoCover)
+                                        .allowHardware(false)
+                                        .build(),
+                                ).image?.toBitmap() ?: error("未能加载封面")
+                                saveLyricsCardToGallery(infoContext, bmp, playback.title.ifBlank { "cover" }) { }
+                                    .getOrThrow()
+                            }
+                        }
+                        savingCover = false
+                        notice.show(
+                            if (saved.isSuccess) "已保存高清封面至 Pictures/Musxi" else "保存封面失败，请稍后重试",
+                            if (saved.isSuccess) Haptic.CONFIRM else null,
+                        )
+                    }
+                }
+            }
+        } else null,
+        onCopyRow = { label, value ->
+            val clipboard = infoContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+            notice.show("已复制$label：$value", Haptic.CONFIRM)
+        },
     )
 
     val bookmarkItemId = playback.localAudio?.id
+    val itemBookmarks = localLibrary?.bookmarks?.filter { it.audioId == bookmarkItemId }
+        ?.sortedBy { it.positionMs }.orEmpty()
     LocalBookmarkSheet(
         visible = menus.showBookmarks && playerActive && localPlaying,
-        bookmarks = localLibrary?.bookmarks?.filter { it.audioId == bookmarkItemId }
-            ?.sortedBy { it.positionMs }.orEmpty(),
+        audioId = bookmarkItemId,
+        bookmarks = itemBookmarks,
         onDismiss = { menus.showBookmarks = false },
         onJump = { bookmark ->
             if (app.playback.state.value.localAudio?.id == bookmark.audioId) app.playback.seekTo(bookmark.positionMs)
             menus.showBookmarks = false
         },
-        onDelete = { bookmark ->
+        onDelete = { bookmark, done ->
             app.localAudio.removeBookmark(bookmark.id) { r ->
+                done(r.isSuccess)
                 if (r.isFailure) notice.show("未能删除书签，请重试")
             }
         },
@@ -545,6 +722,19 @@ internal fun BoxScope.PlayerOverlaysHost(
                 if (r.isFailure) notice.show("未能保存书签名称，请重试")
             }
         },
+        onAdd = if (bookmarkItemId != null) {
+            {
+                val p = playbackProgress.value
+                val at = if (!p.canExtrapolate || p.sampledAtElapsedMs <= 0L) p.positionMs
+                else p.positionMs + ((SystemClock.elapsedRealtime() - p.sampledAtElapsedMs) * p.speed).toLong().coerceAtLeast(0L)
+                app.localAudio.addBookmark(bookmarkItemId, at, nextBookmarkName(itemBookmarks.size)) { r ->
+                    notice.show(
+                        if (r.isSuccess) "已在 ${formatDuration(at)} 添加书签" else "未能保存书签，请重试",
+                        if (r.isSuccess) Haptic.CONFIRM else null,
+                    )
+                }
+            }
+        } else null,
     )
 
     QueueSheet(
