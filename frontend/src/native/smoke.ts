@@ -991,9 +991,13 @@ export async function verifyWebPage() {
       await waitFor(()=>!!document.querySelector('.account-user-avatar') && !document.querySelector('.account-user-avatar img'));
       if(document.querySelector('.account-membership')?.textContent!=='会员状态暂不可用')throw new Error('Unknown membership became a nonmember');
     }
-    const renderMessages = (text: string, token?: string) => root.render(createElement('section', { className: 'player',
-      style: { position: 'absolute', bottom: 0, left: 0, right: 0 } },
-      createElement(MessageAlerts, { messages: { notice: { text, token } } })));
+    const renderMessages = (text: string, token?: string, preview=false) => root.render(
+      createElement('section', {className:'app-shell',style:{position:'absolute',inset:0}},
+        createElement('div',{className:'player',style:{position:'absolute',bottom:0,left:0,right:0,height:110}},
+          preview && createElement('div',{className:'player-floating-actions'})),
+        createElement('div',{className:'floating-notice-layer'},
+          preview && createElement('div',{className:'update-notice'},'发现新版本'),
+          createElement(MessageAlerts,{messages:{notice:{text,token}}}))));
     renderMessages('播放队列为空');
     await waitFor(() => !!fixture.querySelector('[data-slot=alert]'), 'shadcn Alert did not display');
     const alertBounds=fixture.querySelector('[data-slot=alert]')!.getBoundingClientRect();
@@ -1010,8 +1014,12 @@ export async function verifyWebPage() {
     renderMessages('已是最新版本', '2');
     await waitFor(() => !firstCheck?.isConnected && fixture.querySelector('[data-slot=alert-description]')?.textContent === '已是最新版本',
       'Repeated extension update did not renew its notification');
-    renderMessages('导入完成');
+    renderMessages('导入完成', undefined, true);
     await waitFor(() => Array.from(fixture.querySelectorAll('[data-slot=alert-description]')).some(item => item.textContent === '导入完成'), 'New message did not display');
+    const notice=fixture.querySelector('.update-notice')!.getBoundingClientRect();
+    const alerts=fixture.querySelector('.message-alerts')!.getBoundingClientRect();
+    if(alerts.bottom>=notice.top || notice.bottom>playerBounds.top-76+1)
+      throw new Error('Wallpaper preview overlaps update or transient notices');
   } finally { root.unmount(); fixture.remove(); }
   const settingsTab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.settings-sections button'))
     .find(button => button.textContent?.trim() === label);

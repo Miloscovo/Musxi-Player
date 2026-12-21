@@ -132,7 +132,6 @@ export interface TrackListVmOptions {
   layoutKey?: string;
   /** 'viewport' keeps parity with @media(max-width:1100px); switch to 'container' with CSS @container. */
   widthSource?: TrackListWidthSource;
-  compactBreakpoint?: number;
   contentRef: RefObject<HTMLDivElement | null>;
   pageScrollRef: RefObject<HTMLDivElement | null>;
 }
@@ -165,7 +164,6 @@ export function useTrackListVm({
   busy,
   layoutKey,
   widthSource = 'viewport',
-  compactBreakpoint = TRACK_ROW_COMPACT_BREAKPOINT,
   contentRef,
   pageScrollRef,
 }: TrackListVmOptions): TrackListVm {
@@ -232,11 +230,11 @@ export function useTrackListVm({
     const element = contentRef.current;
     if (!element) return;
     containerWidthRef.current = element.clientWidth;
-    let compactRows = getEffectiveWidth() <= compactBreakpoint;
+    let compactRows = getEffectiveWidth() <= TRACK_ROW_COMPACT_BREAKPOINT;
     const observer = new ResizeObserver(entries => {
       const nextContainerWidth = entries[0]?.contentRect.width || element.clientWidth;
       containerWidthRef.current = nextContainerWidth;
-      const nextCompactRows = getEffectiveWidth() <= compactBreakpoint;
+      const nextCompactRows = getEffectiveWidth() <= TRACK_ROW_COMPACT_BREAKPOINT;
       // Width-only changes do not change row height; retain measured scroll positions.
       if (compactRows !== nextCompactRows) {
         compactRows = nextCompactRows;
@@ -246,7 +244,7 @@ export function useTrackListVm({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [contentRef, virtualSongs, measureListOffset, getEffectiveWidth, compactBreakpoint]);
+  }, [contentRef, virtualSongs, measureListOffset, getEffectiveWidth]);
 
   const resetScroll = useCallback(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
