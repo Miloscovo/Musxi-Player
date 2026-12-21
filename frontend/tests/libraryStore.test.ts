@@ -67,7 +67,12 @@ function createMockTransport(initial: LibraryState = makeState()) {
   let nextSkip: ((delta: -1 | 1, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   let nextQueueRemove: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   let nextGetState: ((page?: number, signal?: AbortSignal) => Promise<LibraryState>) | null = null;
+  let nextOpen: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
+  let nextSync: ((signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
+  let nextPlayPlaylist: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
+  let nextRescanLocal: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   const playCalls: { source: string; id: string }[] = [];
+  const playPlaylistCalls: string[] = [];
   const skipCalls: (-1 | 1)[] = [];
   const requestedPages: number[] = [];
 
@@ -96,7 +101,14 @@ function createMockTransport(initial: LibraryState = makeState()) {
     playDiscovery: ok,
     search: ok,
     sourceCollections: ok,
-    open: ok,
+    async open(id, signal) {
+      if (nextOpen) {
+        const handler = nextOpen;
+        nextOpen = null;
+        return handler(id, signal);
+      }
+      return { id: 'op-1' };
+    },
     async play(source, id, signal) {
       playCalls.push({ source, id });
       if (nextPlay) {
@@ -107,10 +119,25 @@ function createMockTransport(initial: LibraryState = makeState()) {
       return { id: `play:${id}` };
     },
     importLocal: ok,
-    rescanLocal: ok,
+    async rescanLocal(id, signal) {
+      if (nextRescanLocal) {
+        const handler = nextRescanLocal;
+        nextRescanLocal = null;
+        return handler(id, signal);
+      }
+      return { id: 'op-1' };
+    },
     removeLocalFolder: ok,
     removeLocalTrack: ok,
-    playPlaylist: ok,
+    async playPlaylist(id, signal) {
+      playPlaylistCalls.push(id);
+      if (nextPlayPlaylist) {
+        const handler = nextPlayPlaylist;
+        nextPlayPlaylist = null;
+        return handler(id, signal);
+      }
+      return { id: 'op-1' };
+    },
     setPlaybackOrder: ok,
     qualities: ok,
     setQuality: ok,
@@ -150,7 +177,14 @@ function createMockTransport(initial: LibraryState = makeState()) {
     logout: ok,
     pairStart: ok,
     pairStop: ok,
-    sync: ok,
+    async sync(signal) {
+      if (nextSync) {
+        const handler = nextSync;
+        nextSync = null;
+        return handler(signal);
+      }
+      return { id: 'op-1' };
+    },
     cancel: ok,
   };
 
@@ -169,6 +203,7 @@ function createMockTransport(initial: LibraryState = makeState()) {
     transport,
     observeLibraryChanges,
     playCalls,
+    playPlaylistCalls,
     skipCalls,
     requestedPages,
     get getStateCalls() {
@@ -194,6 +229,18 @@ function createMockTransport(initial: LibraryState = makeState()) {
     },
     setNextGetState(handler: typeof nextGetState) {
       nextGetState = handler;
+    },
+    setNextOpen(handler: typeof nextOpen) {
+      nextOpen = handler;
+    },
+    setNextSync(handler: typeof nextSync) {
+      nextSync = handler;
+    },
+    setNextPlayPlaylist(handler: typeof nextPlayPlaylist) {
+      nextPlayPlaylist = handler;
+    },
+    setNextRescanLocal(handler: typeof nextRescanLocal) {
+      nextRescanLocal = handler;
     },
     async triggerObserver(connected = true) {
       if (!reader) return undefined;
@@ -406,4 +453,90 @@ test('destroy aborts in-flight channels, unsubscribes observer, and prevents lea
 
   assert.equal(notificationsAfterDestroy, 0);
   assert.equal(await mock.triggerObserver(), undefined);
+});
+
+test('open() uses playlist-open scope and does not clear sync() lock or block playPlaylist()', async () => {
+  const mock = createMockTransport();
+  const syncGate = deferred<{ id: string }>();
+  const openGate = deferred<{ id: string }>();
+  mock.setNextSync(() => syncGate.promise);
+  mock.setNextOpen(() => openGate.promise);
+
+  const store = createLibraryStore(mock.transport, mock.observeLibraryChanges);
+  const release = store.acquire();
+
+  const syncTask = store.sync();
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist'), true);
+
+  const openTask = store.open('pl-2');
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist-open'), true);
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist'), true);
+
+  openGate.resolve({ id: 'open-ok' });
+  await openTask;
+
+  // sync() is still in flight; open() must NOT have cleared the 'playlist' scope.
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist'), true);
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist-open'), false);
+  assert.equal(store.getSnapshot().pending, true);
+
+  syncGate.resolve({ id: 'sync-ok' });
+  await syncTask;
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist'), false);
+
+  // Conversely, playPlaylist() must not be blocked while open() is in flight.
+  const openGate2 = deferred<{ id: string }>();
+  mock.setNextOpen(() => openGate2.promise);
+  const openTask2 = store.open('pl-3');
+  assert.equal(store.getSnapshot().pendingScopes.has('playlist-open'), true);
+
+  await store.playPlaylist('pl-3');
+  assert.deepEqual(mock.playPlaylistCalls, ['pl-3']);
+
+  openGate2.resolve({ id: 'open-2-ok' });
+  await openTask2;
+
+  release();
+  store.destroy();
+});
+
+test('rescanLocal preserves loaded pages on failure and resets only after success', async () => {
+  const rows = Array.from({ length: 60 }, (_, idx) => makeTrack(`local:${idx + 1}`));
+  const page1 = makeState({
+    playlistId: 'musxi:local',
+    trackCount: 60,
+    tracks: rows.slice(0, 50),
+    pageSize: 50,
+  });
+  const page2 = makeState({
+    playlistId: 'musxi:local',
+    trackCount: 60,
+    tracks: rows.slice(50, 60),
+    pageSize: 50,
+  });
+  const mock = createMockTransport(page1);
+  const store = createLibraryStore(mock.transport, mock.observeLibraryChanges);
+  const release = store.acquire();
+
+  await store.refresh();
+  mock.setCurrentState(page2);
+  await store.loadNextPage();
+  assert.equal(store.getSnapshot().page, 2);
+  assert.equal(store.getSnapshot().state?.tracks.length, 60);
+
+  mock.setNextRescanLocal(async () => {
+    throw new NativeError(500, 'scan failed');
+  });
+  await store.rescanLocal('musxi:local');
+  assert.equal(store.getSnapshot().page, 2);
+  assert.equal(store.getSnapshot().state?.tracks.length, 60);
+
+  mock.setCurrentState(page1);
+  mock.setNextRescanLocal(async () => ({ id: 'scan-ok' }));
+  await store.rescanLocal('musxi:local');
+  assert.equal(store.getSnapshot().page, 1);
+  assert.equal(store.getSnapshot().state?.tracks.length, 50);
+
+  release();
+  store.destroy();
 });

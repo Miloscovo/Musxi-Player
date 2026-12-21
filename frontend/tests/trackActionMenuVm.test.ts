@@ -241,3 +241,56 @@ test('quality options, loading/empty texts, and not-ready error fallbacks behave
   });
   assert.equal(errored.loadingText, '网络连接失败');
 });
+
+test('inferTrackPlatform prioritizes trackId prefix over now.platform and avoids leaking external labels', () => {
+  const neteaseVm = buildTrackActionMenuVm({
+    trackId: 'netease:123',
+    state: makeState({
+      now: { name: 'Playing', artist: 'A', cover: '', platform: 'kugou', liked: false },
+      menu: {
+        id: 'netease:123',
+        liked: false,
+        canFavorite: true,
+        playlists: [makePlaylist('ne-pl', '网易歌单')],
+      },
+    }),
+    pending: false,
+  });
+  assert.equal(neteaseVm.favoriteTargets[0].label, '网易云音乐');
+  assert.equal(neteaseVm.playlistGroups[0].label, '网易云音乐');
+
+  const qqVm = buildTrackActionMenuVm({
+    trackId: 'qq:456',
+    state: makeState({
+      now: { name: 'Playing', artist: 'A', cover: '', platform: 'kugou', liked: false },
+      menu: {
+        id: 'qq:456',
+        liked: false,
+        canFavorite: true,
+        playlists: [makePlaylist('qq-pl', 'QQ 歌单')],
+      },
+    }),
+    pending: false,
+  });
+  assert.equal(qqVm.favoriteTargets[0].label, 'QQ音乐');
+  assert.equal(qqVm.playlistGroups[0].label, 'QQ音乐');
+
+  const extA = `ext:org.example.sourcea:${'a'.repeat(32)}` as const;
+  const extB = `ext:org.example.sourceb:${'b'.repeat(32)}` as const;
+  const extTrackB = `${extB}:track-9`;
+  const extVm = buildTrackActionMenuVm({
+    trackId: extTrackB,
+    state: makeState({
+      now: { name: 'Playing A', artist: 'A', cover: '', platform: extA, platformLabel: '源A标签' },
+      menu: {
+        id: extTrackB,
+        liked: false,
+        canFavorite: true,
+        playlists: [makePlaylist('ext-b-pl', 'B 歌单')],
+      },
+    }),
+    pending: false,
+  });
+  assert.notEqual(extVm.favoriteTargets[0].label, '源A标签');
+  assert.notEqual(extVm.playlistGroups[0].label, '源A标签');
+});

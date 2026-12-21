@@ -66,10 +66,6 @@ export interface TrackActionMenuVm {
 }
 
 function inferTrackPlatform(trackId: string, state: LibraryState | null): MusicPlatform | '' {
-  const nowPlatform = state?.now.platform;
-  if (nowPlatform && nowPlatform !== 'local') {
-    return nowPlatform;
-  }
   if (isExternalTrackId(trackId)) {
     const separator = trackId.lastIndexOf(':');
     const candidate = separator > 0 ? trackId.slice(0, separator) : '';
@@ -78,6 +74,10 @@ function inferTrackPlatform(trackId: string, state: LibraryState | null): MusicP
   if (trackId.startsWith('netease:')) return 'netease';
   if (trackId.startsWith('qq:')) return 'qq';
   if (trackId.startsWith('kugou:')) return 'kugou';
+  const nowPlatform = state?.now.platform;
+  if (nowPlatform && nowPlatform !== 'local') {
+    return nowPlatform;
+  }
   return 'kugou';
 }
 
@@ -103,11 +103,13 @@ export function buildTrackActionMenuVm(input: TrackActionMenuInput): TrackAction
 
   const currentPlatform = inferTrackPlatform(trackId, state);
 
+  const externalLabel = state?.now.platform === currentPlatform ? state.now.platformLabel : undefined;
+
   const favoriteTargets: TrackFavoriteTarget[] = [];
   if (ready && state && !isLocal) {
     if (isExternal) {
       const label = isExternalMusicPlatform(currentPlatform)
-        ? formatPlatformName(currentPlatform, state.now.platformLabel)
+        ? formatPlatformName(currentPlatform, externalLabel)
         : '外置音源';
       favoriteTargets.push({
         key: currentPlatform || 'external',
@@ -158,7 +160,7 @@ export function buildTrackActionMenuVm(input: TrackActionMenuInput): TrackAction
         platform: undefined,
         label: isExternal
           ? (isExternalMusicPlatform(currentPlatform)
-              ? formatPlatformName(currentPlatform, state.now.platformLabel)
+              ? formatPlatformName(currentPlatform, externalLabel)
               : '外置音源')
           : formatPlatformName(currentPlatform),
         playlists: state.menu.playlists,

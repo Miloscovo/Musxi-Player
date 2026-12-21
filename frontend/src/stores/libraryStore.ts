@@ -14,6 +14,7 @@ import { effectivePageSize, hasMoreTracks, isAbortError } from './pagination.ts'
 export type MutationScope =
   | 'account'
   | 'playlist'
+  | 'playlist-open'
   | 'queue'
   | 'menu'
   | 'search'
@@ -489,7 +490,7 @@ export function createLibraryStore(
       const controller = new AbortController();
       openController = controller;
       const signal = controller.signal;
-      pendingScopes.add('playlist');
+      pendingScopes.add('playlist-open');
       actionError = '';
       emitSnapshot();
       try {
@@ -506,7 +507,7 @@ export function createLibraryStore(
       } finally {
         if (openController === controller) {
           openController = undefined;
-          pendingScopes.delete('playlist');
+          pendingScopes.delete('playlist-open');
           if (active && !signal.aborted) {
             emitSnapshot();
           }
@@ -533,9 +534,9 @@ export function createLibraryStore(
     recentClear: () => run('queue', signal => transport.recentClear(signal)),
     importLocal: () => run('local', signal => transport.importLocal(signal)),
     rescanLocal: (id: string) =>
-      run('local', signal => {
-        resetPages();
-        return transport.rescanLocal(id, signal);
+      run('local', async signal => {
+        await transport.rescanLocal(id, signal);
+        if (!signal.aborted) resetPages();
       }),
     removeLocalFolder: (id: string) =>
       run('local', signal => transport.removeLocalFolder(id, signal)),
