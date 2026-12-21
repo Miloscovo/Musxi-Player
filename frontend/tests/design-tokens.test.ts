@@ -54,6 +54,7 @@ test('tokens.css defines the unified token layer, z-index ladder, accent split, 
   assert.match(tokensCss, /--state-danger:/);
   assert.match(tokensCss, /--state-warning:/);
   assert.match(tokensCss, /--state-info:/);
+  assert.match(tokensCss, /--ease-standard:\s*cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)\s*;/);
   assert.match(tokensCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });
 
