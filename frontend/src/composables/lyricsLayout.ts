@@ -32,6 +32,6 @@ export function resolveEffectiveLyricsLayout(
   context: { viewportWidth: number; playerStyle: PlayerStyle },
 ): LyricsLayout {
   if (context.playerStyle === 'none') return 'centered';
-  if (context.viewportWidth < LYRICS_CENTERED_FALLBACK_BREAKPOINT) return 'centered';
+  if (context.viewportWidth <= LYRICS_CENTERED_FALLBACK_BREAKPOINT) return 'centered';
   return preference;
 }

@@ -90,7 +90,7 @@ export default function LyricsView({
     playerStyle,
   });
   const canToggleLayout =
-    playerStyle !== 'none' && viewportWidth >= LYRICS_CENTERED_FALLBACK_BREAKPOINT;
+    playerStyle !== 'none' && viewportWidth > LYRICS_CENTERED_FALLBACK_BREAKPOINT;
 
   const title = useRef<HTMLDivElement>(null);
   const [titleHeight, setTitleHeight] = useState(0);
@@ -266,7 +266,7 @@ export default function LyricsView({
                   disabled={!canSeek}
                   aria-label="歌曲进度"
                   style={{ '--progress': `${progressPercent}%` } as CSSProperties}
-                  onInput={event => onSeek(Number(event.currentTarget.value))}
+                  onChange={event => onSeek(Number(event.currentTarget.value))}
                 />
                 <span aria-label="总时长">{inlineTimes.total}</span>
               </div>

@@ -47,7 +47,7 @@ test('resolveEffectiveLyricsLayout falls back to centered on narrow screens or h
     'split',
   );
   assert.equal(
-    resolveEffectiveLyricsLayout('split', { viewportWidth: 860, playerStyle: 'square' }),
+    resolveEffectiveLyricsLayout('split', { viewportWidth: 861, playerStyle: 'square' }),
     'split',
   );
   assert.equal(
@@ -55,7 +55,7 @@ test('resolveEffectiveLyricsLayout falls back to centered on narrow screens or h
     'centered',
   );
   assert.equal(
-    resolveEffectiveLyricsLayout('split', { viewportWidth: 859, playerStyle: 'vinyl' }),
+    resolveEffectiveLyricsLayout('split', { viewportWidth: 860, playerStyle: 'vinyl' }),
     'centered',
   );
   assert.equal(
