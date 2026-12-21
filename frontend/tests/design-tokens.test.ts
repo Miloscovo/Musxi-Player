@@ -112,4 +112,11 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(styleCss, /zoom\s*:\s*\.?82/);
   assert.match(styleCss, /main\.app-shell\[data-player-layout="topbar"\]\s+\.floating-notice-layer\s*\{\s*bottom:\s*16px/);
   assert.match(styleCss, /@container\s+library-content\s*\(max-width:\s*780px\)/);
+
+  const appTsx = readFileSync(path.join(srcDir, 'App.tsx'), 'utf8');
+  const lyricsViewTsx = readFileSync(path.join(srcDir, 'views/LyricsView.tsx'), 'utf8');
+  assert.doesNotMatch(appTsx, /clipLyricsPlayer|onPlayerCover|\.style\.clipPath/);
+  assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
+  assert.match(styleCss, /\.player\[data-lyrics-mode\]\[data-lyrics-collapsed\]\s*\{[^}]*clip-path:\s*inset\(var\(--player-dock-height/);
+  assert.match(styleCss, /\.lyrics-page\[data-player-collapsed="true"\]\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-bottom-offset/);
 });
