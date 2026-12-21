@@ -74,6 +74,35 @@ const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(function TabsLi
   { className, onKeyDown, ...props },
   ref,
 ) {
+  const localRef = React.useRef<HTMLDivElement | null>(null);
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      localRef.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
+  );
+
+  React.useEffect(() => {
+    const root = localRef.current;
+    if (!root) return;
+    const enabledTabs = Array.from(
+      root.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
+    );
+    if (!enabledTabs.length) return;
+    const hasSelectedEnabled = enabledTabs.some(
+      (tab) => tab.getAttribute('aria-selected') === 'true',
+    );
+    enabledTabs.forEach((tab, index) => {
+      tab.tabIndex = (
+        hasSelectedEnabled ? tab.getAttribute('aria-selected') === 'true' : index === 0
+      )
+        ? 0
+        : -1;
+    });
+  });
+
   const handleKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
@@ -89,12 +118,23 @@ const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(function TabsLi
       event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
     );
     if (!tabs.length) return;
-    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    const activeTab = (document.activeElement as HTMLElement | null)?.closest(
+      '[role="tab"]',
+    ) as HTMLButtonElement | null;
+    const currentIndex = activeTab ? tabs.indexOf(activeTab) : -1;
     let nextIndex = currentIndex;
-    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    if (event.key === 'ArrowRight') {
+      nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % tabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex =
+        currentIndex === -1
+          ? tabs.length - 1
+          : (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    }
     event.preventDefault();
     const target = tabs[nextIndex];
     target?.focus();
@@ -103,7 +143,7 @@ const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(function TabsLi
 
   return (
     <div
-      ref={ref}
+      ref={setRef}
       role="tablist"
       data-slot="tabs-list"
       onKeyDown={handleKeyDown}
@@ -117,22 +157,22 @@ const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(function TabsLi
 });
 
 export interface TabsTriggerProps
-  extends Omit<React.ComponentPropsWithoutRef<'button'>, 'role' | 'aria-selected'> {
+  extends Omit<React.ComponentPropsWithoutRef<'button'>, 'role' | 'aria-selected' | 'id' | 'type'> {
   value: string;
 }
 
 const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(function TabsTrigger(
-  { value, className, disabled, onClick, id, ...props },
+  { value, className, disabled, onClick, ...props },
   ref,
 ) {
   const ctx = useTabsContext('TabsTrigger');
   const selected = ctx.value === value;
-  const tabId = id ?? getTabElementId(ctx.baseId, value);
+  const tabId = getTabElementId(ctx.baseId, value);
   const panelId = getPanelElementId(ctx.baseId, value);
 
   const handleClick: React.MouseEventHandler<HTMLButtonElement> = (event) => {
     onClick?.(event);
-    if (disabled || event.defaultPrevented) return;
+    if (disabled || selected || event.defaultPrevented) return;
     ctx.onValueChange(value);
   };
 
@@ -140,11 +180,12 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(functi
     <Button
       ref={ref}
       variant="unstyled"
+      {...props}
       id={tabId}
       type="button"
       role="tab"
       aria-selected={selected}
-      aria-controls={panelId}
+      aria-controls={selected ? panelId : undefined}
       tabIndex={selected ? 0 : -1}
       data-tabs-trigger=""
       data-state={selected ? 'active' : 'inactive'}
@@ -157,23 +198,23 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(functi
           : 'tw:bg-transparent tw:text-[var(--ink-muted)] tw:hover:text-[var(--ink-primary)]',
         className,
       )}
-      {...props}
     />
   );
 });
 
-export interface TabsContentProps extends React.ComponentPropsWithoutRef<'div'> {
+export interface TabsContentProps
+  extends Omit<React.ComponentPropsWithoutRef<'div'>, 'id'> {
   value: string;
 }
 
 const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(function TabsContent(
-  { value, className, id, ...props },
+  { value, className, ...props },
   ref,
 ) {
   const ctx = useTabsContext('TabsContent');
   const selected = ctx.value === value;
   const tabId = getTabElementId(ctx.baseId, value);
-  const panelId = id ?? getPanelElementId(ctx.baseId, value);
+  const panelId = getPanelElementId(ctx.baseId, value);
 
   if (!selected) return null;
 

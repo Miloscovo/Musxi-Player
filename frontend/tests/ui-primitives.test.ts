@@ -261,8 +261,9 @@ test('Tabs renders WAI-ARIA tablist/tab/tabpanel semantics and uses Button data-
   );
   assert.match(html, /data-slot="tabs"/);
   assert.match(html, /role="tablist"/);
-  assert.match(html, /data-slot="button"[^>]*role="tab"[^>]*aria-selected="true"[^>]*tabindex="0"[^>]*data-state="active"/i);
+  assert.match(html, /data-slot="button"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="[^"]+-panel-audio"[^>]*tabindex="0"[^>]*data-state="active"/i);
   assert.match(html, /data-slot="button"[^>]*role="tab"[^>]*aria-selected="false"[^>]*tabindex="-1"[^>]*data-state="inactive"/i);
+  assert.doesNotMatch(html, /aria-controls="[^"]+-panel-lyrics"/);
   assert.match(html, /role="tabpanel"[^>]*aria-labelledby="[^"]+-tab-audio"/);
   assert.match(html, />音频面板</);
   assert.doesNotMatch(html, />歌词面板</);
@@ -360,4 +361,15 @@ test('SettingsCard renders grouped container without using h2', () => {
   assert.match(html, /data-slot="settings-card-body"/);
   assert.match(html, />设置内容</);
   assert.doesNotMatch(html, /<h2\b/i);
+
+  const bodyOnlyHtml = renderToStaticMarkup(
+    createElement(
+      SettingsCard,
+      { title: undefined, description: false },
+      createElement('div', null, '仅正文'),
+    ),
+  );
+  assert.doesNotMatch(bodyOnlyHtml, /settings-card-header/);
+  assert.doesNotMatch(bodyOnlyHtml, /<p\b/i);
+  assert.match(bodyOnlyHtml, />仅正文</);
 });
