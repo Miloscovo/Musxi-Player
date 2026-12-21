@@ -69,7 +69,7 @@
 
     /* 6. Typography & motion */
     --font-sans: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
     --dur-fast: 120ms;
     --dur-normal: 200ms;
   }

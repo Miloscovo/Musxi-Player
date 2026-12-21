@@ -158,21 +158,25 @@ export async function verifyTrackLoading(library: ReturnType<typeof useLibrary>)
   document.body.append(fixture);
   const root=createRoot(fixture), original=library.state!;
   const short={...original.playlists[0],id:'track-count-short',editable:true};
-  const long={...short,id:'track-count-long'};
+  const long={...short,id:'track-count-long',count:10000};
   const state={...original,user:'track-count-ui',accounts:[],connected:true,busy:false,playlistId:short.id,
     tracks:[original.tracks[0]],trackCount:3,playlists:[short,long],operation:{...original.operation,kind:'tracks',status:'completed' as const}};
   const keys=[short,long].map(list=>`musxi-track-loading-count:${JSON.stringify([state.user,list.id])}`);
   const previous=keys.map(key=>localStorage.getItem(key));
   let current=state;
+  let fastSwitch=false;
   let rejectOpen=false;
   const render=()=>root.render(createElement(SmokeLibraryView,{library:{...library,state:current,open:async (id,onFailure)=>{
     if(rejectOpen) {onFailure?.();return;}
+    if(fastSwitch) {
+      current={...state,playlistId:id,trackCount:long.count};render();return;
+    }
     current={...current,busy:true,tracks:id===current.playlistId?[]:current.tracks};render();
   }},theme:'light'}));
   const capacity=()=>Math.max(1,Math.floor(fixture.querySelector('.song-scroll')!.clientHeight/(innerWidth<=1100?70:61)));
   try {
     rememberTrackLoadingCount(localStorage,state,false,'');
-    rememberTrackLoadingCount(localStorage,{...state,playlistId:long.id,trackCount:10000},false,'');
+    rememberTrackLoadingCount(localStorage,{...state,playlistId:long.id,trackCount:long.count},false,'');
     render();
     await waitFor(()=>fixture.querySelectorAll('button.playlist').length===3);
     fixture.querySelectorAll<HTMLButtonElement>('button.playlist')[1].click();
@@ -180,8 +184,32 @@ export async function verifyTrackLoading(library: ReturnType<typeof useLibrary>)
     if(fixture.querySelector('.song[role=row]'))throw new Error('Loading a playlist showed stale songs');
     current={...state};render();
     await waitFor(()=>!fixture.querySelector('.track-skeleton') && !!fixture.querySelector('.song[role=row]'),'Loaded song row missing');
+    // An immediate store response must not invalidate the fading playlist.
+    const toggle=fixture.querySelector<HTMLButtonElement>('.sidebar-sublist-toggle')!;
+    const wasCollapsed=toggle.getAttribute('aria-expanded')==='false';
+    if(wasCollapsed) toggle.click();
+    await waitFor(()=>!!fixture.querySelector('.sidebar-subitem[data-child-kind="playlist"]'));
+    const shortcuts=fixture.querySelectorAll<HTMLButtonElement>('.sidebar-subitem[data-child-kind="playlist"]');
+    const target=shortcuts[shortcuts.length-1];
+    let falseFailure=false;
+    const observer=new MutationObserver(()=>{
+      if(fixture.querySelector('.empty-tracks')?.textContent==='歌单加载失败') falseFailure=true;
+    });
+    observer.observe(fixture,{subtree:true,childList:true,characterData:true});
+    try {
+      fastSwitch=true;
+      target.click();
+      await waitFor(()=>current.playlistId===long.id && target.getAttribute('aria-current')==='page' &&
+        !!fixture.querySelector('.song[role=row]'),'Quick playlist switch did not finish');
+      if(falseFailure) throw new Error('Quick playlist switch flashed a loading error');
+    } finally {
+      observer.disconnect();
+      fastSwitch=false;
+      if(wasCollapsed) toggle.click();
+    }
     fixture.querySelector<HTMLButtonElement>('[aria-label="返回歌单"]')!.click();
     await waitFor(()=>fixture.querySelectorAll('button.playlist').length===3,'Return to playlist list failed');
+    current={...state};render();
     fixture.querySelectorAll<HTMLButtonElement>('button.playlist')[2].click();
     await waitFor(()=>!!fixture.querySelector('.song-scroll') && fixture.querySelectorAll('.track-skeleton').length===capacity(),'Long playlist skeleton did not fill one page');
     const scroll=fixture.querySelector('.song-scroll')!;

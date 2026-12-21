@@ -100,7 +100,12 @@ export async function verifyWallpaperUI() {
     await setToggle('transparency-label',true);button('.wallpaper-actions','预览效果').click();await waitFor(()=>!!document.querySelector('.wallpaper-preview-bar'));
     document.querySelector<HTMLButtonElement>('[aria-label="收起主界面"]')!.click();
     await waitFor(()=>!!document.querySelector('.compact-player'));if(document.querySelector('.wallpaper-preview-bar'))throw new Error('Compact mode retained preview');
-    document.querySelector<HTMLButtonElement>('[aria-label="展开主界面"]')!.click();await waitFor(()=>!document.querySelector('.compact-player'));
+    // The compact class can appear before the native transition unlocks the rail.
+    const expand='button[aria-label="展开主界面"]:enabled';
+    await waitFor(()=>!!document.querySelector(expand),'Compact transition did not unlock the rail');
+    document.querySelector<HTMLButtonElement>(expand)!.click();
+    await waitFor(()=>!document.querySelector('.compact-player') &&
+      !!document.querySelector('button[aria-label="收起主界面"]:enabled'),'Player did not finish expanding');
   } finally {
     if(document.querySelector('.wallpaper-preview-bar'))button('.wallpaper-preview-bar','取消预览').click();
     await appearancePage();await setToggle('transparency-label',true);await setToggle('wallpaper-label',true);
