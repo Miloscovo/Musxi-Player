@@ -119,4 +119,24 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
   assert.match(styleCss, /\.player\[data-lyrics-mode\]\[data-lyrics-collapsed\]\s*\{[^}]*clip-path:\s*inset\(var\(--player-dock-height/);
   assert.match(styleCss, /\.lyrics-page\[data-player-collapsed="true"\]\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-bottom-offset/);
+
+  for (const deadSelector of [
+    /\.brand\b/,
+    /\.hero\b/,
+    /\.art\b/,
+    /\.now-playing\b/,
+    /\.modal-backdrop\b/,
+    /\.pagination\b/,
+    /\.search-form\b/,
+    /\.track-id\b/,
+    /\.note\b/,
+    /\.eyebrow\b/,
+    /\.extension-card\s*\{/,
+    /\.connection\b/,
+  ]) {
+    assert.doesNotMatch(styleCss, deadSelector, `dead legacy selector ${deadSelector} should stay removed`);
+  }
+  assert.match(styleCss, /\.settings-card\s*\{/);
+  assert.match(styleCss, /\.ui-skeleton\s*\{/);
+  assert.match(styleCss, /\.lyrics-preview\s*\{[^}]*width:\s*min\(560px,\s*100%\)/);
 });
