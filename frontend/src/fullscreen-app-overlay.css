@@ -1,3 +1,6 @@
+@layer theme, tokens, legacy, components, utilities;
+
+@layer legacy {
 html:has(.fullscreen-app-overlay),html:has(.fullscreen-app-overlay) body,html:has(.fullscreen-app-overlay) #app {
   width:100%; height:100%; min-width:0!important; margin:0; overflow:hidden; background:transparent!important;
 }
@@ -71,3 +74,4 @@ html:has(.fullscreen-app-overlay),html:has(.fullscreen-app-overlay) body,html:ha
 .fullscreen-app-overlay .dl-play { background:var(--accent-fill); color:#fff }
 .fullscreen-app-overlay .dl-play:hover { background:color-mix(in srgb,var(--accent-fill) 88%,#fff) }
 .fullscreen-app-overlay:has(.dl-capsule) { padding-bottom:66px }
+}

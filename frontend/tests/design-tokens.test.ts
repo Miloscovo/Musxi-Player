@@ -79,3 +79,33 @@ test('shadcn.css, style.css, and main.tsx preserve layer ordering and remove glo
   assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.welcome,\.collection-search\)/);
   assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.welcome,\.collection-search\)/);
 });
+
+test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hover overrides stay clean', () => {
+  const shadcnCss = readFileSync(path.join(srcDir, 'shadcn.css'), 'utf8');
+  const liquidGlassCss = readFileSync(path.join(srcDir, 'liquid-glass.css'), 'utf8');
+  const overlayCss = readFileSync(path.join(srcDir, 'fullscreen-app-overlay.css'), 'utf8');
+  const styleCss = readFileSync(path.join(srcDir, 'style.css'), 'utf8');
+
+  assert.match(shadcnCss, /@source\s+"\.\/components";/);
+  assert.match(shadcnCss, /@source\s+"\.\/views";/);
+  assert.match(shadcnCss, /@source\s+"\.\/App\.tsx";/);
+  assert.match(shadcnCss, /@layer\s+tokens\s*\{[\s\S]*--tw-primary-contrast:/);
+
+  assert.match(liquidGlassCss, /^@layer\s+theme,\s*tokens,\s*legacy,\s*components,\s*utilities;/);
+  assert.match(liquidGlassCss, /@layer\s+legacy\s*\{/);
+
+  assert.match(overlayCss, /^@layer\s+theme,\s*tokens,\s*legacy,\s*components,\s*utilities;/);
+  assert.match(overlayCss, /@layer\s+legacy\s*\{/);
+
+  const errorRules = styleCss.match(/\.playback-settings-error[^{]*\{[^}]*\}/g) ?? [];
+  assert.ok(errorRules.length > 0, 'expected .playback-settings-error rules in style.css');
+  for (const rule of errorRules) {
+    assert.doesNotMatch(rule, /!important/);
+  }
+  assert.ok(
+    errorRules.some(rule => /color:\s*var\(--state-danger\)/.test(rule)),
+    'expected .playback-settings-error to use var(--state-danger)',
+  );
+
+  assert.doesNotMatch(styleCss, /\[data-theme=glass-light\][^{]*\{\s*--hover-surface:\s*#ffffff26/);
+});

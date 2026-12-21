@@ -1,13 +1,17 @@
 /* Only prefixed utilities: no Preflight reset or changes to existing elements. */
 @import "tailwindcss/theme.css" layer(theme) prefix(tw);
 @import "tailwindcss/utilities.css" prefix(tw) source(none);
-@source "./components/ui";
+@source "./components";
+@source "./views";
+@source "./App.tsx";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="glass"], [data-theme="glass"] *));
 
-:root { --tw-primary-contrast: #ffffff; }
-:root[data-theme="dark"], :root[data-theme="glass"] { --tw-primary-contrast: #181818; }
-:root[data-tone="pink"] { --tw-primary-contrast: #151d22; }
+@layer tokens {
+  :root { --tw-primary-contrast: #ffffff; }
+  :root[data-theme="dark"], :root[data-theme="glass"] { --tw-primary-contrast: #181818; }
+  :root[data-tone="pink"] { --tw-primary-contrast: #151d22; }
+}
 
 /* Reuse Musxi semantic design tokens; transparency stays on background colors. */
 @theme inline {

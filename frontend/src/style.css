@@ -234,7 +234,7 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .playback-setting label { display:block; margin-bottom:12px; font-size:15px; font-weight:600; color:var(--ink) }
 .settings-content .playback-setting select,.settings-content .playback-setting [data-slot="select-trigger"] { width:100%; max-width:360px; min-width:0; height:40px; padding:0 12px; border:1px solid var(--line); border-radius:8px; background:var(--search); color:var(--ink); font:inherit; font-size:14px }
 .playback-setting p,.playback-settings-loading { margin:8px 0 0; color:var(--muted); opacity:1; font-size:13px }
-.playback-settings-error { color:#c42b36!important; opacity:1!important; font-size:14px }
+.playback-settings-error, .playback-setting .playback-settings-error { color:var(--state-danger); opacity:1; font-size:14px }
 .settings-content h3 { margin:0; color:var(--ink); font-size:15px; font-weight:600; line-height:1.5 }
 .appearance-mode h3 { margin-bottom:12px }
 .appearance-tone { margin-top:24px }
@@ -375,7 +375,7 @@ html,body,#app,main.app-shell { background:transparent!important }
 .close-dialog-actions .close-minimize { background:var(--side); color:var(--ink) }
 .close-dialog-actions .close-minimize:enabled:hover { background:var(--hover-surface) }
 :root:is([data-theme=dark],[data-theme=glass]) :is(.playlist-play-button,.close-minimize,[data-variant=secondary],[data-variant=outline]):not(:hover) { background:var(--side) }
-:root:is([data-theme=dark],[data-theme=glass],[data-theme=glass-light]) :is(.playlist-play-button,.close-dialog-actions button) { --hover-surface:#ffffff26 }
+:root:is([data-theme=dark],[data-theme=glass]) :is(.playlist-play-button,.close-dialog-actions button) { --hover-surface:#ffffff26 }
 :root:is([data-theme=dark],[data-theme=glass],[data-theme=glass-light]) :is(.playlist-play-button,.close-dialog-actions button):enabled:hover { background:var(--hover-surface); color:var(--ink) }
 .tray-menu-page { background:var(--app-surface)!important }
 .tray-menu-trigger { width:100%; height:100% }
