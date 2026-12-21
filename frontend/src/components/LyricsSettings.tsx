@@ -4,15 +4,23 @@ import { Slider } from './ui/slider';
 import CoverImage from './CoverImage';
 import { sampleCoverColor } from '../composables/vinylColor';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
+import { useLyricsLayout } from '../composables/useLyricsLayout';
 
 export default function LyricsSettings({ coverUrl = '' }: { coverUrl?: string }) {
   const [settings, setSettings] = useLyricsDisplay();
+  const [lyricsLayout, setLyricsLayout] = useLyricsLayout();
   const [sample, setSample] = useState({ url: '', color: '' });
   function sampleCover(event: SyntheticEvent<HTMLDivElement>) {
     if (event.target instanceof HTMLImageElement) setSample({ url: coverUrl, color: sampleCoverColor(event.target) });
   }
   const color = settings.colorMode === 'cover' && sample.url === coverUrl ? sample.color : '';
   return <section className="settings-content lyrics-settings" aria-label="歌词设置">
+    <div className="appearance-mode"><h3 id="lyrics-layout-label">沉浸歌词排版</h3>
+      <div className="appearance-segments" role="group" aria-labelledby="lyrics-layout-label">
+        {(['split', 'centered'] as const).map(layout => <Button key={layout} variant="unstyled" className="appearance-segment" aria-pressed={lyricsLayout === layout}
+          onClick={() => setLyricsLayout(layout)}>{layout === 'split' ? '双栏沉浸' : '居中纯享'}</Button>)}
+      </div>
+    </div>
     <div className="appearance-mode"><h3 id="lyrics-alignment-label">歌词对齐方式</h3>
       <div className="appearance-segments" role="group" aria-labelledby="lyrics-alignment-label">
         {(['left', 'center'] as const).map(alignment => <Button key={alignment} variant="unstyled" className="appearance-segment" aria-pressed={settings.alignment === alignment}
