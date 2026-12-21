@@ -70,6 +70,13 @@ const { Progress } = await import('../src/components/ui/progress.tsx');
 const { RadioGroup, RadioGroupItem } = await import('../src/components/ui/radio-group.tsx');
 const { Select } = await import('../src/components/ui/select.tsx');
 const { StatusBanner } = await import('../src/components/ui/status-banner.tsx');
+const { Tabs, TabsList, TabsTrigger, TabsContent } = await import('../src/components/ui/tabs.tsx');
+const { Input } = await import('../src/components/ui/input.tsx');
+const { Checkbox } = await import('../src/components/ui/checkbox.tsx');
+const { Toast, ToastDescription } = await import('../src/components/ui/toast.tsx');
+const { EmptyState } = await import('../src/components/ui/empty-state.tsx');
+const { Skeleton } = await import('../src/components/ui/skeleton.tsx');
+const { SettingsCard } = await import('../src/components/ui/settings-card.tsx');
 
 test('Switch renders role="switch", aria-checked, data-state, and disabled passthrough', () => {
   const checkedHtml = renderToStaticMarkup(
@@ -235,4 +242,122 @@ test('StatusBanner sets role="alert" for danger, role="status" for info/empty, a
   assert.match(emptyHtml, /role="status"/);
   assert.match(emptyHtml, /data-variant="empty"/);
   assert.match(emptyHtml, /<svg[^>]*>/);
+});
+
+test('Tabs renders WAI-ARIA tablist/tab/tabpanel semantics and uses Button data-slot', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      Tabs,
+      { defaultValue: 'audio' },
+      createElement(
+        TabsList,
+        { 'aria-label': '设置分组' },
+        createElement(TabsTrigger, { value: 'audio' }, '音频'),
+        createElement(TabsTrigger, { value: 'lyrics' }, '歌词'),
+      ),
+      createElement(TabsContent, { value: 'audio' }, '音频面板'),
+      createElement(TabsContent, { value: 'lyrics' }, '歌词面板'),
+    ),
+  );
+  assert.match(html, /data-slot="tabs"/);
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /data-slot="button"[^>]*role="tab"[^>]*aria-selected="true"[^>]*tabindex="0"[^>]*data-state="active"/i);
+  assert.match(html, /data-slot="button"[^>]*role="tab"[^>]*aria-selected="false"[^>]*tabindex="-1"[^>]*data-state="inactive"/i);
+  assert.match(html, /role="tabpanel"[^>]*aria-labelledby="[^"]+-tab-audio"/);
+  assert.match(html, />音频面板</);
+  assert.doesNotMatch(html, />歌词面板</);
+});
+
+test('Input renders native input with data-slot, type, placeholder, and disabled passthrough', () => {
+  const html = renderToStaticMarkup(
+    createElement(Input, {
+      type: 'search',
+      placeholder: '搜索歌曲',
+      maxLength: 80,
+      disabled: true,
+    }),
+  );
+  assert.match(html, /<input[^>]*type="search"/);
+  assert.match(html, /data-slot="input"/);
+  assert.match(html, /placeholder="搜索歌曲"/);
+  assert.match(html, /maxlength="80"/i);
+  assert.match(html, /disabled=""/);
+});
+
+test('Checkbox renders native checkbox with data-slot, checked/data-state, and disabled passthrough', () => {
+  const checkedHtml = renderToStaticMarkup(
+    createElement(Checkbox, { checked: true, onChange: () => {} }),
+  );
+  assert.match(checkedHtml, /<input[^>]*type="checkbox"/);
+  assert.match(checkedHtml, /data-slot="checkbox"/);
+  assert.match(checkedHtml, /data-state="checked"/);
+  assert.match(checkedHtml, /checked=""/);
+
+  const uncheckedHtml = renderToStaticMarkup(
+    createElement(Checkbox, { checked: false, disabled: true, onChange: () => {} }),
+  );
+  assert.match(uncheckedHtml, /data-state="unchecked"/);
+  assert.match(uncheckedHtml, /disabled=""/);
+});
+
+test('Toast and ToastDescription preserve alert data-slot and message-alert classes', () => {
+  const infoHtml = renderToStaticMarkup(
+    createElement(Toast, null, createElement(ToastDescription, null, '已保存设置')),
+  );
+  assert.match(infoHtml, /data-slot="alert"/);
+  assert.match(infoHtml, /data-toast=""/);
+  assert.match(infoHtml, /data-variant="default"/);
+  assert.match(infoHtml, /role="status"/);
+  assert.match(infoHtml, /class="message-alert"/);
+  assert.match(infoHtml, /data-slot="alert-description"/);
+  assert.match(infoHtml, /class="message-alert-description"/);
+  assert.match(infoHtml, />已保存设置</);
+
+  const errHtml = renderToStaticMarkup(
+    createElement(Toast, { variant: 'destructive' }, createElement(ToastDescription, null, '保存失败')),
+  );
+  assert.match(errHtml, /role="alert"/);
+  assert.match(errHtml, /data-variant="destructive"/);
+});
+
+test('EmptyState renders status role, title, description, icon, and action', () => {
+  const html = renderToStaticMarkup(
+    createElement(EmptyState, {
+      title: '暂无扩展',
+      description: '请导入本地扩展包',
+      icon: createElement('svg', { viewBox: '0 0 16 16' }),
+      action: createElement('button', { type: 'button' }, '刷新'),
+    }),
+  );
+  assert.match(html, /data-slot="empty-state"/);
+  assert.match(html, /role="status"/);
+  assert.match(html, />暂无扩展</);
+  assert.match(html, />请导入本地扩展包</);
+  assert.match(html, /<svg[^>]*>/);
+  assert.match(html, />刷新<\/button>/);
+});
+
+test('Skeleton renders aria-hidden placeholder with ui-skeleton class', () => {
+  const html = renderToStaticMarkup(createElement(Skeleton, { className: 'tw:h-4 tw:w-32' }));
+  assert.match(html, /data-slot="skeleton"/);
+  assert.match(html, /aria-hidden="true"/);
+  assert.match(html, /class="ui-skeleton tw:h-4 tw:w-32"/);
+});
+
+test('SettingsCard renders grouped container without using h2', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      SettingsCard,
+      { title: '音频输出', description: '选择默认音质与输出设备', titleId: 'audio-card-title' },
+      createElement('div', null, '设置内容'),
+    ),
+  );
+  assert.match(html, /data-slot="settings-card"/);
+  assert.match(html, /class="settings-card"/);
+  assert.match(html, /id="audio-card-title"/);
+  assert.match(html, /data-slot="settings-card-title"[^>]*>音频输出<\/div>/);
+  assert.match(html, /data-slot="settings-card-description"[^>]*>选择默认音质与输出设备<\/p>/);
+  assert.match(html, /data-slot="settings-card-body"/);
+  assert.match(html, />设置内容</);
+  assert.doesNotMatch(html, /<h2\b/i);
 });

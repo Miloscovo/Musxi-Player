@@ -1,0 +1,195 @@
+import * as React from 'react';
+import { cn } from '@/lib/utils';
+import { Button } from './button';
+
+interface TabsContextValue {
+  value: string;
+  onValueChange: (value: string) => void;
+  baseId: string;
+}
+
+const TabsContext = React.createContext<TabsContextValue | null>(null);
+
+function useTabsContext(component: string): TabsContextValue {
+  const ctx = React.useContext(TabsContext);
+  if (!ctx) {
+    throw new Error(`${component} must be used within <Tabs>`);
+  }
+  return ctx;
+}
+
+function getTabElementId(baseId: string, value: string): string {
+  return `${baseId}-tab-${encodeURIComponent(value)}`;
+}
+
+function getPanelElementId(baseId: string, value: string): string {
+  return `${baseId}-panel-${encodeURIComponent(value)}`;
+}
+
+export interface TabsProps extends React.ComponentPropsWithoutRef<'div'> {
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: (value: string) => void;
+}
+
+const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(function Tabs(
+  { value: controlledValue, defaultValue = '', onValueChange, className, ...props },
+  ref,
+) {
+  const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
+  const baseId = React.useId();
+  const isControlled = controlledValue !== undefined;
+  const value = isControlled ? controlledValue : uncontrolledValue;
+
+  const handleValueChange = React.useCallback(
+    (next: string) => {
+      if (!isControlled) {
+        setUncontrolledValue(next);
+      }
+      onValueChange?.(next);
+    },
+    [isControlled, onValueChange],
+  );
+
+  const ctx = React.useMemo<TabsContextValue>(
+    () => ({ value, onValueChange: handleValueChange, baseId }),
+    [value, handleValueChange, baseId],
+  );
+
+  return (
+    <TabsContext.Provider value={ctx}>
+      <div
+        ref={ref}
+        data-slot="tabs"
+        className={cn('tw:flex tw:flex-col tw:gap-3', className)}
+        {...props}
+      />
+    </TabsContext.Provider>
+  );
+});
+
+export interface TabsListProps extends React.ComponentPropsWithoutRef<'div'> {}
+
+const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(function TabsList(
+  { className, onKeyDown, ...props },
+  ref,
+) {
+  const handleKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    onKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    const tabs = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
+    );
+    if (!tabs.length) return;
+    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    event.preventDefault();
+    const target = tabs[nextIndex];
+    target?.focus();
+    target?.click();
+  };
+
+  return (
+    <div
+      ref={ref}
+      role="tablist"
+      data-slot="tabs-list"
+      onKeyDown={handleKeyDown}
+      className={cn(
+        'tw:inline-flex tw:items-center tw:gap-1 tw:rounded-[var(--radius-md)] tw:bg-[var(--surface-input)] tw:p-1',
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+export interface TabsTriggerProps
+  extends Omit<React.ComponentPropsWithoutRef<'button'>, 'role' | 'aria-selected'> {
+  value: string;
+}
+
+const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(function TabsTrigger(
+  { value, className, disabled, onClick, id, ...props },
+  ref,
+) {
+  const ctx = useTabsContext('TabsTrigger');
+  const selected = ctx.value === value;
+  const tabId = id ?? getTabElementId(ctx.baseId, value);
+  const panelId = getPanelElementId(ctx.baseId, value);
+
+  const handleClick: React.MouseEventHandler<HTMLButtonElement> = (event) => {
+    onClick?.(event);
+    if (disabled || event.defaultPrevented) return;
+    ctx.onValueChange(value);
+  };
+
+  return (
+    <Button
+      ref={ref}
+      variant="unstyled"
+      id={tabId}
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      aria-controls={panelId}
+      tabIndex={selected ? 0 : -1}
+      data-tabs-trigger=""
+      data-state={selected ? 'active' : 'inactive'}
+      disabled={disabled}
+      onClick={handleClick}
+      className={cn(
+        'tw:inline-flex tw:items-center tw:justify-center tw:gap-2 tw:rounded-[calc(var(--radius-md)-2px)] tw:border-0 tw:px-3 tw:py-1.5 tw:text-sm tw:font-medium tw:cursor-pointer tw:transition-colors tw:duration-[var(--dur-fast,120ms)] tw:ease-[var(--ease-standard)] tw:outline-none tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:disabled:cursor-not-allowed tw:disabled:opacity-50',
+        selected
+          ? 'tw:bg-[var(--surface-elevated)] tw:text-[var(--ink-primary)] tw:shadow-xs'
+          : 'tw:bg-transparent tw:text-[var(--ink-muted)] tw:hover:text-[var(--ink-primary)]',
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+export interface TabsContentProps extends React.ComponentPropsWithoutRef<'div'> {
+  value: string;
+}
+
+const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(function TabsContent(
+  { value, className, id, ...props },
+  ref,
+) {
+  const ctx = useTabsContext('TabsContent');
+  const selected = ctx.value === value;
+  const tabId = getTabElementId(ctx.baseId, value);
+  const panelId = id ?? getPanelElementId(ctx.baseId, value);
+
+  if (!selected) return null;
+
+  return (
+    <div
+      ref={ref}
+      id={panelId}
+      role="tabpanel"
+      aria-labelledby={tabId}
+      tabIndex={0}
+      data-slot="tabs-content"
+      data-state="active"
+      className={cn('tw:outline-none tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50', className)}
+      {...props}
+    />
+  );
+});
+
+export { Tabs, TabsList, TabsTrigger, TabsContent };
