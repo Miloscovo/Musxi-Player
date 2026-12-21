@@ -89,6 +89,19 @@ function readPaddingTop(listEl: TrackListContentBox): number {
   return 0;
 }
 
+export type TrackListWidthSource = 'viewport' | 'container';
+
+export function resolveTrackListWidth(
+  containerWidth: number,
+  viewportWidth: number,
+  widthSource: TrackListWidthSource = 'viewport',
+): number {
+  if (widthSource === 'container' && containerWidth > 0) {
+    return containerWidth;
+  }
+  return viewportWidth;
+}
+
 export function computeTrackListLayout(
   scrollEl: TrackListScrollBox,
   listEl: TrackListContentBox,
@@ -117,6 +130,9 @@ export interface TrackListVmOptions {
   isLocal: boolean;
   busy: boolean;
   layoutKey?: string;
+  /** 'viewport' keeps parity with @media(max-width:1100px); switch to 'container' with CSS @container. */
+  widthSource?: TrackListWidthSource;
+  compactBreakpoint?: number;
   contentRef: RefObject<HTMLDivElement | null>;
   pageScrollRef: RefObject<HTMLDivElement | null>;
 }
@@ -148,6 +164,8 @@ export function useTrackListVm({
   isLocal,
   busy,
   layoutKey,
+  widthSource = 'viewport',
+  compactBreakpoint = TRACK_ROW_COMPACT_BREAKPOINT,
   contentRef,
   pageScrollRef,
 }: TrackListVmOptions): TrackListVm {
@@ -166,6 +184,7 @@ export function useTrackListVm({
   const tracksVisible = view === 'recent' || (view === 'search' && showTracks) || (view === 'library' && showTracks);
   const songScroll = useRef<HTMLDivElement>(null);
   const songList = useRef<HTMLDivElement>(null);
+  const containerWidthRef = useRef(0);
   const loadingMore = useRef(false);
   const recheckLoadMore = useRef(false);
   const checkLoadMoreRef = useRef<() => void>(() => {});
@@ -180,11 +199,16 @@ export function useTrackListVm({
   const [skeletonPageRows, setSkeletonPageRows] = useState(8);
   const [scrollbarVisible, setScrollbarVisible] = useState(false);
 
+  const getEffectiveWidth = useCallback(
+    () => resolveTrackListWidth(containerWidthRef.current, window.innerWidth, widthSource),
+    [widthSource],
+  );
+
   const virtualSongs = useVirtualizer({
     count: tracksVisible ? rows.length : 0,
     getScrollElement: () => songScroll.current,
     getItemKey: index => rows[index].id,
-    estimateSize: () => trackRowHeightForWidth(window.innerWidth),
+    estimateSize: () => trackRowHeightForWidth(getEffectiveWidth()),
     scrollMargin: listOffset,
     overscan: 8,
     useFlushSync: false,
@@ -195,10 +219,10 @@ export function useTrackListVm({
     const element = songScroll.current;
     const list = songList.current;
     if (!element || !list) return;
-    const { offset, skeletonRows } = computeTrackListLayout(element, list, window.innerWidth);
+    const { offset, skeletonRows } = computeTrackListLayout(element, list, getEffectiveWidth());
     setListOffset(prev => (prev === offset ? prev : offset));
     setSkeletonPageRows(prev => (prev === skeletonRows ? prev : skeletonRows));
-  }, []);
+  }, [getEffectiveWidth]);
 
   useLayoutEffect(() => {
     measureListOffset();
@@ -207,9 +231,12 @@ export function useTrackListVm({
   useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
-    let compactRows = window.innerWidth <= TRACK_ROW_COMPACT_BREAKPOINT;
-    const observer = new ResizeObserver(() => {
-      const nextCompactRows = window.innerWidth <= TRACK_ROW_COMPACT_BREAKPOINT;
+    containerWidthRef.current = element.clientWidth;
+    let compactRows = getEffectiveWidth() <= compactBreakpoint;
+    const observer = new ResizeObserver(entries => {
+      const nextContainerWidth = entries[0]?.contentRect.width || element.clientWidth;
+      containerWidthRef.current = nextContainerWidth;
+      const nextCompactRows = getEffectiveWidth() <= compactBreakpoint;
       // Width-only changes do not change row height; retain measured scroll positions.
       if (compactRows !== nextCompactRows) {
         compactRows = nextCompactRows;
@@ -219,7 +246,7 @@ export function useTrackListVm({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [contentRef, virtualSongs, measureListOffset]);
+  }, [contentRef, virtualSongs, measureListOffset, getEffectiveWidth, compactBreakpoint]);
 
   const resetScroll = useCallback(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;

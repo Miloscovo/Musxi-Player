@@ -11,6 +11,7 @@ import type { useFullscreenAppOverlay } from '../composables/useFullscreenAppOve
 import type { useLibrary } from '../composables/useLibrary';
 import type { ShortcutsController } from '../composables/useShortcuts';
 import type { WallpaperController } from '../composables/useWallpaper';
+import { useAppShellContext } from '../contexts/AppShellContext';
 import { isDemoMode } from '../demo/context.ts';
 import { readPlaylistLoadingCount, readTrackLoadingCount, rememberPlaylistLoadingCounts, rememberTrackLoadingCount } from '../lib/playlistLoadingCounts';
 import { isBuiltinMusicPlatform, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
@@ -29,17 +30,41 @@ import { PageSession, PageToolbar } from './PageSession';
 import SearchWorkspace from './search/SearchWorkspace';
 import SettingsWorkspace, { type SettingsSection } from './settings/SettingsWorkspace';
 
-export default function LibraryView({ library: lib, theme, appearance, onAppearance, transparency = 50, onTransparency, updates, showUpdates = 0, shortcuts,
-  wallpaper, wallpaperEnabled, onWallpaperEnabled, playerTransparent, onPlayerTransparent, liquidGlass, onLiquidGlass, playback, onResume, overlay, dynamicWallpaper }: {
-  library: ReturnType<typeof useLibrary>; theme: Theme; appearance?: Appearance; onAppearance?: (next: Appearance) => void;
+export default function LibraryView(props: {
+  library?: ReturnType<typeof useLibrary>; theme?: Theme; appearance?: Appearance; onAppearance?: (next: Appearance) => void;
   transparency?: number; onTransparency?: (value: number) => void; updates?: AppUpdates; showUpdates?: number;
-  shortcuts: ShortcutsController; overlay: ReturnType<typeof useFullscreenAppOverlay>;
+  shortcuts?: ShortcutsController; overlay?: ReturnType<typeof useFullscreenAppOverlay>;
   playback?: PlayerMetaSnapshot | PlayerState | null; onResume?: () => void;
   wallpaper?: WallpaperController; wallpaperEnabled?: boolean; onWallpaperEnabled?: (value: boolean) => void;
   playerTransparent?: boolean; onPlayerTransparent?: (value: boolean) => void;
-  liquidGlass?: boolean; onLiquidGlass?: (value: boolean) => void; dynamicWallpaper: DynamicWallpaperController;
+  liquidGlass?: boolean; onLiquidGlass?: (value: boolean) => void; dynamicWallpaper?: DynamicWallpaperController;
 }) {
-  const { state, error, pending, page } = lib;
+  const ctx = useAppShellContext();
+  const lib = props.library ?? ctx?.library;
+  const theme = props.theme ?? ctx?.theme ?? 'light';
+  const appearance = props.appearance ?? ctx?.appearance;
+  const onAppearance = props.onAppearance ?? ctx?.onAppearance;
+  const transparency = props.transparency ?? ctx?.transparency ?? 50;
+  const onTransparency = props.onTransparency ?? ctx?.onTransparency;
+  const updates = props.updates ?? ctx?.updates;
+  const showUpdates = props.showUpdates ?? 0;
+  const shortcuts = props.shortcuts ?? ctx?.shortcuts;
+  const overlay = props.overlay ?? ctx?.overlay;
+  const playback = props.playback;
+  const onResume = props.onResume;
+  const wallpaper = props.wallpaper ?? ctx?.wallpaper;
+  const wallpaperEnabled = props.wallpaperEnabled ?? ctx?.wallpaperEnabled;
+  const onWallpaperEnabled = props.onWallpaperEnabled ?? ctx?.onWallpaperEnabled;
+  const playerTransparent = props.playerTransparent ?? ctx?.playerTransparent;
+  const onPlayerTransparent = props.onPlayerTransparent ?? ctx?.onPlayerTransparent;
+  const liquidGlass = props.liquidGlass ?? ctx?.liquidGlass;
+  const onLiquidGlass = props.onLiquidGlass ?? ctx?.onLiquidGlass;
+  const dynamicWallpaper = props.dynamicWallpaper ?? ctx?.dynamicWallpaper;
+  if (!lib || !shortcuts || !overlay || !dynamicWallpaper) {
+    throw new Error('LibraryView requires AppShellProvider or explicit library/shortcuts/overlay/dynamicWallpaper props');
+  }
+  const resolvedLib = lib;
+  const { state, error, pending, page } = resolvedLib;
   const [view, setView] = useState<LibraryShellView>('library'); const [showTracks, setShowTracks] = useState(false);
   const search = useSearchVm({ library: lib, view, showTracks });
   const catalog = useExtensionCatalog(view, dynamicWallpaper);
@@ -115,15 +140,15 @@ export default function LibraryView({ library: lib, theme, appearance, onAppeara
   }, [view, settingsSection, navigationRevision]);
   async function open(id: string) {
     const request = ++navigationRequest.current; transition.current?.cancel(); resetScroll(); setPlaylistQuery(''); setRequestedPlaylist(id); setPlaylistOpenRejected(false);
-    await lib.open(id, () => { if (request === navigationRequest.current) setPlaylistOpenRejected(true); });
+    await resolvedLib.open(id, () => { if (request === navigationRequest.current) setPlaylistOpenRejected(true); });
     if (request === navigationRequest.current) navigate(() => setShowTracks(true));
   }
-  function signIn(platform: MusicPlatform) { if (busy) return; setAccountPlatform(platform); setAccount(true); void lib.login(platform); }
+  function signIn(platform: MusicPlatform) { if (busy) return; setAccountPlatform(platform); setAccount(true); void resolvedLib.login(platform); }
   function clearDiscoverySearch() { resetScroll(); setQuery(''); search.clear(); setRequestedPlaylist(''); setShowTracks(false); setDiscoveryPlaylist(null); }
   async function openDiscovery(list: Track) {
     const request = ++navigationRequest.current; transition.current?.cancel(); resetScroll(); setPlaylistQuery(''); setRequestedPlaylist(list.id); setPlaylistOpenRejected(false);
     setDiscoveryPlaylist(list); setView('library'); setShowTracks(true);
-    await lib.open(list.id, () => { if (request === navigationRequest.current) setPlaylistOpenRejected(true); });
+    await resolvedLib.open(list.id, () => { if (request === navigationRequest.current) setPlaylistOpenRejected(true); });
     if (request === navigationRequest.current) resetScroll();
   }
   async function searchSongs() {

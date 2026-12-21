@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import PlayerDock from './components/player/PlayerDock';
 import FloatingNoticeStack from './components/shell/FloatingNoticeStack';
@@ -14,6 +14,8 @@ import { useShortcuts } from './composables/useShortcuts';
 import { matchingTrack } from './composables/useTrackMetadata';
 import { useWallpaper } from './composables/useWallpaper';
 import { useWindow } from './composables/useWindow';
+import { AppShellProvider } from './contexts/AppShellContext';
+import { resolvePlaybackIdentity } from './native/adapter/identity';
 import { playerStore, usePlayerMeta } from './stores/playerStore';
 import LibraryView from './views/LibraryView';
 import LyricsView from './views/LyricsView';
@@ -33,8 +35,9 @@ export default function App() {
     loading: meta.loading,
     connected: meta.connected,
   }));
-  const trackId = state?.opened ? state.trackId : '';
-  const currentTrack = matchingTrack(trackId, library.state);
+  const playbackIdentity = resolvePlaybackIdentity(state, library.state);
+  const trackId = playbackIdentity.sourceTrackId;
+  const currentTrack = matchingTrack(playbackIdentity, library.state);
   // Decode the current cover before the lyrics page mounts.
   useCoverImage(currentTrack?.cover || '');
   const { image: smallCover } = useCoverImage(currentTrack?.cover || '', 300);
@@ -117,6 +120,44 @@ export default function App() {
   }), [updates.message, library.error, operation?.status, operation?.error, operation?.id, notice, error, playbackMessage, state?.phase, shell.error, desktop.error, overlay.error, shortcuts.error, wallpaper.error, dynamicWallpaper.error, dynamicWallpaper.extensionNotice, dynamicWallpaper.updateNotice, connected, actionNotice]);
 
   const handleMute = useCallback(() => { void shortcuts.execute('mute'); }, [shortcuts.execute]);
+  const handleResume = useCallback(() => { void playerStore.resume(); }, []);
+  const shellCtx = useMemo(() => ({
+    theme: shell.theme,
+    appearance: shell.appearance,
+    onAppearance: shell.setAppearance,
+    transparency: shell.transparency,
+    onTransparency: shell.setTransparency,
+    updates,
+    shortcuts,
+    overlay,
+    wallpaper,
+    wallpaperEnabled: shell.wallpaperEnabled,
+    onWallpaperEnabled: shell.setWallpaperEnabled,
+    playerTransparent: shell.playerTransparent,
+    onPlayerTransparent: shell.setPlayerTransparent,
+    liquidGlass: shell.liquidGlass,
+    onLiquidGlass: shell.setLiquidGlass,
+    dynamicWallpaper,
+    library,
+  }), [
+    shell.theme,
+    shell.appearance,
+    shell.setAppearance,
+    shell.transparency,
+    shell.setTransparency,
+    updates,
+    shortcuts,
+    overlay,
+    wallpaper,
+    shell.wallpaperEnabled,
+    shell.setWallpaperEnabled,
+    shell.playerTransparent,
+    shell.setPlayerTransparent,
+    shell.liquidGlass,
+    shell.setLiquidGlass,
+    dynamicWallpaper,
+    library,
+  ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
   const dynamicShowing = dynamicWallpaper.showing && !compact;
   return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} onContextMenu={event => {
@@ -124,28 +165,32 @@ export default function App() {
   }}>
     <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
     <WindowTitleBar shell={shell} compact={compact} />
-    <div className="app-body" hidden={compact}>
-      <motion.div className="library-layer" inert={lyricsOpen || lyricsCovered} data-covered={lyricsCovered && (transparentLyrics || lyricsOpen) || undefined} initial={false}
-        animate={{ opacity: transparentLyrics && (lyricsOpen || lyricsCovered) ? 0 : 1 }} transition={{ duration: reducedMotion ? 0 : 0.08 }}
-        onAnimationComplete={() => { if (transparentLyrics && lyricsOpen) setLyricsCovered(true); }}>
-        <LibraryView library={library} playback={state} onResume={() => void playerStore.resume()} theme={shell.theme} appearance={shell.appearance} onAppearance={shell.setAppearance}
-          transparency={shell.transparency} onTransparency={shell.setTransparency} updates={updates} showUpdates={showUpdates} shortcuts={shortcuts} overlay={overlay}
-          wallpaper={wallpaper} wallpaperEnabled={shell.wallpaperEnabled} onWallpaperEnabled={shell.setWallpaperEnabled} playerTransparent={shell.playerTransparent} onPlayerTransparent={shell.setPlayerTransparent}
-          liquidGlass={shell.liquidGlass} onLiquidGlass={shell.setLiquidGlass} dynamicWallpaper={dynamicWallpaper} />
-      </motion.div>
-      <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
-        {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" trackId={trackId} now={currentTrack} fallbackCover={smallCover}
-          playing={!!state?.playing} canSeek={connected && !!state?.opened && !!state.durationMs} onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
-          bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} onPlayerCover={clipLyricsPlayer} />}
-      </AnimatePresence>
-    </div>
+    <AppShellProvider value={shellCtx}>
+      <div className="app-body" hidden={compact}>
+        <motion.div className="library-layer" inert={lyricsOpen || lyricsCovered} data-covered={lyricsCovered && (transparentLyrics || lyricsOpen) || undefined} initial={false}
+          animate={{ opacity: transparentLyrics && (lyricsOpen || lyricsCovered) ? 0 : 1 }} transition={{ duration: reducedMotion ? 0 : 0.08 }}
+          onAnimationComplete={() => { if (transparentLyrics && lyricsOpen) setLyricsCovered(true); }}>
+          <LibraryView playback={state} onResume={handleResume} showUpdates={showUpdates} />
+        </motion.div>
+        <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
+          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" trackId={trackId} now={currentTrack} fallbackCover={smallCover}
+            playing={!!state?.playing} canSeek={connected && !!state?.opened && !!state.durationMs} onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
+            bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} onPlayerCover={clipLyricsPlayer} />}
+        </AnimatePresence>
+      </div>
+    </AppShellProvider>
     <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
       onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
-      <FloatingNoticeStack compact={compact} lyricsOpen={lyricsOpen} updates={updates} onUpdateDetails={() => setShowUpdates(n => n + 1)} messages={messages} />
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
     </PlayerDock>
+    <div
+      className="floating-notice-layer"
+      style={{ '--dock-height': `${playerHeight}px` } as CSSProperties}
+    >
+      <FloatingNoticeStack compact={compact} lyricsOpen={lyricsOpen} updates={updates} onUpdateDetails={() => setShowUpdates(n => n + 1)} messages={messages} />
+    </div>
   </main>;
 }

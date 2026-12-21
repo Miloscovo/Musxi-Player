@@ -12,6 +12,7 @@ import type { DynamicWallpaperController } from '../../composables/useDynamicWal
 import type { useFullscreenAppOverlay } from '../../composables/useFullscreenAppOverlay';
 import type { ShortcutsController } from '../../composables/useShortcuts';
 import type { WallpaperController } from '../../composables/useWallpaper';
+import { useAppShellContext } from '../../contexts/AppShellContext';
 import type { Theme } from '../../native/window';
 
 export type SettingsSection = 'appearance' | 'playback' | 'shortcuts' | 'lyrics' | 'updates';
@@ -32,14 +33,14 @@ const UPDATES_SECTION = {
 export interface SettingsWorkspaceProps {
   settingsSection: SettingsSection;
   onSelectSection: (section: SettingsSection) => void;
-  theme: Theme;
+  theme?: Theme;
   appearance?: Appearance;
   onAppearance?: (next: Appearance) => void;
-  transparency: number;
+  transparency?: number;
   onTransparency?: (value: number) => void;
   updates?: AppUpdates;
-  shortcuts: ShortcutsController;
-  overlay: ReturnType<typeof useFullscreenAppOverlay>;
+  shortcuts?: ShortcutsController;
+  overlay?: ReturnType<typeof useFullscreenAppOverlay>;
   coverUrl?: string;
   wallpaper?: WallpaperController;
   wallpaperEnabled?: boolean;
@@ -48,36 +49,41 @@ export interface SettingsWorkspaceProps {
   onPlayerTransparent?: (value: boolean) => void;
   liquidGlass?: boolean;
   onLiquidGlass?: (value: boolean) => void;
-  dynamicWallpaper: DynamicWallpaperController;
+  dynamicWallpaper?: DynamicWallpaperController;
   onJumpToOverlayShortcuts: () => void;
   onOpenDynamicWallpaper: () => void;
   renderPageBody: (children: ReactNode) => ReactNode;
 }
 
-export default function SettingsWorkspace({
-  settingsSection,
-  onSelectSection,
-  theme,
-  appearance,
-  onAppearance,
-  transparency,
-  onTransparency,
-  updates,
-  shortcuts,
-  overlay,
-  coverUrl,
-  wallpaper,
-  wallpaperEnabled,
-  onWallpaperEnabled,
-  playerTransparent,
-  onPlayerTransparent,
-  liquidGlass,
-  onLiquidGlass,
-  dynamicWallpaper,
-  onJumpToOverlayShortcuts,
-  onOpenDynamicWallpaper,
-  renderPageBody,
-}: SettingsWorkspaceProps) {
+export default function SettingsWorkspace(props: SettingsWorkspaceProps) {
+  const ctx = useAppShellContext();
+  const {
+    settingsSection,
+    onSelectSection,
+    coverUrl,
+    onJumpToOverlayShortcuts,
+    onOpenDynamicWallpaper,
+    renderPageBody,
+  } = props;
+  const theme = props.theme ?? ctx?.theme ?? 'light';
+  const appearance = props.appearance ?? ctx?.appearance;
+  const onAppearance = props.onAppearance ?? ctx?.onAppearance;
+  const transparency = props.transparency ?? ctx?.transparency ?? 50;
+  const onTransparency = props.onTransparency ?? ctx?.onTransparency;
+  const updates = props.updates ?? ctx?.updates;
+  const shortcuts = props.shortcuts ?? ctx?.shortcuts;
+  const overlay = props.overlay ?? ctx?.overlay;
+  const wallpaper = props.wallpaper ?? ctx?.wallpaper;
+  const wallpaperEnabled = props.wallpaperEnabled ?? ctx?.wallpaperEnabled;
+  const onWallpaperEnabled = props.onWallpaperEnabled ?? ctx?.onWallpaperEnabled;
+  const playerTransparent = props.playerTransparent ?? ctx?.playerTransparent;
+  const onPlayerTransparent = props.onPlayerTransparent ?? ctx?.onPlayerTransparent;
+  const liquidGlass = props.liquidGlass ?? ctx?.liquidGlass;
+  const onLiquidGlass = props.onLiquidGlass ?? ctx?.onLiquidGlass;
+  const dynamicWallpaper = props.dynamicWallpaper ?? ctx?.dynamicWallpaper;
+  if (!shortcuts || !overlay || !dynamicWallpaper) {
+    throw new Error('SettingsWorkspace requires AppShellProvider or explicit shortcuts/overlay/dynamicWallpaper props');
+  }
   const showUpdatesSection = !!updates && !updates.unsupported;
   const sections = showUpdatesSection ? [...BASE_SETTINGS_SECTIONS, UPDATES_SECTION] : BASE_SETTINGS_SECTIONS;
 

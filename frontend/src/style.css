@@ -857,6 +857,11 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .update-notice-close { width:30px; padding:0!important; color:var(--muted)!important; font-size:18px!important }
 /* Transient alerts stack above the persistent notice instead of covering it. */
 .player:has(.update-notice) .message-alerts { bottom:calc(100% + 70px) }
+/* Standalone top-level toast layer escapes .player stacking context and clip-path. */
+.floating-notice-layer { position:absolute; inset:0; z-index:var(--z-toast); pointer-events:none }
+.floating-notice-layer :is(.message-alerts,.update-notice) { bottom:calc(var(--dock-height,110px) + 12px); pointer-events:auto }
+.floating-notice-layer:has(.update-notice) .message-alerts { bottom:calc(var(--dock-height,110px) + 70px) }
+.app-shell:has(.player-floating-actions) .floating-notice-layer :is(.message-alerts,.update-notice) { bottom:calc(var(--dock-height,110px) + 76px) }
 /* Phase 2: Download progress */
 .update-download-progress { margin-top:18px; padding:14px 16px; border:1px solid var(--line); border-radius:10px; background:var(--search) }
 .update-download-status { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin-bottom:10px }

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeTrackListLayout, createDebouncedScheduler } from '../src/viewmodels/trackListVm.ts';
+import {
+  computeTrackListLayout,
+  createDebouncedScheduler,
+  resolveTrackListWidth,
+} from '../src/viewmodels/trackListVm.ts';
 
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -61,4 +65,12 @@ test('computeTrackListLayout calculates offset and skeleton rows across compact 
 
   const tiny = computeTrackListLayout({ ...scrollEl, clientHeight: 50 }, listEl, 1280);
   assert.equal(tiny.skeletonRows, 1);
+});
+
+test('resolveTrackListWidth switches between viewport and container modes with fallback', () => {
+  assert.equal(resolveTrackListWidth(820, 1280, 'viewport'), 1280);
+  assert.equal(resolveTrackListWidth(820, 1280), 1280);
+  assert.equal(resolveTrackListWidth(820, 1280, 'container'), 820);
+  assert.equal(resolveTrackListWidth(0, 1280, 'container'), 1280);
+  assert.equal(resolveTrackListWidth(-10, 1280, 'container'), 1280);
 });
