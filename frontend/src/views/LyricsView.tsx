@@ -2,6 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { animate, motion, useIsPresent } from 'motion/react';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
+import {
+  LYRICS_CENTERED_FALLBACK_BREAKPOINT,
+  resolveEffectiveLyricsLayout,
+} from '../composables/lyricsLayout';
+import { useLyricsLayout } from '../composables/useLyricsLayout';
+import { playbackTimes } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 import { sampleCoverColor } from '../composables/vinylColor';
 import LyricsMatchDialog from '../components/LyricsMatchDialog';
@@ -18,14 +24,42 @@ import { usePlayerPosition } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
 
-export default function LyricsView({ trackId, now, fallbackCover, positionMs, playing, canSeek, onSeek, onClose, onEntered, bottomOffset, onExpandPlayer, onPlayerCover }: {
-  trackId: string; now?: LibraryState['now']; positionMs?: number; playing: boolean; canSeek: boolean;
+export default function LyricsView({
+  trackId,
+  now,
+  fallbackCover,
+  positionMs,
+  playing,
+  canSeek,
+  durationMs = 0,
+  canControl = false,
+  onTogglePlay,
+  onPrev,
+  onNext,
+  onSeek,
+  onClose,
+  onEntered,
+  bottomOffset,
+  onExpandPlayer,
+}: {
+  trackId: string;
+  now?: LibraryState['now'];
+  positionMs?: number;
+  playing: boolean;
+  canSeek: boolean;
+  durationMs?: number;
+  canControl?: boolean;
+  onTogglePlay?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
   fallbackCover?: string;
-  onSeek: (positionMs: number) => void; onClose: () => void;
+  onSeek: (positionMs: number) => void;
+  onClose: () => void;
   onEntered: () => void;
   bottomOffset: number;
   onExpandPlayer: () => void;
-  onPlayerCover: (covered: number) => void;
+  /** Retained optional for dynamicWallpaperSmoke.ts signature compatibility. */
+  onPlayerCover?: (covered: number) => void;
 }) {
   const present = useIsPresent();
   const storePositionMs = usePlayerPosition(positionMs === undefined);
@@ -37,11 +71,27 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
   // The reply to a manual check fades out after a few seconds (see .transient).
   useEffect(() => { if (!hint.transient) return; const timer = setTimeout(settleManual, 4000); return () => clearTimeout(timer); },
     [hint.transient, hint.text]);
-  const [matching,setMatching]=useState(false);
-  const [showTranslation,setShowTranslation]=useLyricsTranslation();
+  const [matching, setMatching] = useState(false);
+  const [showTranslation, setShowTranslation] = useLyricsTranslation();
   const [display] = useLyricsDisplay();
   const [background] = useLyricsBackground();
   const [playerStyle] = usePlayerStyle();
+  const [lyricsLayout, setLyricsLayout] = useLyricsLayout();
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const effectiveLayout = resolveEffectiveLyricsLayout(lyricsLayout, {
+    viewportWidth,
+    playerStyle,
+  });
+  const canToggleLayout =
+    playerStyle !== 'none' && viewportWidth >= LYRICS_CENTERED_FALLBACK_BREAKPOINT;
+
   const title = useRef<HTMLDivElement>(null);
   const [titleHeight, setTitleHeight] = useState(0);
   useLayoutEffect(() => {
@@ -63,10 +113,11 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
       setCoverColor({ url: now?.cover || '', color: sampleCoverColor(event.target), image: event.target.currentSrc });
   }
   const backgroundImage = background === 'cover' && now?.cover && coverColor.url === now.cover ? coverColor.image : '';
-  useEffect(()=>{setMatching(false);},[trackId]);
-  const list = useRef<HTMLOListElement>(null); const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setMatching(false); }, [trackId]);
+  const list = useRef<HTMLOListElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if(bottomOffset>0)expandButton.current?.focus({ preventScroll:true }); }, [bottomOffset]);
+  useLayoutEffect(() => { if (bottomOffset > 0) expandButton.current?.focus({ preventScroll: true }); }, [bottomOffset]);
   const userScroll = useRef(0);
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
@@ -90,7 +141,8 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
     if (list.current) list.current.scrollTop = 0;
   }, [trackId]);
   useLayoutEffect(() => {
-    const container = list.current; const row = container?.children[Math.max(0, active)] as HTMLElement | undefined;
+    const container = list.current;
+    const row = container?.children[Math.max(0, active)] as HTMLElement | undefined;
     // Leave the view alone for a few seconds after the user scrolls it.
     if (!container || !row || Date.now() - userScroll.current < 3000) return;
     const top = row.offsetTop - container.clientHeight / 2 + row.clientHeight / 2;
@@ -99,57 +151,170 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
       ...lyricScrollTransition, onUpdate: value => { container.scrollTop = value; },
     });
     return () => { scrollAnimation.current?.stop(); scrollAnimation.current = null; };
-    // Showing or hiding translations changes row heights; re-centre the current line.
-  }, [active, lines, dual, display.alignment, display.fontSize, reduced]);
+    // Showing or hiding translations or switching layout changes row heights; re-centre the current line.
+  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced]);
   const markScrolled = () => { userScroll.current = Date.now(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
   const message = !trackId ? '尚未播放歌曲' : loading ? '正在加载歌词…' : failed ? '歌词加载失败，请检查网络后重试' :
     !lines.length ? (lyrics?.platform && lyrics.platform !== 'local' ? '这首歌在平台上暂无歌词' : '暂无歌词') : '';
   useLayoutEffect(() => {
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
-  return <motion.section className="lyrics-page" aria-label="歌词" inert={!present} aria-hidden={!present || undefined}
-    initial={reduced ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0, bottom: -bottomOffset }} exit={{ opacity: 0, y: reduced ? 0 : 24 }}
-    transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
-    onUpdate={latest => onPlayerCover(Math.max(0, -Number(latest.bottom || 0)))}
-    onAnimationComplete={() => { if (present) onEntered(); }}
-    data-alignment={display.alignment} data-player-style={playerStyle} data-cover-background={backgroundImage ? 'true' : undefined} style={{ '--lyrics-font-size': `${display.fontSize}px`,
-      ...(display.colorMode === 'cover' && now?.cover && coverColor.url === now.cover && coverColor.color
-        ? { '--vinyl-color': coverColor.color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}) } as CSSProperties}>
-    {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt=""/></div>}
-    <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={onClose}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-    </Button>
-    <div className="lyrics-track" style={{ '--compact-art-size': `${titleHeight}px` } as CSSProperties}>
-      {playerStyle === 'vinyl' ? <VinylCover url={now?.cover || ''} playing={playing} fallbackImage={fallbackCover} onColor={(url,color,image)=>setCoverColor({url,color,image})} /> :
-        <div className="lyrics-square-cover" hidden={playerStyle === 'none'} onLoadCapture={sampleCover}><CoverImage url={now?.cover || ''} fallbackImage={fallbackCover} animateLoading /></div>}
-      <div ref={title} className="lyrics-title"><h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
-        <p>{now?.artist}</p>
-        {lyrics && origins[lyrics.origin] && <span className="lyrics-origin">{origins[lyrics.origin]}</span>}
-        {trackId.startsWith('local:') && <Button variant="secondary" size="sm" onClick={()=>setMatching(true)}>{lyrics?.kind==='none'?'搜索歌词':'选择 / 替换歌词'}</Button>}
-        {(translated || hint.text || hint.action) && <div className="lyrics-translation">
-          {translated && <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
-            onClick={()=>setShowTranslation(!showTranslation)}><span aria-hidden="true"/>显示翻译</Button>}
-          {hint.action==='recheck' && <TooltipProvider delayDuration={400}><Tooltip><TooltipTrigger asChild>
-            <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
-              data-pending={hint.pending || undefined} onClick={retryTranslation}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4.5h-4.5"/></svg>
-            </Button></TooltipTrigger><TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent></Tooltip></TooltipProvider>}
-          {hint.text && <span className={`lyrics-translation-status${hint.transient?' transient':''}`} role="status">{hint.text}</span>}
-          {hint.action==='retry' && <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} onClick={retryTranslation}>
-            {lyrics?.translation==='available'?'重试':'重试获取翻译'}</Button>}
-        </div>}</div>
-    </div>
-    {message ? <div className="lyrics-message" role="status"><p>{message}</p>
-      {failed && <Button variant="ghost" onClick={retry}>重试</Button>}</div> :
-      <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
-        {lines.map((line, index) => <li key={index} aria-current={index === active ? 'true' : undefined}>
-          {synced ? <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
-            {line.text || '♪'}{dual && line.translation && <small>{line.translation}</small>}</Button> : <span>{line.text || ' '}</span>}
-        </li>)}
-      </ol>}
-    {bottomOffset>0 && <Button variant="unstyled" ref={expandButton} className="lyrics-player-expand" aria-label="展开播放栏" title="展开播放栏" aria-expanded={false} onClick={onExpandPlayer}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
-    </Button>}
-    {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={currentPositionMs} canSeek={canSeek} onSeek={onSeek} onClose={()=>setMatching(false)} onSaved={retry}/>}
-  </motion.section>;
+
+  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, currentPositionMs);
+  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (currentPositionMs / durationMs) * 100)) : 0;
+
+  return (
+    <motion.section
+      className="lyrics-page"
+      aria-label="歌词"
+      inert={!present}
+      aria-hidden={!present || undefined}
+      initial={reduced ? false : { opacity: 0, y: 24 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: reduced ? 0 : 24 }}
+      transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+      onAnimationComplete={() => { if (present) onEntered(); }}
+      data-alignment={display.alignment}
+      data-player-style={playerStyle}
+      data-lyrics-layout={effectiveLayout}
+      data-player-collapsed={bottomOffset > 0 ? 'true' : undefined}
+      data-cover-background={backgroundImage ? 'true' : undefined}
+      style={{
+        '--lyrics-font-size': `${display.fontSize}px`,
+        '--lyrics-bottom-offset': `${bottomOffset}px`,
+        ...(display.colorMode === 'cover' && now?.cover && coverColor.url === now.cover && coverColor.color
+          ? { '--vinyl-color': coverColor.color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}),
+      } as CSSProperties}
+    >
+      {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt="" /></div>}
+      <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={onClose}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </Button>
+      {canToggleLayout && (
+        <div className="lyrics-mode-toggle" role="group" aria-label="沉浸歌词排版">
+          {(['split', 'centered'] as const).map(mode => (
+            <Button
+              key={mode}
+              variant="unstyled"
+              className="lyrics-mode-btn"
+              aria-pressed={lyricsLayout === mode}
+              onClick={() => setLyricsLayout(mode)}
+            >
+              {mode === 'split' ? '双栏沉浸' : '居中纯享'}
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="lyrics-track" style={{ '--compact-art-size': `${titleHeight}px` } as CSSProperties}>
+        {playerStyle === 'vinyl' ? (
+          <VinylCover url={now?.cover || ''} playing={playing} fallbackImage={fallbackCover} onColor={(url, color, image) => setCoverColor({ url, color, image })} />
+        ) : (
+          <div className="lyrics-square-cover" hidden={playerStyle === 'none'} onLoadCapture={sampleCover}>
+            <CoverImage url={now?.cover || ''} fallbackImage={fallbackCover} animateLoading />
+          </div>
+        )}
+        <div ref={title} className="lyrics-title">
+          <h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
+          <p>{now?.artist}</p>
+          {lyrics && origins[lyrics.origin] && <span className="lyrics-origin">{origins[lyrics.origin]}</span>}
+          {trackId.startsWith('local:') && (
+            <Button variant="secondary" size="sm" onClick={() => setMatching(true)}>
+              {lyrics?.kind === 'none' ? '搜索歌词' : '选择 / 替换歌词'}
+            </Button>
+          )}
+          {(translated || hint.text || hint.action) && (
+            <div className="lyrics-translation">
+              {translated && (
+                <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
+                  onClick={() => setShowTranslation(!showTranslation)}>
+                  <span aria-hidden="true" />显示翻译
+                </Button>
+              )}
+              {hint.action === 'recheck' && (
+                <TooltipProvider delayDuration={400}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
+                        data-pending={hint.pending || undefined} onClick={retryTranslation}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></svg>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
+              {hint.text && <span className={`lyrics-translation-status${hint.transient ? ' transient' : ''}`} role="status">{hint.text}</span>}
+              {hint.action === 'retry' && (
+                <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} onClick={retryTranslation}>
+                  {lyrics?.translation === 'available' ? '重试' : '重试获取翻译'}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+        {bottomOffset > 0 && effectiveLayout === 'split' && onTogglePlay && (
+          <div className="lyrics-inline-controls">
+            {durationMs > 0 && (
+              <div className="lyrics-inline-seek">
+                <span aria-label="已播放">{inlineTimes.elapsed}</span>
+                <input
+                  className="lyrics-inline-range"
+                  type="range"
+                  min={0}
+                  max={Math.max(0, durationMs - 1)}
+                  value={Math.min(Math.max(0, currentPositionMs), Math.max(0, durationMs - 1))}
+                  disabled={!canSeek}
+                  aria-label="歌曲进度"
+                  style={{ '--progress': `${progressPercent}%` } as CSSProperties}
+                  onInput={event => onSeek(Number(event.currentTarget.value))}
+                />
+                <span aria-label="总时长">{inlineTimes.total}</span>
+              </div>
+            )}
+            <div className="lyrics-inline-buttons">
+              <Button variant="unstyled" className="lyrics-inline-icon" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13" /><path d="M18.5 5.5v13L8 12z" /></svg>
+              </Button>
+              <Button variant="unstyled" className="lyrics-inline-play" aria-label={playing ? '暂停' : '播放'} disabled={!canControl} onClick={onTogglePlay}>
+                {playing ? (
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2" /><rect x="13.5" y="5" width="3.5" height="14" rx="1.2" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 5.5v13L19.6 12z" /></svg>
+                )}
+              </Button>
+              <Button variant="unstyled" className="lyrics-inline-icon" aria-label="下一首" disabled={!onNext} onClick={onNext}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5v13" /><path d="M5.5 5.5v13L16 12z" /></svg>
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+      {message ? (
+        <div className="lyrics-message" role="status">
+          <p>{message}</p>
+          {failed && <Button variant="ghost" onClick={retry}>重试</Button>}
+        </div>
+      ) : (
+        <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
+          {lines.map((line, index) => (
+            <li key={index} aria-current={index === active ? 'true' : undefined}>
+              {synced ? (
+                <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
+                  {line.text || '♪'}{dual && line.translation && <small>{line.translation}</small>}
+                </Button>
+              ) : (
+                <span>{line.text || ' '}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {bottomOffset > 0 && (
+        <Button variant="unstyled" ref={expandButton} className="lyrics-player-expand" aria-label="展开播放栏" title="展开播放栏" aria-expanded={false} onClick={onExpandPlayer}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+        </Button>
+      )}
+      {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={currentPositionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
+    </motion.section>
+  );
 }

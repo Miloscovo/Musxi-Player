@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import CoverImage from '../CoverImage';
 import LiquidGlassSurface from '../LiquidGlassSurface';
 import PlaybackPlatform from '../PlaybackPlatform';
@@ -39,6 +39,7 @@ export interface PlayerDockProps {
   onNotice: (text: string) => void;
   onMute: () => void;
   playerLayout?: PlayerLayout;
+  playerHeight?: number;
   queueOpen?: boolean;
   onToggleQueue?: () => void;
   children?: ReactNode;
@@ -69,12 +70,16 @@ export default function PlayerDock({
   onNotice,
   onMute,
   playerLayout = 'floating',
+  playerHeight,
   queueOpen,
   onToggleQueue,
   children,
 }: PlayerDockProps) {
   const popoverSide = playerLayout === 'topbar' ? 'bottom' : 'top';
-  return <section ref={playerElement} className="player" data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
+  const dockStyle = playerHeight
+    ? ({ '--player-dock-height': `${playerHeight}px` } as CSSProperties)
+    : undefined;
+  return <section ref={playerElement} className="player" style={dockStyle} data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
     // Menus and lyrics need the full viewport rather than a clipped player strip.
     if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle,.queue-control')) void onSetCompact(false);
   }}>
