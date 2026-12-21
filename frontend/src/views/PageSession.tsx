@@ -5,6 +5,7 @@ import type { PlayerState } from '../native/types';
 import { usePlayerPosition, type PlayerMetaSnapshot } from '../stores/playerStore';
 import { grantPage, permits, type PageGrant } from '../composables/pageAccess';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from '../components/ui/context-menu';
 import ExtensionPageDialog from './ExtensionPageDialog';
@@ -88,7 +89,7 @@ export function PageControls({ item, page, disabled }: { item: ExtensionPackage;
         {page.access.features.map(feature => {
           const selected = grant?.features ?? [];
           const checked = selected.includes(feature);
-          return <label key={feature}><input type="checkbox" checked={checked} disabled={disabled}
+          return <label key={feature}><Checkbox checked={checked} disabled={disabled}
             onChange={() => replace(item.id, grantPage(item, page, checked
               ? selected.filter(key => key !== feature) : [...selected, feature]))}/>{labels[feature]}</label>;
         })}

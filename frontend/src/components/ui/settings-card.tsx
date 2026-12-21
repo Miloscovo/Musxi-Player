@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
-export interface SettingsCardProps extends React.ComponentPropsWithoutRef<'div'> {
+export interface SettingsCardProps
+  extends Omit<React.ComponentPropsWithoutRef<'div'>, 'title'> {
   title?: React.ReactNode;
   description?: React.ReactNode;
   titleId?: string;
@@ -16,6 +17,8 @@ const SettingsCard = React.forwardRef<HTMLDivElement, SettingsCardProps>(functio
   { title, description, titleId, className, children, ...props },
   ref,
 ) {
+  const hasTitle = title !== undefined && title !== null && title !== false;
+  const hasDescription = description !== undefined && description !== null && description !== false;
   return (
     <div
       ref={ref}
@@ -23,14 +26,14 @@ const SettingsCard = React.forwardRef<HTMLDivElement, SettingsCardProps>(functio
       className={cn('settings-card', className)}
       {...props}
     >
-      {(title !== undefined || description !== undefined) && (
+      {(hasTitle || hasDescription) && (
         <div data-slot="settings-card-header" className="settings-card-header">
-          {title !== undefined && (
+          {hasTitle && (
             <div id={titleId} data-slot="settings-card-title" className="settings-card-title">
               {title}
             </div>
           )}
-          {description !== undefined && (
+          {hasDescription && (
             <p data-slot="settings-card-description" className="settings-card-description">
               {description}
             </p>
