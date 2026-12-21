@@ -221,7 +221,7 @@ test('resolvePageHeaderSpec preserves exact titles, classes, back labels, and wa
 
   const localMerged = resolvePageHeaderSpec(
     { kind: 'library-playlist', section: 'local', playlistId: 'musxi:local' },
-    { dynamicWallpaperManagerActive: false, currentPlaylistId: 'musxi:local', playlistTitle: '忽略' },
+    { dynamicWallpaperManagerActive: false, playlistTitle: '忽略' },
   );
   assert.equal(localMerged.title, '本地歌曲整合');
   assert.deepEqual(localMerged.backButton, { ariaLabel: '返回歌单' });
@@ -229,7 +229,7 @@ test('resolvePageHeaderSpec preserves exact titles, classes, back labels, and wa
 
   const localFolder = resolvePageHeaderSpec(
     { kind: 'library-playlist', section: 'local', playlistId: 'local-folder:1' },
-    { dynamicWallpaperManagerActive: false, currentPlaylistId: 'local-folder:1', playlistTitle: 'FLAC 收藏' },
+    { dynamicWallpaperManagerActive: false, playlistTitle: 'FLAC 收藏' },
   );
   assert.equal(localFolder.title, 'FLAC 收藏');
   assert.equal(localFolder.showRescanLocal, true);

@@ -181,14 +181,13 @@ export interface PageHeaderSpec {
 export interface ResolvePageHeaderOptions {
   dynamicWallpaperManagerActive: boolean;
   playlistTitle?: string;
-  currentPlaylistId?: string;
 }
 
 export function resolvePageHeaderSpec(
   route: ShellRoute,
   options: ResolvePageHeaderOptions,
 ): PageHeaderSpec {
-  const { dynamicWallpaperManagerActive, playlistTitle = '', currentPlaylistId = '' } = options;
+  const { dynamicWallpaperManagerActive, playlistTitle = '' } = options;
 
   switch (route.kind) {
     case 'discovery-home':
@@ -244,7 +243,7 @@ export function resolvePageHeaderSpec(
         headerClassName: 'playlist-header',
         titleClassName: '',
         titleTabIndex: undefined,
-        title: isLocal && currentPlaylistId === 'musxi:local' ? '本地歌曲整合' : playlistTitle,
+        title: isLocal && route.playlistId === 'musxi:local' ? '本地歌曲整合' : playlistTitle,
         backButton: { ariaLabel: '返回歌单' },
         showPageToolbar: false,
         showClearRecent: false,
