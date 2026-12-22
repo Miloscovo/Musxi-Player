@@ -39,6 +39,8 @@ export interface PlayerDockProps {
   onNotice: (text: string) => void;
   onMute: () => void;
   playerLayout?: PlayerLayout;
+  queueOpen?: boolean;
+  onToggleQueue?: () => void;
   children?: ReactNode;
 }
 
@@ -67,12 +69,14 @@ export default function PlayerDock({
   onNotice,
   onMute,
   playerLayout = 'floating',
+  queueOpen,
+  onToggleQueue,
   children,
 }: PlayerDockProps) {
   const popoverSide = playerLayout === 'topbar' ? 'bottom' : 'top';
   return <section ref={playerElement} className="player" data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
     // Menus and lyrics need the full viewport rather than a clipped player strip.
-    if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle')) void onSetCompact(false);
+    if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle,.queue-control')) void onSetCompact(false);
   }}>
     {liquidGlass && <LiquidGlassSurface/>}
     {shellEnabled && <Button variant="unstyled" ref={playerRail} className="player-rail" hidden={playerCollapsed} data-state={compact ? 'collapsed' : 'expanded'} disabled={compactBusy || playerCollapsed}
@@ -105,7 +109,7 @@ export default function PlayerDock({
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="4.5" width="18.4" height="15" rx="4"/><text x="12" y="16.1" textAnchor="middle">词</text></svg>
       </PlayerControl>}<PlayerVolumeControl onMute={onMute} />
 
-      <QueuePanel library={library} popoverSide={popoverSide} />
+      <QueuePanel library={library} drawerOpen={queueOpen} onToggleDrawer={onToggleQueue} popoverSide={popoverSide} />
       </div>
     </div>
     {children}

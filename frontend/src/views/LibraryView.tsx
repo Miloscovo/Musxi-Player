@@ -150,6 +150,7 @@ export default function LibraryView(props: {
     isLocal,
     busy,
     layoutKey,
+    widthSource: 'hybrid',
     contentRef: content,
     pageScrollRef: pageScroll,
   });

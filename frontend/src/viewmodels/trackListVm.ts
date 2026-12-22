@@ -4,7 +4,11 @@ import { useCollectionRows } from '../composables/useCollectionRows.ts';
 import type { useLibrary } from '../composables/useLibrary.ts';
 import type { Track } from '../native/library.ts';
 import { hasMoreTracks } from '../stores/pagination.ts';
-import { TRACK_ROW_COMPACT_BREAKPOINT, trackRowHeightForWidth } from '../styles/breakpoints.ts';
+import {
+  TRACK_ROW_HEIGHT,
+  trackRowHeightForLayout,
+  trackRowHeightForWidth,
+} from '../styles/breakpoints.ts';
 import type { LibraryShellView } from './searchVm.ts';
 
 export interface DebouncedScheduler {
@@ -89,7 +93,7 @@ function readPaddingTop(listEl: TrackListContentBox): number {
   return 0;
 }
 
-export type TrackListWidthSource = 'viewport' | 'container';
+export type TrackListWidthSource = 'viewport' | 'container' | 'hybrid';
 
 export function resolveTrackListWidth(
   containerWidth: number,
@@ -106,11 +110,12 @@ export function computeTrackListLayout(
   scrollEl: TrackListScrollBox,
   listEl: TrackListContentBox,
   viewportWidth: number,
+  rowHeightOverride?: 70 | 61,
 ): TrackListLayout {
   const paddingTop = readPaddingTop(listEl);
   const offset = listEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top
     + scrollEl.scrollTop + paddingTop;
-  const rowHeight = trackRowHeightForWidth(viewportWidth);
+  const rowHeight = rowHeightOverride ?? trackRowHeightForWidth(viewportWidth);
   const skeletonRows = Math.max(1, Math.floor((scrollEl.clientHeight - offset) / rowHeight));
   return { offset, skeletonRows };
 }
@@ -130,7 +135,7 @@ export interface TrackListVmOptions {
   isLocal: boolean;
   busy: boolean;
   layoutKey?: string;
-  /** 'viewport' keeps parity with @media(max-width:1100px); switch to 'container' with CSS @container. */
+  /** 'viewport' keeps parity with @media(max-width:1100px); 'container' honors @container; 'hybrid' honors both. */
   widthSource?: TrackListWidthSource;
   contentRef: RefObject<HTMLDivElement | null>;
   pageScrollRef: RefObject<HTMLDivElement | null>;
@@ -197,8 +202,8 @@ export function useTrackListVm({
   const [skeletonPageRows, setSkeletonPageRows] = useState(8);
   const [scrollbarVisible, setScrollbarVisible] = useState(false);
 
-  const getEffectiveWidth = useCallback(
-    () => resolveTrackListWidth(containerWidthRef.current, window.innerWidth, widthSource),
+  const getRowHeight = useCallback(
+    () => trackRowHeightForLayout(containerWidthRef.current, window.innerWidth, widthSource),
     [widthSource],
   );
 
@@ -206,7 +211,7 @@ export function useTrackListVm({
     count: tracksVisible ? rows.length : 0,
     getScrollElement: () => songScroll.current,
     getItemKey: index => rows[index].id,
-    estimateSize: () => trackRowHeightForWidth(getEffectiveWidth()),
+    estimateSize: () => getRowHeight(),
     scrollMargin: listOffset,
     overscan: 8,
     useFlushSync: false,
@@ -217,10 +222,15 @@ export function useTrackListVm({
     const element = songScroll.current;
     const list = songList.current;
     if (!element || !list) return;
-    const { offset, skeletonRows } = computeTrackListLayout(element, list, getEffectiveWidth());
+    const { offset, skeletonRows } = computeTrackListLayout(
+      element,
+      list,
+      resolveTrackListWidth(containerWidthRef.current, window.innerWidth, widthSource),
+      getRowHeight(),
+    );
     setListOffset(prev => (prev === offset ? prev : offset));
     setSkeletonPageRows(prev => (prev === skeletonRows ? prev : skeletonRows));
-  }, [getEffectiveWidth]);
+  }, [widthSource, getRowHeight]);
 
   useLayoutEffect(() => {
     measureListOffset();
@@ -230,11 +240,11 @@ export function useTrackListVm({
     const element = contentRef.current;
     if (!element) return;
     containerWidthRef.current = element.clientWidth;
-    let compactRows = getEffectiveWidth() <= TRACK_ROW_COMPACT_BREAKPOINT;
+    let compactRows = getRowHeight() === TRACK_ROW_HEIGHT.compact;
     const observer = new ResizeObserver(entries => {
       const nextContainerWidth = entries[0]?.contentRect.width || element.clientWidth;
       containerWidthRef.current = nextContainerWidth;
-      const nextCompactRows = getEffectiveWidth() <= TRACK_ROW_COMPACT_BREAKPOINT;
+      const nextCompactRows = getRowHeight() === TRACK_ROW_HEIGHT.compact;
       // Width-only changes do not change row height; retain measured scroll positions.
       if (compactRows !== nextCompactRows) {
         compactRows = nextCompactRows;
@@ -244,7 +254,7 @@ export function useTrackListVm({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [contentRef, virtualSongs, measureListOffset, getEffectiveWidth]);
+  }, [contentRef, virtualSongs, measureListOffset, getRowHeight]);
 
   const resetScroll = useCallback(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
