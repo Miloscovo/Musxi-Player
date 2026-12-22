@@ -5,6 +5,7 @@ import { Switch } from './ui/switch';
 import WallpaperSettings from './WallpaperSettings';
 import type { WallpaperController } from '../composables/useWallpaper';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
+import { usePlayerLayout } from '../composables/usePlayerLayout';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 
 const modes: { id: AppearanceMode; label: string; path: string }[] = [
@@ -29,6 +30,7 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
 }) {
   const [lyricsBackground, setLyricsBackground] = useLyricsBackground();
   const [playerStyle, setPlayerStyle] = usePlayerStyle();
+  const [playerLayout, setPlayerLayout] = usePlayerLayout();
   return <section className="settings-content" aria-label="外观设置">
     <div className="appearance-mode">
       <h3 id="appearance-mode-label">外观模式</h3>
@@ -54,6 +56,15 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
         {(['vinyl', 'square', 'none'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
           aria-pressed={playerStyle === value} onClick={() => setPlayerStyle(value)}>
           {value === 'vinyl' ? '液体彩胶' : value === 'square' ? '方形封面' : '不显示'}
+        </Button>)}
+      </div>
+    </div>
+    <div className="appearance-tone appearance-mode">
+      <h3 id="player-layout-label">播控栏形态</h3>
+      <div className="appearance-segments" role="group" aria-labelledby="player-layout-label">
+        {(['floating', 'topbar'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
+          aria-pressed={playerLayout === value} onClick={() => setPlayerLayout(value)}>
+          {value === 'floating' ? '悬浮底栏' : '经典顶栏'}
         </Button>)}
       </div>
     </div>

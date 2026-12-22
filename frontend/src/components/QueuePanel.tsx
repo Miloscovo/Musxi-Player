@@ -12,7 +12,7 @@ function QueueSurface(props: ComponentProps<typeof motion.div>) {
   return <motion.div {...props} inert={!present} />;
 }
 
-export default function QueuePanel({ library }: { library: ReturnType<typeof useLibrary> }) {
+export default function QueuePanel({ library, popoverSide = 'top' }: { library: ReturnType<typeof useLibrary>; popoverSide?: 'top' | 'bottom' }) {
   const [open, setOpen] = useState(false);
   const currentRow = useRef<HTMLLIElement>(null);
   const queue = useQueueVm({ library, open });
@@ -48,7 +48,7 @@ export default function QueuePanel({ library }: { library: ReturnType<typeof use
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h7M17 14v7l5-3.5z" /></svg>
     </PlayerControl></PopoverTrigger>
     <AnimatePresence initial={false}>
-      {open && <PopoverContent forceMount asChild side="top" align="end" sideOffset={48} className="queue-fade" aria-label="播放列表" onOpenAutoFocus={event => event.preventDefault()}>
+      {open && <PopoverContent forceMount asChild side={popoverSide} align="end" sideOffset={popoverSide === 'bottom' ? 16 : 48} className="queue-fade" aria-label="播放列表" onOpenAutoFocus={event => event.preventDefault()}>
         <QueueSurface initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.15 }}>
           <div className="queue-panel-header"><h2>播放列表 ({count})</h2>

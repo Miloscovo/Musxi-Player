@@ -8,6 +8,7 @@ import QueuePanel from '../QueuePanel';
 import { Button } from '../ui/button';
 import PlayerSeekBar from './PlayerSeekBar';
 import PlayerVolumeControl from './PlayerVolumeControl';
+import type { PlayerLayout } from '../../composables/playerLayout';
 import { playerStore, type PlayerMetaSnapshot } from '../../stores/playerStore';
 import type { useLibrary } from '../../composables/useLibrary';
 import type { useDesktopLyrics } from '../../composables/useDesktopLyrics';
@@ -37,6 +38,7 @@ export interface PlayerDockProps {
   onToggleLyrics: () => void;
   onNotice: (text: string) => void;
   onMute: () => void;
+  playerLayout?: PlayerLayout;
   children?: ReactNode;
 }
 
@@ -64,9 +66,11 @@ export default function PlayerDock({
   onToggleLyrics,
   onNotice,
   onMute,
+  playerLayout = 'floating',
   children,
 }: PlayerDockProps) {
-  return <section ref={playerElement} className="player" data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
+  const popoverSide = playerLayout === 'topbar' ? 'bottom' : 'top';
+  return <section ref={playerElement} className="player" data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
     // Menus and lyrics need the full viewport rather than a clipped player strip.
     if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle')) void onSetCompact(false);
   }}>
@@ -87,7 +91,7 @@ export default function PlayerDock({
         <p>{currentTrack?.artist || status}</p></div>
       </div>
 
-      {state && <PlayerActions library={library} currentId={currentTrack ? trackId : ''} onNotice={onNotice}>
+      {state && <PlayerActions library={library} currentId={currentTrack ? trackId : ''} onNotice={onNotice} popoverSide={popoverSide}>
         <PlayerControl variant="unstyled" aria-label="上一首" onClick={() => library.skip(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13"/><path d="M18.5 5.5v13L8 12z"/></svg></PlayerControl>
         <PlayerControl variant="unstyled" className="play-button" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!connected || !state.opened} onClick={() => wantsPlay ? void playerStore.pause() : void playerStore.resume()}>
           {wantsPlay ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="3.5" height="14" rx="1.2"/></svg> :
@@ -101,7 +105,7 @@ export default function PlayerDock({
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="4.5" width="18.4" height="15" rx="4"/><text x="12" y="16.1" textAnchor="middle">词</text></svg>
       </PlayerControl>}<PlayerVolumeControl onMute={onMute} />
 
-      <QueuePanel library={library} />
+      <QueuePanel library={library} popoverSide={popoverSide} />
       </div>
     </div>
     {children}

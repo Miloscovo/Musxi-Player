@@ -4,12 +4,14 @@ import PlayerDock from './components/player/PlayerDock';
 import FloatingNoticeStack from './components/shell/FloatingNoticeStack';
 import WallpaperStage, { WallpaperPreviewBar } from './components/shell/WallpaperStage';
 import WindowTitleBar from './components/shell/WindowTitleBar';
+import { resolveEffectivePlayerLayout } from './composables/playerLayout';
 import { useAppUpdates } from './composables/useAppUpdates';
 import { useCoverImage } from './composables/useCoverImage';
 import { useDesktopLyrics } from './composables/useDesktopLyrics';
 import { useDynamicWallpaper } from './composables/useDynamicWallpaper';
 import { useFullscreenAppOverlay } from './composables/useFullscreenAppOverlay';
 import { useLibrary } from './composables/useLibrary';
+import { usePlayerLayout } from './composables/usePlayerLayout';
 import { useShortcuts } from './composables/useShortcuts';
 import { matchingTrack } from './composables/useTrackMetadata';
 import { useWallpaper } from './composables/useWallpaper';
@@ -44,6 +46,7 @@ export default function App() {
 
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsPlayerCollapsed, setLyricsPlayerCollapsed] = useState(false);
+  const [playerLayoutPreference] = usePlayerLayout();
   useEffect(() => { if (!lyricsOpen) setLyricsPlayerCollapsed(false); }, [lyricsOpen]);
   const [lyricsCovered, setLyricsCovered] = useState(false);
   const transparentLyrics = shell.appearance.transparent;
@@ -52,6 +55,7 @@ export default function App() {
   const compactLockRef = useRef(false);
   const compactBusy = compactTransition !== null;
   const compact = !!shell.state.compact && compactTransition !== false;
+  const effectivePlayerLayout = resolveEffectivePlayerLayout(playerLayoutPreference, { compact, lyricsOpen });
   const dynamicWallpaper = useDynamicWallpaper(compact);
   const playerCollapsed = lyricsOpen && !compact && lyricsPlayerCollapsed;
   const railLabel = lyricsOpen && !compact ? '收起播放栏' : (compact ? '展开主界面' : '收起主界面');
@@ -83,7 +87,7 @@ export default function App() {
     setCompactTransition(value);
     try {
       if (value) { wallpaper.cancel(); dynamicWallpaper.cancel(); }
-      await shell.setCompact(value, Math.ceil(playerElement.current?.getBoundingClientRect().height ?? 110) + 16);
+      await shell.setCompact(value, Math.max(Math.ceil(playerElement.current?.getBoundingClientRect().height ?? 102), 102) + 16);
     } finally {
       compactLockRef.current = false;
       setCompactTransition(null);
@@ -160,7 +164,7 @@ export default function App() {
   ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
   const dynamicShowing = dynamicWallpaper.showing && !compact;
-  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} onContextMenu={event => {
+  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout} onContextMenu={event => {
     if ((event.target as Element).closest('button')) event.preventDefault();
   }}>
     <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
@@ -182,13 +186,14 @@ export default function App() {
     <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
+      playerLayout={effectivePlayerLayout}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
       onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
     </PlayerDock>
     <div
       className="floating-notice-layer"
-      style={{ '--dock-height': `${playerHeight}px` } as CSSProperties}
+      style={{ '--dock-height': `${effectivePlayerLayout === 'topbar' ? 0 : playerHeight}px` } as CSSProperties}
     >
       <FloatingNoticeStack compact={compact} lyricsOpen={lyricsOpen} updates={updates} onUpdateDetails={() => setShowUpdates(n => n + 1)} messages={messages} />
     </div>

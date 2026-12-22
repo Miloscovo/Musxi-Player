@@ -295,37 +295,36 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 }
 .player,:root[data-theme=dark] .player,:root[data-theme=glass] .player {
   display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-  align-items:center; gap:16px; min-height:110px; padding:16px 25px; border:0; border-top:1px solid var(--line);
+  align-items:center; gap:14px; min-height:102px; padding:28px 24px 10px; border:0; border-top:1px solid var(--line);
   border-radius:0; background:var(--dock); color:var(--ink); box-shadow:0 -8px 25px #173b3010
 }
-.player-track,.play-controls,.player-side { zoom:.82 }
 .player-track,.player-side { display:flex; align-items:center; min-width:0 }
-.player-track { gap:20px }
+.player-track { gap:14px }
 .player-track[inert] { visibility:hidden }
-.player-side { justify-content:flex-end; gap:26px }
-.player-track .cover { width:78px; height:78px; border-radius:11px }
+.player-side { justify-content:flex-end; gap:14px }
+.player-track .cover { width:62px; height:62px; border-radius:10px }
 .player .track { width:auto; min-width:0 }
-.player h2 { margin:0 0 6px; font-family:inherit; font-size:18px; font-weight:700 }
-.player .track p { color:var(--muted); font-family:inherit; font-size:15px; font-weight:700; opacity:1 }
-.play-controls { display:flex; align-items:center; justify-content:center; gap:6px; margin:0 auto }
-.play-controls button { display:grid; place-items:center; width:48px; height:50px; padding:4px; background:transparent; color:var(--ink) }
-.play-controls button svg,.queue-control svg { width:34px; height:34px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.player h2 { margin:0 0 4px; font-family:inherit; font-size:15px; font-weight:700 }
+.player .track p { color:var(--muted); font-family:inherit; font-size:13px; font-weight:600; opacity:1 }
+.play-controls { display:flex; align-items:center; justify-content:center; gap:4px; margin:0 auto }
+.play-controls button { display:grid; place-items:center; width:38px; height:38px; padding:4px; border-radius:var(--radius-md); background:transparent; color:var(--ink) }
+.play-controls button svg,.queue-control svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .play-controls button[aria-label="上一首"] svg path:last-child,.play-controls button[aria-label="下一首"] svg path:last-child { fill:currentColor; stroke:none }
-.play-controls .play-button { width:48px; height:50px; padding:0; border-radius:50%; background:transparent; color:var(--ink) }
+.play-controls .play-button { width:40px; height:40px; padding:0; border-radius:50%; background:transparent; color:var(--ink) }
 .play-controls .play-button:disabled { cursor:default }
-.play-controls .play-button svg { width:40px; height:40px; fill:currentColor; stroke:none }
+.play-controls .play-button svg { width:30px; height:30px; fill:currentColor; stroke:none }
 .queue-control { opacity:.7; cursor:pointer }
 .queue-control:disabled { cursor:default }
-.volume-control { display:flex; align-items:center; gap:12px; width:min(210px,100%); margin:0; color:var(--ink) }
-.volume-control>.icon { flex:none; width:34px; height:34px }
+.volume-control { display:flex; align-items:center; gap:10px; width:min(170px,100%); margin:0; color:var(--ink) }
+.volume-control>.icon { flex:none; width:26px; height:26px }
 .volume-control .volume-button { padding:0; background:transparent; color:inherit; }
 .volume-button svg { display:block; width:100%; height:100%; }
-.volume-control input { width:100%; min-width:65px; height:18px; margin:0; appearance:none; background:transparent }
+.volume-control input { width:100%; min-width:54px; height:18px; margin:0; appearance:none; background:transparent }
 .volume-control input:enabled { cursor:pointer }
-.volume-control input::-webkit-slider-runnable-track { height:6px; border-radius:6px; background:linear-gradient(to right,var(--accent-fill) var(--volume),#cbd6d9 var(--volume)) }
+.volume-control input::-webkit-slider-runnable-track { height:5px; border-radius:6px; background:linear-gradient(to right,var(--accent-fill) var(--volume),#cbd6d9 var(--volume)) }
 /* A minimal invisible width preserves native slider dragging. */
 .volume-control input::-webkit-slider-thumb { width:1px; height:18px; margin-top:-6px; appearance:none; opacity:0 }
-.queue-control { width:42px; height:46px; padding:4px; background:transparent; color:var(--ink) }
+.queue-control { width:36px; height:36px; padding:4px; background:transparent; color:var(--ink) }
 input.seek-bar::-webkit-slider-runnable-track { background:linear-gradient(to right,var(--accent-fill) var(--progress),#9caaa944 var(--progress)) }
 input.seek-bar::-webkit-slider-thumb { background:var(--accent) }
 @media (max-width:1100px) {
@@ -341,11 +340,13 @@ input.seek-bar::-webkit-slider-thumb { background:var(--accent) }
   .song .track-artist { grid-column:4; grid-row:1 / 3 }
   .song .track-duration { grid-column:5; grid-row:1 / 3 }
   .song .song-actions { grid-column:6; grid-row:1 / 3 }
-  .player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { gap:12px; padding-inline:18px }
+  .player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { gap:10px; padding-inline:18px }
   .player-track { gap:12px }
-  .player-side { gap:12px }
-  .volume-control { width:min(155px,100%) }
-  .play-controls { gap:5px }
+  .player-side { gap:10px }
+  .volume-control { width:min(140px,100%) }
+  .play-controls { gap:3px }
+  .play-controls button { width:34px; height:34px }
+  .play-controls .play-button { width:36px; height:36px }
 }
 @media (max-width:860px) {
   main.app-shell { --sidebar-width:168px }
@@ -356,8 +357,17 @@ input.seek-bar::-webkit-slider-thumb { background:var(--accent) }
   :is(.song-scroll,.page-scroll) { margin-right:-18px; padding-right:9px }
   .library-content>header::before { left:-18px; right:-18px }
   .collection-search { width:min(300px,42vw) }
-  .player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { gap:7px; padding-inline:12px }
-  .play-controls { gap:3px }
+  .player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { gap:8px; padding-inline:12px }
+  .player-track { gap:10px }
+  .player-track .cover { width:54px; height:54px }
+  .player-side { gap:8px }
+  .play-controls { gap:2px }
+  .play-controls button { width:32px; height:32px }
+  .play-controls button svg { width:20px; height:20px }
+  .play-controls .play-button { width:34px; height:34px }
+  .play-controls .play-button svg { width:26px; height:26px }
+  .queue-control { width:32px; height:32px }
+  .queue-control svg { width:20px; height:20px }
   .volume-control { width:min(115px,100%); gap:6px }
 }
 @media (max-width:680px) {
@@ -749,8 +759,15 @@ body:has(.lyrics-page[data-cover-background]:not([inert])) .window-buttons butto
 /* Progress row: elapsed, seek bar and total share one line at the top of the dock.
    Padding moves 10px from the bottom to the top, so the dock keeps its height and
    the times never touch the cover at any window size. */
-.player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { padding-top:30px; padding-bottom:8px }
+.player,:root[data-theme=dark] .player,:root[data-theme=glass] .player { padding-top:28px; padding-bottom:10px }
 .player { z-index:var(--z-player); -webkit-app-region:no-drag } /* Exclude the dock from overlapping CEF drag rectangles after resizing. */
+main.app-shell[data-player-layout="topbar"]:not(.compact-player) > .player { order:-1; margin-top:32px; min-height:64px; padding:8px 20px 20px; border-top:0; border-bottom:1px solid var(--line); box-shadow:none }
+main.app-shell[data-player-layout="topbar"] > .player[data-lyrics-collapsed] { border-bottom-color:transparent }
+.player[data-player-layout="topbar"] .player-track .cover { width:42px; height:42px; border-radius:8px }
+.player[data-player-layout="topbar"] .player-progress { top:auto; bottom:2px; left:20px; right:20px }
+.player[data-player-layout="topbar"] .player-rail { top:auto; bottom:-6px }
+.player[data-player-layout="topbar"] .player-floating-actions { bottom:auto; top:calc(100% + 12px) }
+main.app-shell[data-player-layout="topbar"] .floating-notice-layer { bottom:16px }
 .app-body[hidden] { display:none }
 .player-rail { position:absolute; top:-6px; left:0; z-index:3; width:100%; height:12px; padding:0; border-radius:0; background:transparent; cursor:n-resize; -webkit-app-region:no-drag }
 .player-rail[hidden] { display:none }
@@ -759,7 +776,7 @@ body:has(.lyrics-page[data-cover-background]:not([inert])) .window-buttons butto
 .player-rail[data-state=collapsed]::after { left:16px; right:16px; top:auto; bottom:0 }
 .player-rail:hover::after,.player-rail:focus-visible::after { background:var(--line) }
 .player-content { display:contents; visibility:visible }
-.player[data-lyrics-mode] { z-index:3; transition:background-color .22s cubic-bezier(.22,1,.36,1),border-color .22s cubic-bezier(.22,1,.36,1),box-shadow .22s cubic-bezier(.22,1,.36,1) }
+.player[data-lyrics-mode] { z-index:3; transition:background-color .22s var(--ease-standard),border-color .22s var(--ease-standard),box-shadow .22s var(--ease-standard) }
 .app-shell .player[data-lyrics-collapsed] { background-color:transparent; border-color:transparent; box-shadow:none }
 .player[data-lyrics-collapsed]>.player-content { visibility:hidden; transition:visibility 0s .22s }
 @media(prefers-reduced-motion:reduce) { .player[data-lyrics-mode],.player[data-lyrics-collapsed]>.player-content { transition:none } }
@@ -767,7 +784,7 @@ body:has(.lyrics-page[data-cover-background]:not([inert])) .window-buttons butto
 .compact-player .app-wallpaper-layer { top:16px }
 .compact-player .player :is(button,input,.track) { -webkit-app-region:no-drag }
 body:has([data-slot="popover-content"],[data-slot="context-menu-content"]) .compact-player .player { -webkit-app-region:no-drag }
-.player-progress { position:absolute; top:7px; left:25px; right:25px; display:flex; align-items:center; gap:12px; height:16px; z-index:2 }
+.player-progress { position:absolute; top:7px; left:24px; right:24px; display:flex; align-items:center; gap:12px; height:16px; z-index:2 }
 .player-time { flex:none; min-width:34px; color:var(--muted); font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; letter-spacing:.2px }
 .player-time.elapsed { text-align:right }
 .player-time.total { height:16px; padding:0 2px; border:0; border-radius:4px; background:transparent; color:var(--muted); font:inherit; font-size:11px; text-align:left; cursor:pointer }
@@ -777,10 +794,15 @@ body:has([data-slot="popover-content"],[data-slot="context-menu-content"]) .comp
 .seek-bubble { position:absolute; bottom:calc(100% - 1px); padding:2px 6px; border-radius:5px; background:var(--ink); color:var(--surface);
   font-size:11px; line-height:15px; font-variant-numeric:tabular-nums; white-space:nowrap; transform:translateX(-50%); pointer-events:none; box-shadow:0 2px 6px #0002 }
 @media (max-width:1100px) { .player-progress { left:18px; right:18px } }
-.desktop-lyrics-toggle { display:grid; place-items:center; width:42px; height:46px; padding:4px; background:transparent; color:var(--ink); opacity:.7 }
+@media (max-width:860px) { .player-progress { left:12px; right:12px } }
+.desktop-lyrics-toggle { display:grid; place-items:center; width:36px; height:36px; padding:4px; background:transparent; color:var(--ink); opacity:.7 }
 .desktop-lyrics-toggle:hover { opacity:1 }
 /* A "词" badge: a glyph in a rounded frame, unlike the dock's line icons. */
-.desktop-lyrics-toggle svg { width:34px; height:34px; overflow:visible }
+.desktop-lyrics-toggle svg { width:26px; height:26px; overflow:visible }
+@media (max-width:860px) {
+  .desktop-lyrics-toggle { width:32px; height:32px }
+  .desktop-lyrics-toggle svg { width:22px; height:22px }
+}
 .desktop-lyrics-toggle rect { fill:none; stroke:currentColor; stroke-width:1.9 }
 .desktop-lyrics-toggle text { fill:currentColor; font:700 10.5px "Microsoft YaHei UI","Microsoft YaHei",sans-serif }
 .desktop-lyrics-toggle[aria-pressed=true] { color:var(--accent); opacity:1 }
