@@ -200,8 +200,8 @@
 - **PR-A（[#46](https://github.com/Miloscovo/Musxi-Player/pull/46)）**：修复 `trackActionMenuVm` 平台推断与 `libraryStore` `'playlist-open'` 锁/重扫重置；Tailwind `@source` 扫描扩容、独立 CSS 封层、`glass-light` `--hover-surface` 修复；抽离 `useQueueVm`、容器宽度感知 `trackListVm`、`AppShellContext` 与独立 `.floating-notice-layer`。
 
 **视觉与信息架构分阶段 PR（PR-B → PR-E）**：
-1. **PR-B（已发布 [#48](https://github.com/Miloscovo/Musxi-Player/pull/48)，待合并）**：主壳层与声明式两级可折叠侧边栏（引入 `ShellRoute` / `PageHeader` / `sidebarNavigation.ts`，消除 `LibraryView` 多重三元状态与 Header 耦合，更新本文至 v2 并对齐 `--ease-standard`）。
-2. **PR-C（本地已完成，待推送/开 PR）**：双布局播控栏（悬浮底栏 / 经典顶栏可选、彻底废除 `zoom: .82`）+ 右侧队列抽屉（启用 `useQueueVm` 与 `@container` 容器宽度断点）。
+1. **PR-B（已合入 [#48](https://github.com/Miloscovo/Musxi-Player/pull/48)）**：主壳层与声明式两级可折叠侧边栏（引入 `ShellRoute` / `PageHeader` / `sidebarNavigation.ts`，消除 `LibraryView` 多重三元状态与 Header 耦合，更新本文至 v2 并对齐 `--ease-standard`）。
+2. **PR-C（已按 #47 拆分）**：**PR-C1（[#49](https://github.com/Miloscovo/Musxi-Player/pull/49)）** 双布局播控栏（悬浮底栏 / 经典顶栏可选、彻底废除 `zoom: .82`、对齐 `15ee99b` 通知堆叠）；**PR-C2（[#50](https://github.com/Miloscovo/Musxi-Player/pull/50)）** 右侧队列抽屉（启用 `useQueueVm` 与 `@container` 容器宽度断点）。
 3. **PR-D（本地已完成，待推送/开 PR）**：双模式沉浸式全屏歌词页（移除 `App.tsx` ↔ `LyricsView.tsx` 的帧级 `clipPath` 命令式耦合，严格中轴对齐，封面氛围底 + Scrim 保护）。
 4. **PR-E（本地已完成，待推送/开 PR）**：分组卡片设置页（`SettingsCard`）、剩余原生控件与原语收口（`Tabs` / `Input` / `Checkbox` / `Toast` / `EmptyState` / `Skeleton`）、清理 `style.css` 阶段 1 零引用遗留死代码并补齐静态回归断言；真机 CEF CTest 与多主题多断点回归截图待环境可用后补验。
 
