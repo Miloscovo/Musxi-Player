@@ -24,7 +24,8 @@ input.seek-bar{position:absolute;left:0;top:-5px;width:100%;height:10px;margin:0
 
 .library-content>header,.sidebar{-webkit-app-region:drag;user-select:none}.sidebar button,.library-content>header button{-webkit-app-region:no-drag}
 /* Let outside clicks reach Radix dismissal instead of starting a native window drag. */
-body:has([data-slot="popover-content"],[data-slot="context-menu-content"],[data-slot="select-content"]) :is(.window-bar,.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag }
+body:has([data-slot="popover-content"]:not([data-queue-drawer]),[data-slot="context-menu-content"],[data-slot="select-content"]) :is(.window-bar,.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag }
+.app-body[data-queue-overlay]:has([data-queue-drawer]) :is(.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag }
 body:has([role=dialog]) .lyrics-page { -webkit-app-region:no-drag }
 
 .icon{width:22px;height:22px;vertical-align:middle;flex-shrink:0}.toolbar>button[aria-label="切换主题"]{background:var(--side);color:var(--ink);font-size:24px;padding:5px 8px;width:40px;height:40px}
@@ -63,7 +64,7 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .sidebar-subitem:disabled { opacity:.55; cursor:default }
 .sidebar-subitem-icon { width:15px; height:15px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .sidebar-subitem-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.library-content { flex:1; min-width:0; overflow:auto; overflow-anchor:none; padding:32px 34px 30px }
+.library-content { flex:1; min-width:0; overflow:auto; overflow-anchor:none; padding:32px 34px 30px; container-type:inline-size; container-name:library-content }
 .library-content>header { position:sticky; top:32px; z-index:var(--z-page-header); display:flex; align-items:center; min-height:56px; margin-bottom:16px; gap:18px; background:transparent }
 .library-content.fixed-page-header { display:flex; flex-direction:column; overflow:hidden; padding-bottom:0 }
 .fixed-page-header>header { position:relative; top:32px; flex-shrink:0; margin-bottom:0 }
@@ -327,6 +328,18 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .queue-control { width:36px; height:36px; padding:4px; background:transparent; color:var(--ink) }
 input.seek-bar::-webkit-slider-runnable-track { background:linear-gradient(to right,var(--accent-fill) var(--progress),#9caaa944 var(--progress)) }
 input.seek-bar::-webkit-slider-thumb { background:var(--accent) }
+@container library-content (max-width: 780px) {
+  .track-row { grid-template-columns:28px 46px minmax(0,1fr) minmax(85px,125px) 56px 38px; column-gap:10px }
+  .track-table-head>span:nth-child(5) { display:none }
+  .song.track-row { min-height:70px; grid-template-rows:auto auto; row-gap:2px }
+  .song .track-index { grid-column:1; grid-row:1 / 3 }
+  .song>.cover { grid-column:2; grid-row:1 / 3 }
+  .song .track-name { grid-column:3; grid-row:1 }
+  .song .track-album { grid-column:3; grid-row:2 }
+  .song .track-artist { grid-column:4; grid-row:1 / 3 }
+  .song .track-duration { grid-column:5; grid-row:1 / 3 }
+  .song .song-actions { grid-column:6; grid-row:1 / 3 }
+}
 @media (max-width:1100px) {
   main.app-shell { --sidebar-width:clamp(200px,16vw,224px) }
   .library-content { padding-inline:24px }
@@ -434,7 +447,13 @@ html,body,#app,main.app-shell { background:transparent!important }
 .queue-panel { -webkit-app-region:no-drag; z-index:var(--z-drawer); display:flex; flex-direction:column; width:min(300px,calc(100vw - 24px)); height:380px; max-height:var(--radix-popover-content-available-height); padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--surface-alpha); color:var(--ink); box-shadow:0 6px 24px #0003; outline:none; font-family:inherit }
 .queue-panel-header { display:flex; align-items:center; gap:8px; flex-shrink:0; padding:4px 6px 8px; border-bottom:1px solid var(--line) }
 .queue-fade[data-state=closed] { pointer-events:none }
-.queue-panel-header h2 { margin:0; font-size:18px; font-weight:700 }
+.queue-panel-header h2 { margin:0 auto 0 0; font-size:18px; font-weight:700 }
+.queue-drawer-backdrop { display:none }
+.queue-panel.queue-drawer { position:relative; z-index:auto; flex:none; width:320px; max-width:36vw; height:100%; max-height:none; padding:36px 12px 12px; border:0; border-left:1px solid var(--line); border-radius:0; background:var(--side); box-shadow:none }
+main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-top:12px }
+.queue-close svg { width:15px; height:15px }
+.app-body[data-queue-overlay] .queue-drawer-backdrop { display:block; position:absolute; inset:0; z-index:calc(var(--z-shell) - 2); background:rgba(0,0,0,.24) }
+.app-body[data-queue-overlay] .queue-panel.queue-drawer { position:absolute; top:0; right:0; bottom:0; z-index:calc(var(--z-shell) - 1); width:min(320px,calc(100vw - 24px)); max-width:none; border-left:1px solid var(--line); background:var(--surface-modal); box-shadow:var(--shadow-lg) }
 .queue-pages { display:flex; align-items:center; justify-content:space-between; gap:4px; padding-top:8px; border-top:1px solid var(--line); font-size:13px }
 .queue-pages input { width:64px; color:inherit; background:transparent; border:1px solid var(--line); border-radius:4px; text-align:center }
 .queue-pages button { padding:4px; border-radius:4px }

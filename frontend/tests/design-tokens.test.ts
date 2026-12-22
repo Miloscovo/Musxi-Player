@@ -111,4 +111,5 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(styleCss, /\[data-theme=glass-light\][^{]*\{\s*--hover-surface:\s*#ffffff26/);
   assert.doesNotMatch(styleCss, /zoom\s*:\s*\.?82/);
   assert.match(styleCss, /main\.app-shell\[data-player-layout="topbar"\]\s+\.floating-notice-layer\s*\{\s*bottom:\s*16px/);
+  assert.match(styleCss, /@container\s+library-content\s*\(max-width:\s*780px\)/);
 });

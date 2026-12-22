@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  QUEUE_DRAWER_OVERLAY_BREAKPOINT,
+  TRACK_ROW_CONTAINER_COMPACT_BREAKPOINT,
+  isCompactTrackRow,
+  trackRowHeightForLayout,
+} from '../src/styles/breakpoints.ts';
+import {
   computeTrackListLayout,
   createDebouncedScheduler,
+  remapTrackScrollTop,
   resolveTrackListWidth,
 } from '../src/viewmodels/trackListVm.ts';
+
+test('drawer resize preserves the visible song and partial row across both height changes', () => {
+  assert.equal(remapTrackScrollTop(12200, 0, 61, 70), 14000);
+  assert.equal(remapTrackScrollTop(14000, 0, 70, 61), 12200);
+  assert.equal(remapTrackScrollTop(12224, 7, 61, 70), 14024);
+  assert.equal(remapTrackScrollTop(14069, 0, 70, 61), 12260);
+  assert.equal(remapTrackScrollTop(4, 7, 70, 61), 4);
+});
 
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -73,4 +88,23 @@ test('resolveTrackListWidth switches between viewport and container modes with f
   assert.equal(resolveTrackListWidth(820, 1280, 'container'), 820);
   assert.equal(resolveTrackListWidth(0, 1280, 'container'), 1280);
   assert.equal(resolveTrackListWidth(-10, 1280, 'container'), 1280);
+});
+
+test('hybrid track row layout switches to compact height when drawer squeezes container below 780px', () => {
+  assert.equal(TRACK_ROW_CONTAINER_COMPACT_BREAKPOINT, 780);
+  assert.equal(QUEUE_DRAWER_OVERLAY_BREAKPOINT, 960);
+
+  assert.equal(isCompactTrackRow(900, 1280), false);
+  assert.equal(isCompactTrackRow(781, 1280), false);
+  assert.equal(isCompactTrackRow(780, 1280), true);
+  assert.equal(isCompactTrackRow(720, 1280), true);
+  assert.equal(isCompactTrackRow(900, 1100), true);
+  assert.equal(isCompactTrackRow(0, 1280), false);
+
+  assert.equal(trackRowHeightForLayout(900, 1280, 'hybrid'), 61);
+  assert.equal(trackRowHeightForLayout(720, 1280, 'hybrid'), 70);
+  assert.equal(trackRowHeightForLayout(820, 1000, 'hybrid'), 70);
+  assert.equal(trackRowHeightForLayout(720, 1280, 'viewport'), 61);
+  assert.equal(trackRowHeightForLayout(720, 1280, 'container'), 70);
+  assert.equal(trackRowHeightForLayout(820, 1000, 'container'), 61);
 });

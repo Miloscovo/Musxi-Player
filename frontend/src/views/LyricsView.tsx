@@ -18,7 +18,8 @@ import { usePlayerPosition } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
 
-export default function LyricsView({ trackId, now, fallbackCover, positionMs, playing, canSeek, onSeek, onClose, onEntered, bottomOffset, onExpandPlayer, onPlayerCover }: {
+export default function LyricsView({ blocked = false, trackId, now, fallbackCover, positionMs, playing, canSeek, onSeek, onClose, onEntered, bottomOffset, onExpandPlayer, onPlayerCover }: {
+  blocked?: boolean;
   trackId: string; now?: LibraryState['now']; positionMs?: number; playing: boolean; canSeek: boolean;
   fallbackCover?: string;
   onSeek: (positionMs: number) => void; onClose: () => void;
@@ -107,7 +108,7 @@ export default function LyricsView({ trackId, now, fallbackCover, positionMs, pl
   useLayoutEffect(() => {
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
-  return <motion.section className="lyrics-page" aria-label="歌词" inert={!present} aria-hidden={!present || undefined}
+  return <motion.section className="lyrics-page" aria-label="歌词" inert={!present || blocked} aria-hidden={!present || undefined}
     initial={reduced ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0, bottom: -bottomOffset }} exit={{ opacity: 0, y: reduced ? 0 : 24 }}
     transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
     onUpdate={latest => onPlayerCover(Math.max(0, -Number(latest.bottom || 0)))}

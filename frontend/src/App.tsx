@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AnimatePresence, motion } from 'motion/react';
 import PlayerDock from './components/player/PlayerDock';
 import FloatingNoticeStack from './components/shell/FloatingNoticeStack';
+import QueueDrawer from './components/shell/QueueDrawer';
 import WallpaperStage, { WallpaperPreviewBar } from './components/shell/WallpaperStage';
 import WindowTitleBar from './components/shell/WindowTitleBar';
 import { resolveEffectivePlayerLayout } from './composables/playerLayout';
@@ -19,6 +20,7 @@ import { useWindow } from './composables/useWindow';
 import { AppShellProvider } from './contexts/AppShellContext';
 import { resolvePlaybackIdentity } from './native/adapter/identity';
 import { playerStore, usePlayerMeta } from './stores/playerStore';
+import { QUEUE_DRAWER_OVERLAY_BREAKPOINT } from './styles/breakpoints';
 import LibraryView from './views/LibraryView';
 import LyricsView from './views/LyricsView';
 
@@ -46,16 +48,30 @@ export default function App() {
 
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsPlayerCollapsed, setLyricsPlayerCollapsed] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const queueMedia = useMemo(() => window.matchMedia(`(max-width: ${QUEUE_DRAWER_OVERLAY_BREAKPOINT}px)`), []);
+  const [narrowQueue, setNarrowQueue] = useState(queueMedia.matches);
+  useLayoutEffect(() => {
+    const sync = () => setNarrowQueue(queueMedia.matches);
+    queueMedia.addEventListener('change', sync);
+    sync();
+    return () => queueMedia.removeEventListener('change', sync);
+  }, [queueMedia]);
   const [playerLayoutPreference] = usePlayerLayout();
   useEffect(() => { if (!lyricsOpen) setLyricsPlayerCollapsed(false); }, [lyricsOpen]);
   const [lyricsCovered, setLyricsCovered] = useState(false);
+  const queueOverlay = narrowQueue || lyricsOpen || lyricsCovered;
   const transparentLyrics = shell.appearance.transparent;
   const lyricsEntered = useCallback(() => setLyricsCovered(true), []);
   const [compactTransition, setCompactTransition] = useState<boolean | null>(null);
   const compactLockRef = useRef(false);
+  const compactTargetRef = useRef<boolean | null>(null);
   const compactBusy = compactTransition !== null;
   const compact = !!shell.state.compact && compactTransition !== false;
+  useEffect(() => { if (compact) setQueueOpen(false); }, [compact]);
   const effectivePlayerLayout = resolveEffectivePlayerLayout(playerLayoutPreference, { compact, lyricsOpen });
+  const drawerOpen = queueOpen && !compact;
+  const blockBackground = drawerOpen && queueOverlay;
   const dynamicWallpaper = useDynamicWallpaper(compact);
   const playerCollapsed = lyricsOpen && !compact && lyricsPlayerCollapsed;
   const railLabel = lyricsOpen && !compact ? '收起播放栏' : (compact ? '展开主界面' : '收起主界面');
@@ -84,11 +100,13 @@ export default function App() {
   async function setCompact(value: boolean) {
     if (compactLockRef.current || compactBusy || wallpaper.busy || dynamicWallpaper.busy) return;
     compactLockRef.current = true;
+    compactTargetRef.current = value;
     setCompactTransition(value);
     try {
-      if (value) { wallpaper.cancel(); dynamicWallpaper.cancel(); }
+      if (value) { setQueueOpen(false); wallpaper.cancel(); dynamicWallpaper.cancel(); }
       await shell.setCompact(value, Math.max(Math.ceil(playerElement.current?.getBoundingClientRect().height ?? 102), 102) + 16);
     } finally {
+      compactTargetRef.current = null;
       compactLockRef.current = false;
       setCompactTransition(null);
     }
@@ -164,29 +182,36 @@ export default function App() {
   ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
   const dynamicShowing = dynamicWallpaper.showing && !compact;
+  const handleToggleQueue = useCallback(() => {
+    if (compactTargetRef.current === true) return;
+    if (compact && (compactTargetRef.current !== false || wallpaper.busy || dynamicWallpaper.busy)) return;
+    setQueueOpen(open => !open);
+  }, [compact, wallpaper.busy, dynamicWallpaper.busy]);
+  const handleCloseQueue = useCallback(() => { setQueueOpen(false); }, []);
   return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout} onContextMenu={event => {
     if ((event.target as Element).closest('button')) event.preventDefault();
   }}>
     <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
     <WindowTitleBar shell={shell} compact={compact} />
     <AppShellProvider value={shellCtx}>
-      <div className="app-body" hidden={compact}>
-        <motion.div className="library-layer" inert={lyricsOpen || lyricsCovered} data-covered={lyricsCovered && (transparentLyrics || lyricsOpen) || undefined} initial={false}
+      <div className="app-body" hidden={compact} data-queue-overlay={queueOverlay || undefined}>
+        <motion.div className="library-layer" inert={lyricsOpen || lyricsCovered || blockBackground} data-covered={lyricsCovered && (transparentLyrics || lyricsOpen) || undefined} initial={false}
           animate={{ opacity: transparentLyrics && (lyricsOpen || lyricsCovered) ? 0 : 1 }} transition={{ duration: reducedMotion ? 0 : 0.08 }}
           onAnimationComplete={() => { if (transparentLyrics && lyricsOpen) setLyricsCovered(true); }}>
           <LibraryView playback={state} onResume={handleResume} showUpdates={showUpdates} />
         </motion.div>
         <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
-          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" trackId={trackId} now={currentTrack} fallbackCover={smallCover}
+          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" blocked={blockBackground} trackId={trackId} now={currentTrack} fallbackCover={smallCover}
             playing={!!state?.playing} canSeek={connected && !!state?.opened && !!state.durationMs} onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
             bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} onPlayerCover={clipLyricsPlayer} />}
         </AnimatePresence>
+        <QueueDrawer open={drawerOpen} onClose={handleCloseQueue} library={library} liquidGlass={shell.liquidGlass} />
       </div>
     </AppShellProvider>
     <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
-      playerLayout={effectivePlayerLayout}
+      playerLayout={effectivePlayerLayout} queueOpen={drawerOpen} onToggleQueue={handleToggleQueue}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
       onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
