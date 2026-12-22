@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { AccountDialog } from '../components/AccountDialog';
+import PlaylistHeroHeader from '../components/library/PlaylistHeroHeader';
 import PageHeader from '../components/shell/PageHeader';
 import { SidebarProvider } from '../components/ui/sidebar';
 import type { Appearance } from '../composables/appearance';
@@ -19,7 +20,7 @@ import {
   rememberPlaylistLoadingCounts,
   rememberTrackLoadingCount,
 } from '../lib/playlistLoadingCounts';
-import { isBuiltinMusicPlatform, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
+import { isBuiltinMusicPlatform, musicPlatformName, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
 import type { PlayerState } from '../native/types';
 import type { Theme } from '../native/window';
 import { hasMoreTracks } from '../stores/pagination';
@@ -489,18 +490,58 @@ export default function LibraryView(props: {
         );
       case 'discovery-detail':
       case 'library-playlist':
-      case 'recent':
+      case 'recent': {
+        const activePlaylistId = requestedPlaylist || state?.playlistId || '';
+        const playlistMeta = route.kind === 'discovery-detail'
+          ? discoveryDetail
+          : route.kind === 'library-playlist'
+            ? (state?.playlists.find(list => list.id === activePlaylistId)
+              ?? state?.localPlaylists?.find(list => list.id === activePlaylistId)
+              ?? null)
+            : null;
+        const isFavoriteHeart = route.kind === 'library-playlist' && activePlaylistId === 'musxi:cloud-favorites';
+        const isLocalIntegrated = route.kind === 'library-playlist' && activePlaylistId === 'musxi:local';
+        const heroTitle = route.kind === 'discovery-detail'
+          ? (discoveryDetail?.name || playlistTitle || '推荐歌单')
+          : (playlistMeta?.name || playlistTitle || (isFavoriteHeart ? '云端收藏整合' : isLocalIntegrated ? '本地歌曲整合' : '歌单'));
+        const heroCover = playlistMeta?.cover || '';
+        const heroEyebrow = route.kind === 'discovery-detail'
+          ? '推荐歌单'
+          : isFavoriteHeart
+            ? '云端收藏'
+            : (isLocal || isLocalIntegrated)
+              ? '本地目录'
+              : '歌单详情';
+        const heroTrackCount = state?.playlistId === activePlaylistId && typeof state?.trackCount === 'number'
+          ? state.trackCount
+          : (typeof playlistMeta?.count === 'number' ? playlistMeta.count : undefined);
+        const heroSubtitle = playlistMeta?.platform
+          ? musicPlatformName(playlistMeta.platform, playlistMeta.platformLabel)
+          : undefined;
         return (
-          <TrackListContainer
-            {...trackListProps}
-            view={route.kind === 'recent' ? 'recent' : 'library'}
-            ariaLabel={route.kind === 'recent' ? '最近播放' : discoveryDetail?.name || playlistTitle}
-            isLocal={isLocal}
-            discoveryDetail={discoveryDetail}
-            onRetryDiscovery={list => void openDiscovery(list)}
-            signIn={guestPlatform ? () => signIn(guestPlatform) : undefined}
-          />
+          <>
+            {(route.kind === 'library-playlist' || route.kind === 'discovery-detail') && (
+              <PlaylistHeroHeader
+                title={heroTitle}
+                cover={heroCover}
+                eyebrow={heroEyebrow}
+                trackCount={heroTrackCount}
+                subtitle={heroSubtitle}
+                isFavoriteHeart={isFavoriteHeart}
+              />
+            )}
+            <TrackListContainer
+              {...trackListProps}
+              view={route.kind === 'recent' ? 'recent' : 'library'}
+              ariaLabel={route.kind === 'recent' ? '最近播放' : discoveryDetail?.name || playlistTitle}
+              isLocal={isLocal}
+              discoveryDetail={discoveryDetail}
+              onRetryDiscovery={list => void openDiscovery(list)}
+              signIn={guestPlatform ? () => signIn(guestPlatform) : undefined}
+            />
+          </>
         );
+      }
     }
   };
 

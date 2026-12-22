@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
 import type { useLibrary } from '../../composables/useLibrary';
+import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
 import { Button } from '../ui/button';
 
@@ -81,22 +82,42 @@ export default function QueueListContent({
           const current = isCurrentRow(track, globalIndex);
           const cannotPlay = !canPlayRow(track);
           const seconds = Math.floor(track.duration / 1000);
+          const sourceSlot = resolvePlaybackSourceSlot({
+            trackId: track.id,
+            originPlatform: track.platform,
+            actualPlatform: current ? library.state?.now.platform : track.platform,
+            actualLabel: current ? library.state?.now.platformLabel : track.platformLabel,
+            isCurrent: current,
+            entryId: track.entryId,
+          });
+          const showSourceBadge = sourceSlot.isBorrowed || sourceSlot.isExternal;
           return (
             <li
               key={queueRowKey(track, globalIndex)}
               ref={current ? currentRow : undefined}
               className={`queue-row${current ? ' current' : ''}`}
+              data-queue-entry-id={sourceSlot.entryId}
+              data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
             >
               <Button
                 variant="unstyled"
                 className="queue-song"
                 disabled={cannotPlay}
-                title={track.name}
+                title={sourceSlot.borrowedTooltip ? `${track.name}（${sourceSlot.borrowedTooltip}）` : track.name}
                 onClick={() => void playTrack(track.id)}
               >
                 <strong>{track.name}</strong>
-                <span>
-                  {Math.floor(seconds / 60)}分{seconds % 60}秒
+                <span className="queue-song-meta">
+                  <span>{Math.floor(seconds / 60)}分{seconds % 60}秒</span>
+                  {showSourceBadge && (
+                    <span
+                      className="queue-source-badge"
+                      data-borrowed={sourceSlot.isBorrowed ? 'true' : undefined}
+                      title={sourceSlot.borrowedTooltip || sourceSlot.compactSourceLabel}
+                    >
+                      {sourceSlot.isBorrowed ? sourceSlot.borrowedCompactLabel : sourceSlot.compactSourceLabel}
+                    </span>
+                  )}
                 </span>
               </Button>
               <Button

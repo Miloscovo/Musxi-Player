@@ -1081,7 +1081,51 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .settings-card-body .appearance-mode+.appearance-mode { margin-top:0 }
 .ui-skeleton { border-radius:var(--radius-sm,6px); background:linear-gradient(90deg,var(--surface-input,var(--search)) 25%,var(--hover-surface,rgba(128,148,138,.18)) 50%,var(--surface-input,var(--search)) 75%); background-size:200% 100%; animation:ui-skeleton-shimmer 1.4s ease-in-out infinite }
 @keyframes ui-skeleton-shimmer { 0% { background-position:200% 0 } 100% { background-position:-200% 0 } }
-@media (prefers-reduced-motion:reduce) { .settings-card { transition:none } .ui-skeleton { animation:none; background:var(--surface-input,var(--search)) } }
+/* Phase 3 Package 1: playlist hero, discovery card polish, Tabs/Skeleton/EmptyState adoption & #40 source slots. */
+.playlist-hero { --hero-wash:color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 16%,transparent); flex-shrink:0; display:flex; align-items:center; gap:20px; margin:0 0 14px; padding:16px 20px; border:1px solid var(--border-subtle,var(--line)); border-radius:var(--radius-lg,14px); background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 28%,transparent),transparent 58%),linear-gradient(125deg,var(--hero-wash),var(--surface-elevated,var(--surface)) 72%); color:var(--ink) }
+.library-shell[data-theme=glass-light] .playlist-hero { background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 24%,transparent),transparent 60%),rgba(255,255,255,.72); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px) }
+.library-shell[data-theme=glass] .playlist-hero { background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 30%,transparent),transparent 60%),rgba(24,24,24,.72); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px) }
+.playlist-hero-cover { flex:none; width:88px; height:88px; border-radius:var(--radius-md,10px); overflow:hidden; box-shadow:0 8px 20px rgba(0,0,0,.16) }
+.playlist-hero-cover .cover { width:100%; height:100%; border-radius:0 }
+.playlist-hero-cover .playlist-heart { width:40px; height:40px }
+.playlist-hero-body { display:flex; flex-direction:column; gap:5px; min-width:0 }
+.playlist-hero-eyebrow { align-self:flex-start; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent-text); font-size:11px; font-weight:600; letter-spacing:.03em; line-height:1.4 }
+.playlist-hero-title { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:22px; font-weight:700; line-height:1.25; color:var(--ink) }
+.playlist-hero-meta { margin:0; font-size:13px; color:var(--muted); opacity:1 }
+@container library-content (max-width: 780px) {
+  .playlist-hero { gap:14px; padding:12px 14px }
+  .playlist-hero-cover { width:68px; height:68px }
+  .playlist-hero-title { font-size:18px }
+}
+@media (max-width:680px) {
+  .playlist-hero { gap:12px; padding:10px 12px; margin-bottom:10px }
+  .playlist-hero-cover { width:56px; height:56px }
+  .playlist-hero-title { font-size:16px }
+}
+.discovery-songs .discovery-song,
+.discovery-playlists .playlist { border:1px solid var(--border-subtle,transparent); transition:transform var(--dur-fast,120ms) var(--ease-standard),border-color var(--dur-fast,120ms) var(--ease-standard),background-color var(--dur-fast,120ms) var(--ease-standard),box-shadow var(--dur-fast,120ms) var(--ease-standard) }
+.discovery-songs .discovery-song:hover:enabled,
+.discovery-playlists .playlist:hover:enabled { border-color:var(--line); transform:translateY(-1px); box-shadow:0 6px 16px rgba(0,0,0,.08) }
+.discovery-song-info > strong,
+.discovery-playlists .playlist-info > strong { font-size:14px; font-weight:600; line-height:1.35 }
+.track-skeleton>.ui-skeleton { display:block; width:70%; height:14px; border-radius:4px }
+.track-skeleton>.cover.ui-skeleton { width:46px; height:46px; border-radius:9px }
+.track-skeleton>.track-index.ui-skeleton { width:16px; min-height:0; justify-self:center }
+.track-skeleton>.track-name.ui-skeleton { width:80%; height:16px }
+.track-skeleton>.track-duration.ui-skeleton { width:36px }
+.playlist-skeleton .cover.ui-skeleton { background:linear-gradient(100deg,var(--line) 30%,color-mix(in srgb,var(--muted) 18%,transparent) 50%,var(--line) 70%); background-size:240% 100%; animation:track-loading 1.6s ease-in-out infinite }
+.playlist-skeleton .skeleton-line { width:80%; height:18px; border-radius:4px }
+.playlist-skeleton .skeleton-line.short { width:40%; height:12px }
+.queue-song-meta { display:flex; align-items:center; gap:6px; min-width:0; width:100% }
+.queue-song-meta > span:first-child { flex-shrink:0; white-space:nowrap }
+.queue-song .queue-source-badge { flex:none; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:1px 6px; border:1px solid var(--border-subtle,var(--line)); border-radius:999px; font-size:10px; line-height:1.4; color:var(--muted); background:var(--surface-input,var(--search)) }
+.queue-row[data-borrowed-source="true"] .queue-song .queue-source-badge,
+.queue-song .queue-source-badge[data-borrowed="true"] { border-color:color-mix(in srgb,var(--state-warning,#b4690e) 55%,transparent); background:color-mix(in srgb,var(--state-warning,#b4690e) 14%,transparent); color:color-mix(in srgb,var(--state-warning,#b4690e) 76%,#000) }
+.player .playback-platform[data-borrowed-source="true"] { border-style:dashed; border-color:var(--state-warning,#b4690e); color:color-mix(in srgb,var(--state-warning,#b4690e) 76%,#000); background:color-mix(in srgb,var(--state-warning,#b4690e) 10%,transparent) }
+:root:is([data-theme=dark],[data-theme=glass]) .queue-row[data-borrowed-source="true"] .queue-song .queue-source-badge,
+:root:is([data-theme=dark],[data-theme=glass]) .queue-song .queue-source-badge[data-borrowed="true"],
+:root:is([data-theme=dark],[data-theme=glass]) .player .playback-platform[data-borrowed-source="true"] { color:var(--state-warning,#eab308) }
+@media (prefers-reduced-motion:reduce) { .settings-card,.discovery-songs .discovery-song,.discovery-playlists .playlist,.discovery-songs .discovery-song:hover:enabled,.discovery-playlists .playlist:hover:enabled { transition:none; transform:none } .ui-skeleton,.playlist-skeleton .cover.ui-skeleton { animation:none; background:var(--surface-input,var(--search)) } }
 }
 /* Must override both @layer legacy and Tailwind @layer utilities focus rings when navigating by mouse. */
 :root[data-keyboard-navigation=false] :focus-visible { outline:none; box-shadow:none }

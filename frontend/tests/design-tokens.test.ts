@@ -139,4 +139,7 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.settings-card\s*\{/);
   assert.match(styleCss, /\.ui-skeleton\s*\{/);
   assert.match(styleCss, /\.lyrics-preview\s*\{[^}]*width:\s*min\(560px,\s*100%\)/);
+  assert.match(styleCss, /\.playlist-hero\s*\{/);
+  assert.match(styleCss, /\.queue-source-badge\[data-borrowed="true"\]/);
+  assert.match(styleCss, /\.playback-platform\[data-borrowed-source="true"\]/);
 });

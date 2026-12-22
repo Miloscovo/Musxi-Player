@@ -96,7 +96,7 @@ export default function PlayerDock({
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={lyricsOpen ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'}/></svg>
       </Button>
       <div className="track"><div className="playback-title"><h2 id="playback" title={currentTrack?.name}>{currentTrack?.name || '尚未选择歌曲'}</h2>
-        <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''}/></div>
+        <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''} popoverSide={popoverSide}/></div>
         <p>{currentTrack?.artist || status}</p></div>
       </div>
 
