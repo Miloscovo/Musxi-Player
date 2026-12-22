@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   lyricsLayoutKey,
   readLyricsLayout,
@@ -20,10 +20,17 @@ export function useLyricsLayout(): [LyricsLayout, (value: LyricsLayout) => void]
   );
 
   useEffect(() => {
-    const syncLocal = () => setValue(readLyricsLayout(getLocalStorage()));
+    const syncLocal = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (detail === 'split' || detail === 'centered') {
+        setValue(detail);
+        return;
+      }
+      setValue(readLyricsLayout(getLocalStorage()));
+    };
     const syncStorage = (event: StorageEvent) => {
       if (!event.key || event.key === lyricsLayoutKey) {
-        syncLocal();
+        setValue(readLyricsLayout(getLocalStorage()));
       }
     };
     window.addEventListener(lyricsLayoutKey, syncLocal);
@@ -34,11 +41,11 @@ export function useLyricsLayout(): [LyricsLayout, (value: LyricsLayout) => void]
     };
   }, []);
 
-  const update = (next: LyricsLayout) => {
+  const update = useCallback((next: LyricsLayout) => {
     writeLyricsLayout(getLocalStorage(), next);
     setValue(next);
-    window.dispatchEvent(new Event(lyricsLayoutKey));
-  };
+    window.dispatchEvent(new CustomEvent<LyricsLayout>(lyricsLayoutKey, { detail: next }));
+  }, []);
 
   return [value, update];
 }
