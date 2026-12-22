@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { animate, motion, useIsPresent } from 'motion/react';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
@@ -128,9 +128,35 @@ export default function LyricsView({
   const auroraActive = background === 'aurora';
   const activeAurora = auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
   useEffect(() => { setMatching(false); }, [trackId]);
+  const sectionRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef(false);
   const list = useRef<HTMLOListElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
+  const handleClose = useCallback(() => {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && sectionRef.current?.contains(activeEl)) {
+      restoreFocusRef.current = true;
+      activeEl.blur();
+    }
+    onClose();
+  }, [onClose]);
+  useLayoutEffect(() => {
+    if (present) return;
+    const activeEl = document.activeElement;
+    let shouldRestore = restoreFocusRef.current;
+    if (activeEl instanceof HTMLElement && sectionRef.current?.contains(activeEl)) {
+      activeEl.blur();
+      shouldRestore = true;
+    }
+    restoreFocusRef.current = false;
+    if (shouldRestore && (!document.activeElement || document.activeElement === document.body)) {
+      const toggle = document.querySelector<HTMLButtonElement>('.player .lyrics-toggle');
+      if (toggle && !toggle.closest('[inert]')) {
+        toggle.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+      }
+    }
+  }, [present]);
   useLayoutEffect(() => { if (bottomOffset > 0) expandButton.current?.focus({ preventScroll: true }); }, [bottomOffset]);
   const userScroll = useRef(0);
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
@@ -145,11 +171,11 @@ export default function LyricsView({
     function keyboard(event: KeyboardEvent) {
       // Popovers and dialogs handle their own Escape first.
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=dialog]')) return;
-      event.preventDefault(); onClose();
+      event.preventDefault(); handleClose();
     }
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
-  }, [onClose, present]);
+  }, [handleClose, present]);
   useLayoutEffect(() => {
     userScroll.current = 0;
     if (list.current) list.current.scrollTop = 0;
@@ -199,10 +225,10 @@ export default function LyricsView({
 
   return (
     <motion.section
+      ref={sectionRef}
       className="lyrics-page"
       aria-label="歌词"
       inert={!present}
-      aria-hidden={!present || undefined}
       initial={reduced ? false : { opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: reduced ? 0 : 24 }}
@@ -236,7 +262,7 @@ export default function LyricsView({
           <span className="lyrics-aurora-blob blob-3" />
         </div>
       )}
-      <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={onClose}>
+      <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={handleClose}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </Button>
       {canToggleLayout && (
