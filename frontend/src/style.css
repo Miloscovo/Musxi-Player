@@ -55,7 +55,11 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .sidebar-sublist-toggle:hover { background:var(--hover-surface); color:var(--ink) }
 .sidebar-chevron { width:14px; height:14px; flex-shrink:0; transition:transform var(--dur-normal) var(--ease-standard) }
 .sidebar-sublist-wrap[data-expanded="true"] .sidebar-chevron { transform:rotate(90deg) }
-.sidebar-sublist { display:flex; flex-direction:column; gap:2px; min-height:0; overflow-y:auto; padding:2px 2px 4px 12px; scrollbar-width:thin; -webkit-app-region:no-drag }
+.sidebar-sublist { display:flex; flex-direction:column; gap:2px; min-height:0; overflow-y:auto; padding:2px 2px 4px 12px; scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 35%,transparent) transparent; -webkit-app-region:no-drag }
+.sidebar-sublist::-webkit-scrollbar { width:6px; background:transparent }
+.sidebar-sublist::-webkit-scrollbar-track,.sidebar-sublist::-webkit-scrollbar-button { background:transparent }
+.sidebar-sublist::-webkit-scrollbar-thumb { border-radius:999px; background:color-mix(in srgb,var(--muted) 35%,transparent) }
+.sidebar-sublist:hover::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--muted) 55%,transparent) }
 .sidebar-subitem { display:flex; align-items:center; flex-shrink:0; gap:8px; width:100%; min-height:32px; padding:0 10px; border-radius:var(--radius-sm); background:transparent; color:var(--ink); font-family:inherit; font-size:13px; text-align:left; -webkit-app-region:no-drag }
 .sidebar-subitem:hover:enabled { background:var(--hover-surface) }
 .sidebar-subitem.selected { background:var(--accent-soft); color:var(--accent-text); font-weight:600 }
@@ -204,7 +208,7 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .discovery-song-info > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .discovery-song-info > span { color:var(--muted); font-size:12px }
 .discovery-status { display:flex; align-items:center; gap:8px; color:var(--muted); margin:0; min-height:36px }
-.settings-content { max-width:640px; width:100%; padding-top:0; padding-bottom:24px }
+.settings-content { max-width:780px; width:100%; padding-top:0; padding-bottom:24px }
 .fullscreen-app-overlay-settings { display:flex; flex-direction:column; gap:24px }
 .fullscreen-app-overlay-settings>p,.fullscreen-app-overlay-hints p { margin:0 }
 .fullscreen-app-overlay-settings>.appearance-level { margin-top:0 }
@@ -318,6 +322,13 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .queue-control { width:36px; height:36px; padding:4px; background:transparent; color:var(--ink) }
 input.seek-bar::-webkit-slider-runnable-track { background:linear-gradient(to right,var(--accent-fill) var(--progress),#9caaa944 var(--progress)) }
 input.seek-bar::-webkit-slider-thumb { background:var(--accent) }
+@container library-content (max-width: 720px) {
+  .library-content>header { flex-wrap:wrap; align-items:center; row-gap:10px; column-gap:12px }
+  .library-content>header .page-heading { flex:1 1 100%; min-width:0; gap:10px }
+  .library-content>header .page-heading h1 { font-size:24px }
+  .library-content>header .header-actions { flex:1 1 100%; margin-left:0; gap:10px; min-width:0 }
+  .library-content>header .collection-search { flex:1 1 160px; width:auto; max-width:100%; height:42px }
+}
 @container library-content (max-width: 780px) {
   .track-row { grid-template-columns:28px 46px minmax(0,1fr) minmax(85px,125px) 56px 38px; column-gap:10px }
   .track-table-head>span:nth-child(5) { display:none }
@@ -442,9 +453,11 @@ html,body,#app,main.app-shell { background:transparent!important }
 .queue-panel.queue-drawer { position:relative; z-index:auto; flex:none; width:320px; max-width:36vw; height:100%; max-height:none; padding:36px 12px 12px; border:0; border-left:1px solid var(--line); border-radius:0; background:var(--side); box-shadow:none }
 main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-top:12px }
 .queue-close svg { width:15px; height:15px }
+:root:is([data-theme=glass],[data-theme=glass-light]) :is(.update-notice,.message-alert) { background:color-mix(in srgb,var(--app-surface) 92%,transparent); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px) }
 @media (max-width:960px) {
   .queue-drawer-backdrop { display:block; position:absolute; inset:0; z-index:calc(var(--z-shell) - 2); background:rgba(0,0,0,.24) }
   .queue-panel.queue-drawer { position:absolute; top:0; right:0; bottom:0; z-index:calc(var(--z-shell) - 1); width:min(320px,calc(100vw - 24px)); max-width:none; border-left:1px solid var(--line); background:var(--surface-modal); box-shadow:var(--shadow-lg) }
+  :root:is([data-theme=glass],[data-theme=glass-light]) .queue-panel.queue-drawer { background:color-mix(in srgb,var(--surface-modal) 92%,transparent); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px) }
 }
 .queue-pages { display:flex; align-items:center; justify-content:space-between; gap:4px; padding-top:8px; border-top:1px solid var(--line); font-size:13px }
 .queue-pages input { width:64px; color:inherit; background:transparent; border:1px solid var(--line); border-radius:4px; text-align:center }
@@ -644,6 +657,7 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 @keyframes aurora-drift-2 { from { transform:translate3d(4%,3%,0) scale(1.06) } to { transform:translate3d(-10%,-7%,0) scale(.96) } }
 @keyframes aurora-drift-3 { from { transform:translate3d(-6%,4%,0) scale(.94) } to { transform:translate3d(8%,-8%,0) scale(1.1) } }
 body:has(.lyrics-page:is([data-cover-background],[data-aurora-background]):not([inert])) .window-buttons button { color:#f0f0f0 }
+main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-background]):not([inert])) > .player:not([data-lyrics-collapsed]) { --ink:#f0f0f0; --muted:#b8c2be; --line:rgba(255,255,255,.12); --dock:#101214; --opaque-dock:#101214; --hover-surface:rgba(255,255,255,.08); --accent:var(--tone-dark,#68c9a9); --accent-fill:var(--tone-dark,#68c9a9); background:var(--dock); border-top-color:var(--line); color:var(--ink) }
 .lyrics-page[inert] { pointer-events:none; -webkit-app-region:no-drag }
 .lyrics-close { position:absolute; left:20px; top:40px; display:grid; place-items:center; width:40px; height:40px; padding:0; border-radius:10px; background:transparent; color:var(--ink) }
 .lyrics-close:hover { background:var(--hover-surface) }
@@ -730,7 +744,7 @@ body:has(.lyrics-page:is([data-cover-background],[data-aurora-background]):not([
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:18px; justify-items:center; padding-block:44px 28px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-track { flex-direction:row; justify-content:center; align-items:center; gap:14px; max-width:min(100%,640px); text-align:left }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) :is(.vinyl-cover,.lyrics-square-cover) { width:56px; height:56px }
-  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .vinyl-disc .cover { box-shadow:0 0 0 2px #100b1b99 }
+  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .vinyl-disc .cover { font-size:18px; box-shadow:0 0 0 2px #100b1b99 }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-square-cover .cover { border-radius:10px; font-size:24px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-title { align-items:flex-start }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-track h2 { margin:0 0 2px }
@@ -969,6 +983,9 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .floating-notice-layer { position:absolute; right:24px; bottom:calc(var(--dock-height,110px) + var(--notice-offset,12px)); z-index:var(--z-toast); display:flex; flex-direction:column-reverse; align-items:flex-end; gap:8px; pointer-events:none }
 .floating-notice-layer .update-notice { pointer-events:auto }
 .app-shell:has(.player-floating-actions) .floating-notice-layer { --notice-offset:76px }
+@media (min-width:961px) {
+  main.app-shell:has([data-queue-drawer]) .floating-notice-layer { right:calc(min(320px,36vw) + 24px) }
+}
 /* Phase 2: Download progress */
 .update-download-progress { margin-top:18px; padding:14px 16px; border:1px solid var(--line); border-radius:10px; background:var(--search) }
 .update-download-status { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin-bottom:10px }
