@@ -630,11 +630,20 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 .lyrics-toggle:is(:hover,:focus-visible) svg { opacity:1 }
 .lyrics-page { position:absolute; inset:0; bottom:0; z-index:4; container-type:size; display:grid; grid-template-columns:minmax(320px,38%) minmax(0,1fr); grid-template-rows:minmax(0,1fr); align-items:center; gap:clamp(24px,5vw,72px); padding:56px clamp(24px,6vw,96px); background:var(--surface); color:var(--ink); -webkit-app-region:drag; transition:bottom .22s var(--ease-standard) }
 .lyrics-page[data-player-collapsed="true"] { bottom:calc(-1 * var(--lyrics-bottom-offset, 0px)) }
-.lyrics-page[data-cover-background] { --surface:#131313; --ink:#f0f0f0; --muted:#c0c0c0; --line:#555; --search:#252525; --hover-surface:#ffffff14; --accent:var(--tone-dark,#68c9a9); isolation:isolate }
+.lyrics-page:is([data-cover-background],[data-aurora-background]) { --surface:#131313; --ink:#f0f0f0; --muted:#c0c0c0; --line:#555; --search:#252525; --hover-surface:#ffffff14; --accent:var(--tone-dark,#68c9a9); --accent-soft:color-mix(in srgb,var(--tone-dark,#68c9a9) 22%,transparent); --accent-text:var(--tone-dark,#68c9a9); --accent-fill:var(--tone-dark,#68c9a9); isolation:isolate }
 .lyrics-cover-background { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none }
 .lyrics-cover-background img { width:100%; height:100%; object-fit:cover; filter:blur(56px) saturate(1.24) brightness(.74); transform:scale(1.2) }
 .lyrics-cover-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 80% 70% at 32% 45%,rgba(19,19,19,.42),rgba(19,19,19,.74) 70%),linear-gradient(180deg,rgba(12,12,14,.46) 0%,rgba(12,12,14,.56) 50%,rgba(12,12,14,.72) 100%); content:"" }
-body:has(.lyrics-page[data-cover-background]:not([inert])) .window-buttons button { color:#f0f0f0 }
+.lyrics-aurora-background { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; background:#101214 }
+.lyrics-aurora-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 80% 70% at 32% 45%,rgba(16,18,20,.28),rgba(16,18,20,.64) 72%),linear-gradient(180deg,rgba(12,12,14,.42) 0%,rgba(12,12,14,.5) 50%,rgba(12,12,14,.68) 100%); content:"" }
+.lyrics-aurora-blob { position:absolute; border-radius:50%; pointer-events:none; will-change:transform; opacity:.68 }
+.lyrics-aurora-blob.blob-1 { top:-26%; left:-18%; width:76vmax; height:76vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-primary,var(--tone-dark,#68c9a9)) 65%,transparent) 0%,transparent 68%); animation:aurora-drift-1 22s ease-in-out infinite alternate }
+.lyrics-aurora-blob.blob-2 { right:-20%; bottom:-28%; width:80vmax; height:80vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-secondary,color-mix(in srgb,var(--tone-dark,#68c9a9) 65%,#3b82f6)) 60%,transparent) 0%,transparent 68%); animation:aurora-drift-2 28s ease-in-out infinite alternate }
+.lyrics-aurora-blob.blob-3 { top:18%; left:26%; width:64vmax; height:64vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-tertiary,color-mix(in srgb,var(--tone-dark,#68c9a9) 55%,#a855f7)) 50%,transparent) 0%,transparent 68%); animation:aurora-drift-3 34s ease-in-out infinite alternate }
+@keyframes aurora-drift-1 { from { transform:translate3d(-4%,-2%,0) scale(1) } to { transform:translate3d(10%,8%,0) scale(1.12) } }
+@keyframes aurora-drift-2 { from { transform:translate3d(4%,3%,0) scale(1.06) } to { transform:translate3d(-10%,-7%,0) scale(.96) } }
+@keyframes aurora-drift-3 { from { transform:translate3d(-6%,4%,0) scale(.94) } to { transform:translate3d(8%,-8%,0) scale(1.1) } }
+body:has(.lyrics-page:is([data-cover-background],[data-aurora-background]):not([inert])) .window-buttons button { color:#f0f0f0 }
 .lyrics-page[inert] { pointer-events:none; -webkit-app-region:no-drag }
 .lyrics-close { position:absolute; left:20px; top:40px; display:grid; place-items:center; width:40px; height:40px; padding:0; border-radius:10px; background:transparent; color:var(--ink) }
 .lyrics-close:hover { background:var(--hover-surface) }
@@ -733,7 +742,7 @@ body:has(.lyrics-page[data-cover-background]:not([inert])) .window-buttons butto
 .lyrics-page[data-player-style=none] .lyrics-track { position:absolute; top:48px; right:clamp(24px,6vw,96px); z-index:1 }
 .lyrics-page[data-player-style=none] .lyrics-title { align-items:flex-end }
 .lyrics-page[data-player-style=none] .lyrics-title>h2,.lyrics-page[data-player-style=none] .lyrics-title>p,.lyrics-page[data-player-style=none] .lyrics-origin { display:none }
-@media (prefers-reduced-motion:reduce) { .lyrics-toggle svg,.lyrics-lines.synced button,.lyrics-mode-btn { transition:none } .vinyl-disc,.vinyl-disc::after { animation:none } }
+@media (prefers-reduced-motion:reduce) { .lyrics-toggle svg,.lyrics-lines.synced button,.lyrics-mode-btn { transition:none } .vinyl-disc,.vinyl-disc::after,.lyrics-aurora-blob { animation:none; will-change:auto } }
 .lyrics-match-dialog { width:960px; max-width:calc(100vw - 32px); max-height:calc(100dvh - 40px); overflow:auto; color:var(--ink) }
 .lyrics-match-dialog [data-variant=ghost] { color:inherit }
 .lyrics-match-preview li button:disabled { opacity:1 }

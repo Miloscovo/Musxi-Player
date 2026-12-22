@@ -9,6 +9,7 @@ import {
 import { useLyricsLayout } from '../composables/useLyricsLayout';
 import { playbackTimes } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
+import { sampleAuroraPalette, type AuroraPalette } from '../composables/ambientAurora';
 import { sampleCoverColor } from '../composables/vinylColor';
 import LyricsMatchDialog from '../components/LyricsMatchDialog';
 import VinylCover from '../components/VinylCover';
@@ -107,12 +108,25 @@ export default function LyricsView({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const [coverColor, setCoverColor] = useState({ url: '', color: '', image: '' });
+  const [coverColor, setCoverColor] = useState<{
+    url: string;
+    color: string;
+    image: string;
+    aurora: AuroraPalette | null;
+  }>({ url: '', color: '', image: '', aurora: null });
   function sampleCover(event: SyntheticEvent<HTMLDivElement>) {
-    if (event.target instanceof HTMLImageElement)
-      setCoverColor({ url: now?.cover || '', color: sampleCoverColor(event.target), image: event.target.currentSrc });
+    if (event.target instanceof HTMLImageElement) {
+      setCoverColor({
+        url: now?.cover || '',
+        color: sampleCoverColor(event.target),
+        image: event.target.currentSrc,
+        aurora: sampleAuroraPalette(event.target),
+      });
+    }
   }
   const backgroundImage = background === 'cover' && now?.cover && coverColor.url === now.cover ? coverColor.image : '';
+  const auroraActive = background === 'aurora';
+  const activeAurora = auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
   useEffect(() => { setMatching(false); }, [trackId]);
   const list = useRef<HTMLOListElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -160,8 +174,28 @@ export default function LyricsView({
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
 
-  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, currentPositionMs);
-  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (currentPositionMs / durationMs) * 100)) : 0;
+  const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
+  const inlineSeekInput = useRef<HTMLInputElement>(null);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+  const showInlineSeek = bottomOffset > 0 && effectiveLayout === 'split' && !!onTogglePlay && durationMs > 0;
+  useLayoutEffect(() => {
+    setInlineSeekDraft(null);
+  }, [trackId, canSeek, bottomOffset]);
+  useEffect(() => {
+    const input = inlineSeekInput.current;
+    if (!input || !showInlineSeek) return;
+    const handleCommit = () => {
+      onSeekRef.current(Number(input.value));
+      setInlineSeekDraft(null);
+    };
+    input.addEventListener('change', handleCommit);
+    return () => input.removeEventListener('change', handleCommit);
+  }, [showInlineSeek]);
+
+  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
+  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
+  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
 
   return (
     <motion.section
@@ -179,14 +213,29 @@ export default function LyricsView({
       data-lyrics-layout={effectiveLayout}
       data-player-collapsed={bottomOffset > 0 ? 'true' : undefined}
       data-cover-background={backgroundImage ? 'true' : undefined}
+      data-aurora-background={auroraActive ? 'true' : undefined}
       style={{
         '--lyrics-font-size': `${display.fontSize}px`,
         '--lyrics-bottom-offset': `${bottomOffset}px`,
         ...(display.colorMode === 'cover' && now?.cover && coverColor.url === now.cover && coverColor.color
           ? { '--vinyl-color': coverColor.color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}),
+        ...(activeAurora
+          ? {
+            '--aurora-primary': activeAurora.primary,
+            '--aurora-secondary': activeAurora.secondary,
+            '--aurora-tertiary': activeAurora.tertiary,
+          }
+          : {}),
       } as CSSProperties}
     >
       {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt="" /></div>}
+      {auroraActive && (
+        <div className="lyrics-aurora-background" aria-hidden="true">
+          <span className="lyrics-aurora-blob blob-1" />
+          <span className="lyrics-aurora-blob blob-2" />
+          <span className="lyrics-aurora-blob blob-3" />
+        </div>
+      )}
       <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={onClose}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </Button>
@@ -207,7 +256,18 @@ export default function LyricsView({
       )}
       <div className="lyrics-track" style={{ '--compact-art-size': `${titleHeight}px` } as CSSProperties}>
         {playerStyle === 'vinyl' ? (
-          <VinylCover url={now?.cover || ''} playing={playing} fallbackImage={fallbackCover} onColor={(url, color, image) => setCoverColor({ url, color, image })} />
+          <VinylCover
+            url={now?.cover || ''}
+            playing={playing}
+            fallbackImage={fallbackCover}
+            onColor={(url, color, image, element) =>
+              setCoverColor({
+                url,
+                color,
+                image,
+                aurora: element ? sampleAuroraPalette(element) : null,
+              })}
+          />
         ) : (
           <div className="lyrics-square-cover" hidden={playerStyle === 'none'} onLoadCapture={sampleCover}>
             <CoverImage url={now?.cover || ''} fallbackImage={fallbackCover} animateLoading />
@@ -258,15 +318,17 @@ export default function LyricsView({
               <div className="lyrics-inline-seek">
                 <span aria-label="已播放">{inlineTimes.elapsed}</span>
                 <input
+                  ref={inlineSeekInput}
                   className="lyrics-inline-range"
                   type="range"
                   min={0}
                   max={Math.max(0, durationMs - 1)}
-                  value={Math.min(Math.max(0, currentPositionMs), Math.max(0, durationMs - 1))}
+                  value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
                   disabled={!canSeek}
                   aria-label="歌曲进度"
                   style={{ '--progress': `${progressPercent}%` } as CSSProperties}
-                  onChange={event => onSeek(Number(event.currentTarget.value))}
+                  onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
+                  onChange={() => {}}
                 />
                 <span aria-label="总时长">{inlineTimes.total}</span>
               </div>

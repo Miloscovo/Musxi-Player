@@ -75,9 +75,9 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
       <div className="appearance-tone appearance-mode">
         <h3 id="lyrics-background-label">歌词界面背景</h3>
         <div className="appearance-segments" role="group" aria-labelledby="lyrics-background-label">
-          {(['main', 'cover'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
+          {(['main', 'cover', 'aurora'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
             aria-pressed={lyricsBackground === value} onClick={() => setLyricsBackground(value)}>
-            {value === 'main' ? '跟随主界面' : '模糊歌曲封面'}
+            {value === 'main' ? '跟随主界面' : value === 'cover' ? '模糊歌曲封面' : '氛围流光'}
           </Button>)}
         </div>
       </div>

@@ -142,4 +142,8 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.playlist-hero\s*\{/);
   assert.match(styleCss, /\.queue-source-badge\[data-borrowed="true"\]/);
   assert.match(styleCss, /\.playback-platform\[data-borrowed-source="true"\]/);
+  assert.match(styleCss, /\.lyrics-aurora-background\s*\{/);
+  assert.match(styleCss, /\.lyrics-aurora-blob\s*\{/);
+  assert.match(styleCss, /\.lyrics-page:is\(\[data-cover-background\],\[data-aurora-background\]\)\s*\{[^}]*--accent-soft:/);
+  assert.match(styleCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.lyrics-aurora-blob\s*\{\s*animation:\s*none/);
 });
