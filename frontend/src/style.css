@@ -165,10 +165,13 @@ main.app-shell.has-ambient-aurora :is(.sidebar,.queue-panel.queue-drawer) { back
 :is(.song-scroll,.page-scroll)::-webkit-scrollbar-thumb { background:transparent; border-radius:8px; min-height:80px }
 :is(.song-scroll,.page-scroll).scrollbar-visible::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--accent) 40%,transparent) }
 :is(.song-scroll,.page-scroll).scrollbar-visible:hover::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--accent) 67%,transparent) }
-.song.track-row { min-height:61px; padding-top:5px; padding-bottom:5px; border-bottom:0; border-radius:0 }
+.song.track-row { min-height:61px; padding-top:5px; padding-bottom:5px; border-bottom:0; border-radius:10px; transition:background-color var(--dur-fast) var(--ease-standard) }
 .song.track-row:hover { background:var(--hover-surface) }
+.song.track-row.active { background:color-mix(in srgb,var(--accent-soft) 72%,transparent) }
+.song.track-row.active:hover { background:var(--accent-soft) }
 .library-shell:is([data-theme=dark],[data-theme=glass]) .song.track-row:hover { background:var(--hover-surface) }
-.track-row>.cover { width:46px; height:46px; border-radius:9px }
+.library-shell:is([data-theme=dark],[data-theme=glass]) .song.track-row.active:hover { background:var(--accent-soft) }
+.track-row>.cover { width:44px; height:44px; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,.12) }
 .track-name,.track-artist,.track-album { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .track-name { color:var(--ink); font-size:16px; font-weight:700 }
 .song.track-row.active .track-name { color:var(--accent) }
@@ -503,17 +506,25 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 .queue-panel-list::-webkit-scrollbar { width:10px; background:transparent }
 .queue-panel-list::-webkit-scrollbar-track,.queue-panel-list::-webkit-scrollbar-button { background:transparent }
 .queue-panel-list::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:6px; background:#888; background-clip:padding-box }
-.queue-row { display:flex; align-items:center; min-height:50px; gap:4px; border-bottom:1px solid var(--line) }
+.queue-row { display:flex; align-items:center; min-height:54px; gap:6px; margin:2px 0; padding:6px 8px; border-bottom:0; border-radius:10px; transition:background-color var(--dur-fast) var(--ease-standard) }
 .queue-row:hover { background:var(--hover-surface) }
 :root:is([data-theme=dark],[data-theme=glass]) .queue-row:hover { background:var(--hover-surface) }
-.queue-song { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:6px 0; background:transparent; color:inherit; font-family:inherit; text-align:left }
-.queue-song strong { width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:700 }
-.queue-song span { color:var(--muted); font-size:12px }
-.queue-row.current .queue-song { color:var(--accent) }
-.queue-action { flex:none; display:grid; place-items:center; width:24px; height:28px; padding:3px; background:transparent; color:inherit }
+.queue-row.current { background:var(--accent-soft) }
+.queue-row[data-unavailable="true"] .queue-song:disabled { opacity:.78 }
+.queue-song { flex:1; min-width:0; display:flex; flex-direction:row; align-items:center; gap:10px; padding:2px 0; background:transparent; color:inherit; font-family:inherit; text-align:left }
+.queue-song-cover { flex:none; width:38px; height:38px; border-radius:8px; overflow:hidden; box-shadow:0 2px 6px rgba(0,0,0,.12) }
+.queue-song-cover .cover { width:100%; height:100%; border-radius:0; font-size:16px }
+.queue-song-info { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px }
+.queue-song-info strong { width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13.5px; font-weight:650; line-height:1.3 }
+.queue-song-meta { color:var(--muted); font-size:12px }
+.queue-song-artist { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.queue-song-duration { flex:none; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.queue-row.current .queue-song strong { color:var(--accent-text) }
+.queue-action { flex:none; display:grid; place-items:center; width:24px; height:28px; padding:3px; border-radius:6px; background:transparent; color:inherit }
+.queue-action:hover:enabled { background:var(--hover-surface) }
 .queue-action svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .queue-panel button:disabled { cursor:default }
-.queue-play { color:var(--ink) }
+.queue-play { color:inherit }
 .queue-play svg { fill:currentColor; stroke:none }
 .queue-empty { text-align:center; margin:24px 0; font-size:14px; color:var(--muted) }
 .music-tooltip small { display:block; margin-top:6px; color:var(--muted) }
@@ -636,31 +647,35 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 .track-name:has(.song-platforms) { display:flex; align-items:center; }
 .track-name:has(.song-platforms) .track-title { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .song-platforms { display:inline-flex; flex-shrink:0; gap:5px; margin-left:10px; }
-.song-platform-tag { display:inline-block; padding:1px 5px; border:1px solid currentColor; border-radius:5px; font-size:12px; font-weight:400; line-height:16px; }
-.song-platform-tag.netease { color:#d72b49; }
-.song-platform-tag.kugou { color:#087ac2; }
-.song-platform-tag.qq { color:#087e48; }
-.playback-title { display:flex; align-items:center; gap:10px; margin-bottom:6px; min-width:0; }
+.song-platform-tag { display:inline-block; padding:1px 8px; border:1px solid var(--border-subtle); border-radius:999px; background:var(--surface-input); color:var(--muted); font-size:11px; font-weight:500; line-height:16px; }
+.song-platform-tag.netease { color:#c93b52; background:rgba(225,29,72,.08); border-color:rgba(225,29,72,.2); }
+.song-platform-tag.kugou { color:#0e74b8; background:rgba(14,165,233,.08); border-color:rgba(14,165,233,.2); }
+.song-platform-tag.qq { color:#0a7c52; background:rgba(16,185,129,.08); border-color:rgba(16,185,129,.2); }
+.playback-title { display:flex; align-items:center; gap:8px; margin-bottom:4px; min-width:0; }
 .player .playback-title h2 { margin:0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.player .playback-platform { flex-shrink:0; width:auto; height:auto; padding:1px 5px; border:1px solid currentColor; border-radius:5px; background:transparent; font-size:12px; font-weight:400; line-height:16px; }
-:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.netease { color:#ff5474; }
-:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.kugou { color:#45b7ff; }
-:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.qq { color:#54d98b; }
-.sidebar-accounts { display:grid; flex-shrink:0; gap:8px; margin:0 6px 12px; padding-bottom:12px; border-bottom:1px solid var(--line); }
-.sidebar-account { display:grid; grid-template-columns:28px minmax(0,1fr) 28px; align-items:center; gap:8px; }
-.sidebar-account .account-platform-icon { width:28px; height:28px; }
-.sidebar-account strong { min-width:0; overflow:hidden; text-overflow:ellipsis; font-size:14px; font-weight:550; white-space:nowrap; }
-.platform-avatar { width:28px; height:28px; padding:0; border-radius:50%; overflow:hidden; background:var(--surface); border:1px solid var(--line); -webkit-app-region:no-drag; }
-.platform-avatar:hover { box-shadow:0 0 0 3px var(--hover-surface); }
-.platform-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
-@media(max-width:1100px) { .sidebar-accounts { margin-inline:4px; } .sidebar-account { gap:6px; } }
+.player .playback-platform { flex-shrink:0; width:auto; height:auto; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:500; line-height:16px; }
+:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.netease { color:#fb7185; background:rgba(251,113,133,.13); border-color:rgba(251,113,133,.24); }
+:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.kugou { color:#38bdf8; background:rgba(56,189,248,.13); border-color:rgba(56,189,248,.24); }
+:root:is([data-theme=dark],[data-theme=glass]) .song-platform-tag.qq { color:#34d399; background:rgba(52,211,153,.13); border-color:rgba(52,211,153,.24); }
+.sidebar-account-footer { flex-shrink:0; margin-top:8px; padding-top:8px; border-top:1px solid var(--border-subtle) }
+.sidebar-account-pill { display:flex; align-items:center; gap:10px; width:100%; height:auto; padding:8px 10px; border:1px solid var(--border-subtle); border-radius:12px; background:color-mix(in srgb,var(--surface-elevated) 72%,transparent); color:var(--ink); font-family:inherit; text-align:left; -webkit-app-region:no-drag; transition:background-color var(--dur-fast) var(--ease-standard),border-color var(--dur-fast) var(--ease-standard) }
+.sidebar-account-pill:hover { background:var(--hover-surface); border-color:var(--line) }
+.sidebar-account-avatar { flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:50%; overflow:hidden; background:var(--accent-soft); color:var(--accent-text) }
+.sidebar-account-avatar img { display:block; width:100%; height:100%; object-fit:cover }
+.sidebar-account-avatar svg { width:16px; height:16px }
+.sidebar-account-meta { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px }
+.sidebar-account-meta strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:600; line-height:1.3 }
+.sidebar-account-meta small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:11px; line-height:1.25 }
+.sidebar-account-dots { flex:none; display:inline-flex; align-items:center; gap:3px }
+.sidebar-account-dots i { width:6px; height:6px; border-radius:50%; background:color-mix(in srgb,var(--muted) 34%,transparent) }
+.sidebar-account-dots i[data-connected="true"] { background:var(--accent-fill) }
+@media(max-width:860px) { .sidebar-account-dots { display:none } }
 /* Keep at least one complete shortcut visible above the player dock. */
 @media(max-height:680px) {
   .sidebar { padding-block:30px 8px }
-  .sidebar-accounts { gap:4px; margin:0 6px 6px; padding-bottom:6px }
-  .sidebar-account { grid-template-columns:24px minmax(0,1fr) 24px; gap:6px }
-  .sidebar-account .account-platform-icon,.platform-avatar { width:24px; height:24px }
-  .sidebar-account strong { font-size:13px }
+  .sidebar-account-footer { margin-top:4px; padding-top:6px }
+  .sidebar-account-pill { padding:6px 8px; gap:8px }
+  .sidebar-account-avatar { width:26px; height:26px }
   .sidebar-group-label { padding:4px 12px 2px; font-size:10px; line-height:12px }
   .sidebar>button:not(.avatar-button) { height:32px; margin:1px 0; font-size:13px }
   .sidebar-sublist-wrap { margin:0 }

@@ -1,11 +1,9 @@
 import { Fragment, useState } from 'react';
-import { PlatformIcon } from '../../components/AccountDialog';
 import { ExtensionIcon } from '../../components/ExtensionIcon';
 import LiquidGlassSurface from '../../components/LiquidGlassSurface';
 import { Button } from '../../components/ui/button';
 import { Sidebar, SidebarRail } from '../../components/ui/sidebar';
 import {
-  platformNames,
   safeImage,
   type BuiltinMusicPlatform as MusicPlatform,
   type LibraryState,
@@ -22,7 +20,7 @@ export interface LibrarySidebarProps {
   groups: SidebarGroupSection[];
   state: LibraryState | null;
   liquidGlass?: boolean;
-  onAccountClick: (platform: MusicPlatform, connected: boolean) => void;
+  onOpenAccountManager: () => void;
   onSelectPrimary: (id: SidebarPrimaryId) => void;
   onSelectChild: (item: SidebarChildItem) => void;
 }
@@ -133,7 +131,7 @@ export default function LibrarySidebar({
   groups,
   state,
   liquidGlass,
-  onAccountClick,
+  onOpenAccountManager,
   onSelectPrimary,
   onSelectChild,
 }: LibrarySidebarProps) {
@@ -147,40 +145,27 @@ export default function LibrarySidebar({
     writeSidebarSublistOpen(getLocalStorage(), next);
   };
 
+  const accountStates = SIDEBAR_PLATFORMS.map(platform => {
+    const entry = state?.accounts?.find(a => a.platform === platform);
+    const connected = entry?.connected ?? (platform === 'kugou' && !!state?.connected);
+    const avatar = connected
+      ? safeImage(entry?.avatar || (platform === 'kugou' ? state?.avatar || '' : ''))
+      : '';
+    return { platform, connected, avatar, user: entry?.user || '' };
+  });
+  const connectedAccounts = accountStates.filter(item => item.connected);
+  const primaryAccount = connectedAccounts[0] ?? null;
+  const pillAvatar = primaryAccount?.avatar || '';
+  const pillTitle = primaryAccount?.user || (connectedAccounts.length ? '已登录账号' : '登录音乐平台');
+  const pillSubtitle = connectedAccounts.length
+    ? `${connectedAccounts.length} 个平台已连接`
+    : '网易云 · QQ · 酷狗';
+
   return (
     <>
       <Sidebar asChild>
         <aside className="sidebar" aria-label="主导航">
           {liquidGlass && <LiquidGlassSurface />}
-          <div className="sidebar-accounts">
-            {SIDEBAR_PLATFORMS.map(platform => {
-              const entry = state?.accounts?.find(a => a.platform === platform);
-              const connected = entry?.connected ?? (platform === 'kugou' && !!state?.connected);
-              const avatar = connected
-                ? safeImage(entry?.avatar || (platform === 'kugou' ? state?.avatar || '' : ''))
-                : '';
-              const label = platform === 'qq' ? 'QQ音乐' : platformNames[platform];
-              return (
-                <div className="sidebar-account" key={platform}>
-                  <PlatformIcon platform={platform} />
-                  <strong>{label}</strong>
-                  <Button
-                    variant="unstyled"
-                    className="platform-avatar"
-                    aria-label={`${label}账号管理`}
-                    title={connected ? entry?.user || '已登录' : '未登录'}
-                    onClick={() => onAccountClick(platform, connected)}
-                  >
-                    {avatar ? (
-                      <img src={avatar} alt={`${label}用户头像`} />
-                    ) : (
-                      <span aria-hidden="true" />
-                    )}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
           {groups.map(group => (
             <Fragment key={group.id}>
               {group.pushToBottom && <div className="sidebar-spacer" aria-hidden="true" />}
@@ -261,6 +246,35 @@ export default function LibrarySidebar({
               ))}
             </Fragment>
           ))}
+          <div className="sidebar-account-footer">
+            <Button
+              variant="unstyled"
+              className="sidebar-account-pill"
+              aria-label="账号管理"
+              title="管理音乐平台账号"
+              onClick={onOpenAccountManager}
+            >
+              <span className="sidebar-account-avatar" aria-hidden="true">
+                {pillAvatar ? (
+                  <img src={pillAvatar} alt="" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="8.5" r="3.5" />
+                    <path d="M5 19.5c1.4-3.3 4-5 7-5s5.6 1.7 7 5" />
+                  </svg>
+                )}
+              </span>
+              <span className="sidebar-account-meta">
+                <strong>{pillTitle}</strong>
+                <small>{pillSubtitle}</small>
+              </span>
+              <span className="sidebar-account-dots" aria-hidden="true">
+                {accountStates.map(item => (
+                  <i key={item.platform} data-connected={item.connected ? 'true' : undefined} />
+                ))}
+              </span>
+            </Button>
+          </div>
         </aside>
       </Sidebar>
       <SidebarRail />

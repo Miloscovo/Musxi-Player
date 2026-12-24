@@ -154,4 +154,8 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
   assert.match(styleCss, /\.playlist-hero-primary[^{]*\{[^}]*background:\s*var\(--accent-fill\)/);
   assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*font-size:/);
+  assert.match(styleCss, /\.app-ambient-layer\s*\{/);
+  assert.match(styleCss, /\.sidebar-account-pill\s*\{/);
+  assert.match(styleCss, /\.queue-song-cover\s*\{/);
+  assert.match(styleCss, /\.song\.track-row\.active\s*\{/);
 });

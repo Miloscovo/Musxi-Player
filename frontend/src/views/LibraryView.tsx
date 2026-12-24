@@ -591,10 +591,9 @@ export default function LibraryView(props: {
             groups={sidebarGroups}
             state={state}
             liquidGlass={liquidGlass}
-            onAccountClick={(platform, connected) => {
-              setAccountPlatform(platform);
+            onOpenAccountManager={() => {
+              setAccountPlatform(null);
               setAccount(true);
-              if (!connected) void lib.login(platform);
             }}
             onSelectPrimary={handleSelectSidebarPrimary}
             onSelectChild={handleSelectSidebarChild}

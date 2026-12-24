@@ -3,7 +3,15 @@ import { queueRowKey } from '../../native/adapter/identity';
 import type { useLibrary } from '../../composables/useLibrary';
 import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
+import CoverImage from '../CoverImage';
 import { Button } from '../ui/button';
+
+function formatQueueDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
 
 export interface QueueListContentProps {
   library: ReturnType<typeof useLibrary>;
@@ -81,7 +89,6 @@ export default function QueueListContent({
           const globalIndex = pageStart + idx;
           const current = isCurrentRow(track, globalIndex);
           const cannotPlay = !canPlayRow(track);
-          const seconds = Math.floor(track.duration / 1000);
           const sourceSlot = resolvePlaybackSourceSlot({
             trackId: track.id,
             originPlatform: track.platform,
@@ -98,6 +105,7 @@ export default function QueueListContent({
               className={`queue-row${current ? ' current' : ''}`}
               data-queue-entry-id={sourceSlot.entryId}
               data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
+              data-unavailable={cannotPlay ? 'true' : undefined}
             >
               <Button
                 variant="unstyled"
@@ -106,19 +114,25 @@ export default function QueueListContent({
                 title={sourceSlot.borrowedTooltip ? `${track.name}（${sourceSlot.borrowedTooltip}）` : track.name}
                 onClick={() => void playTrack(track.id)}
               >
-                <strong>{track.name}</strong>
-                <span className="queue-song-meta">
-                  <span>{Math.floor(seconds / 60)}分{seconds % 60}秒</span>
-                  {showSourceBadge && (
-                    <span
-                      className="queue-source-badge"
-                      data-borrowed={sourceSlot.isBorrowed ? 'true' : undefined}
-                      title={sourceSlot.borrowedTooltip || sourceSlot.compactSourceLabel}
-                    >
-                      {sourceSlot.isBorrowed ? sourceSlot.borrowedCompactLabel : sourceSlot.compactSourceLabel}
-                    </span>
-                  )}
+                <span className="queue-song-cover">
+                  <CoverImage url={track.cover} size={300} animateLoading />
                 </span>
+                <span className="queue-song-info">
+                  <strong>{track.name}</strong>
+                  <span className="queue-song-meta">
+                    <span className="queue-song-artist">{track.artist || '未知歌手'}</span>
+                    {showSourceBadge && (
+                      <span
+                        className="queue-source-badge"
+                        data-borrowed={sourceSlot.isBorrowed ? 'true' : undefined}
+                        title={sourceSlot.borrowedTooltip || sourceSlot.compactSourceLabel}
+                      >
+                        {sourceSlot.isBorrowed ? sourceSlot.borrowedCompactLabel : sourceSlot.compactSourceLabel}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span className="queue-song-duration">{formatQueueDuration(track.duration)}</span>
               </Button>
               <Button
                 variant="unstyled"
