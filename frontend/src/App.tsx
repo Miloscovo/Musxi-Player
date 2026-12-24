@@ -6,6 +6,8 @@ import QueueDrawer from './components/shell/QueueDrawer';
 import WallpaperStage, { WallpaperPreviewBar } from './components/shell/WallpaperStage';
 import WindowTitleBar from './components/shell/WindowTitleBar';
 import { resolveEffectivePlayerLayout } from './composables/playerLayout';
+import { sampleAuroraPalette, type AuroraPalette } from './composables/ambientAurora';
+import { useAmbientBackground } from './composables/useAmbientBackground';
 import { useAppUpdates } from './composables/useAppUpdates';
 import { useCoverImage } from './composables/useCoverImage';
 import { useDesktopLyrics } from './composables/useDesktopLyrics';
@@ -177,6 +179,29 @@ export default function App() {
   ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
   const dynamicShowing = dynamicWallpaper.showing && !compact;
+  const [ambientBackground] = useAmbientBackground();
+  const showAmbientAurora = ambientBackground && !showWallpaper && !dynamicShowing && !compact;
+  const [ambientPalette, setAmbientPalette] = useState<AuroraPalette | null>(null);
+  useEffect(() => {
+    if (!showAmbientAurora || !smallCover) {
+      setAmbientPalette(null);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active) setAmbientPalette(sampleAuroraPalette(img));
+    };
+    img.onerror = () => {
+      if (active) setAmbientPalette(null);
+    };
+    img.src = smallCover;
+    return () => {
+      active = false;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [showAmbientAurora, smallCover]);
   const handleToggleQueue = useCallback(() => {
     if (compactTargetRef.current === true) return;
     if (compact && (compactTargetRef.current !== false || wallpaper.busy || dynamicWallpaper.busy)) return;
@@ -189,12 +214,12 @@ export default function App() {
   }, [wantsPlay]);
   const handleLyricsPrev = useCallback(() => { void library.skip(-1); }, [library]);
   const handleLyricsNext = useCallback(() => { void library.skip(1); }, [library]);
-  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout}
+  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}${showAmbientAurora ? ' has-ambient-aurora' : ''}`} data-player-layout={effectivePlayerLayout}
     style={playerCollapsed ? { '--lyrics-cover-height': `${playerHeight}px` } as CSSProperties : undefined}
     onContextMenu={event => {
       if ((event.target as Element).closest('button')) event.preventDefault();
     }}>
-    <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
+    <WallpaperStage showWallpaper={showWallpaper} showAmbientAurora={showAmbientAurora} ambientPalette={ambientPalette} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
     <WindowTitleBar shell={shell} compact={compact} />
     <AppShellProvider value={shellCtx}>
       <div className="app-body" hidden={compact} data-queue-overlay={queueOverlay || undefined}>

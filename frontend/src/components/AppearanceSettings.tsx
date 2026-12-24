@@ -5,6 +5,7 @@ import { Slider } from './ui/slider';
 import { Switch } from './ui/switch';
 import WallpaperSettings from './WallpaperSettings';
 import type { WallpaperController } from '../composables/useWallpaper';
+import { useAmbientBackground } from '../composables/useAmbientBackground';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
 import { usePlayerLayout } from '../composables/usePlayerLayout';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
@@ -29,6 +30,7 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
   liquidGlass?:boolean;onLiquidGlass?:(value:boolean)=>void;
   dynamicWallpaperEnabled?:boolean;onDynamicWallpaper?:()=>void;
 }) {
+  const [ambientBackground, setAmbientBackground] = useAmbientBackground();
   const [lyricsBackground, setLyricsBackground] = useLyricsBackground();
   const [playerStyle, setPlayerStyle] = usePlayerStyle();
   const [playerLayout, setPlayerLayout] = usePlayerLayout();
@@ -105,6 +107,12 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
         <Switch className="appearance-switch" checked={!!liquidGlass}
           disabled={wallpaper?.busy || !onLiquidGlass} aria-labelledby="liquid-glass-label" aria-describedby="liquid-glass-description"
           onCheckedChange={next => onLiquidGlass?.(next)}/>
+      </div>
+      <div className="appearance-wallpaper appearance-setting-row">
+        <div><h3 id="ambient-background-label">主界面氛围流光</h3><p id="ambient-background-description">无壁纸时在主界面底层铺设随封面取色的柔和氛围流光，增强液态玻璃质感</p></div>
+        <Switch className="appearance-switch" checked={ambientBackground}
+          disabled={wallpaper?.busy} aria-labelledby="ambient-background-label" aria-describedby="ambient-background-description"
+          onCheckedChange={setAmbientBackground}/>
       </div>
     </SettingsCard>
     {(wallpaper || onDynamicWallpaper) && <SettingsCard title="背景壁纸">

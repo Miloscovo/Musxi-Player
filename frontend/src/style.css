@@ -38,6 +38,18 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 .app-wallpaper-layer img { width:100%; height:100%; object-fit:cover }
 .app-wallpaper-layer::after { position:absolute; inset:0; background:color-mix(in srgb,var(--app-surface) calc(var(--background-opacity,1)*70%),transparent); content:"" }
 :root:is([data-theme=dark],[data-theme=glass]) .app-wallpaper-layer::after { background:color-mix(in srgb,var(--app-surface) calc(var(--background-opacity,1)*65%),transparent) }
+.app-ambient-layer { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; border-radius:inherit; background:radial-gradient(ellipse 110% 90% at 20% 10%,color-mix(in srgb,var(--ambient-primary,#1d5ed6) 36%,#0b1020),#0a0d16 78%) }
+:root:is([data-theme=light],[data-theme=glass-light]) .app-ambient-layer { background:radial-gradient(ellipse 110% 90% at 20% 10%,color-mix(in srgb,var(--ambient-primary,#38bdf8) 18%,#f4f7fb),#f8fafc 78%) }
+.app-ambient-blob { position:absolute; border-radius:50%; pointer-events:none; filter:blur(64px); opacity:.62; will-change:transform }
+:root:is([data-theme=light],[data-theme=glass-light]) .app-ambient-blob { opacity:.28 }
+.app-ambient-blob.blob-1 { top:-28%; left:-16%; width:72vmax; height:72vmax; background:radial-gradient(circle,color-mix(in srgb,var(--ambient-primary,#2575fc) 72%,transparent) 0%,transparent 68%); animation:aurora-drift-1 26s ease-in-out infinite alternate }
+.app-ambient-blob.blob-2 { right:-20%; bottom:-26%; width:74vmax; height:74vmax; background:radial-gradient(circle,color-mix(in srgb,var(--ambient-secondary,#6344f5) 68%,transparent) 0%,transparent 68%); animation:aurora-drift-2 32s ease-in-out infinite alternate }
+.app-ambient-blob.blob-3 { top:24%; left:30%; width:58vmax; height:58vmax; background:radial-gradient(circle,color-mix(in srgb,var(--ambient-tertiary,#14b8a6) 56%,transparent) 0%,transparent 68%); animation:aurora-drift-3 38s ease-in-out infinite alternate }
+main.app-shell.has-ambient-aurora .library-content { background:rgba(14,16,22,.72) }
+main.app-shell.has-ambient-aurora :is(.sidebar,.queue-panel.queue-drawer) { background:rgba(16,19,26,.76) }
+:root:is([data-theme=light],[data-theme=glass-light]) main.app-shell.has-ambient-aurora .library-content { background:rgba(255,255,255,.8) }
+:root:is([data-theme=light],[data-theme=glass-light]) main.app-shell.has-ambient-aurora :is(.sidebar,.queue-panel.queue-drawer) { background:rgba(244,247,250,.82) }
+@media (prefers-reduced-motion:reduce) { .app-ambient-blob { animation:none; will-change:auto } }
 .sidebar { display:flex; flex-direction:column; width:var(--sidebar-width); min-height:0; overflow:hidden; padding:34px 10px 14px; background:var(--side) }
 .window-bar { background:transparent }
 .wallpaper-preview-bar [data-variant=default] { --tw-primary-contrast:#fff }
@@ -1196,10 +1208,10 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .fullscreen-app-overlay-settings>h2 { margin:0; font-size:18px }
 .settings-card { padding:20px; border:1px solid var(--border-subtle,var(--line)); border-radius:var(--radius-lg,14px); background:var(--surface-elevated,var(--surface)); transition:border-color var(--dur-fast,120ms) var(--ease-standard),background-color var(--dur-fast,120ms) var(--ease-standard) }
 .settings-card + .settings-card { margin-top:16px }
-.library-shell[data-theme=glass-light] .settings-card { background:rgba(255,255,255,.78) }
-.library-shell[data-theme=glass] .settings-card { background:rgba(30,30,30,.76) }
-/* Only wallpaper pixels need blurring behind translucent settings cards. */
-:is(.has-wallpaper,.has-dynamic-wallpaper) .library-shell:is([data-theme=glass-light],[data-theme=glass]) .settings-card { -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px) }
+.library-shell[data-theme=glass-light] .settings-card { background:rgba(255,255,255,.8) }
+.library-shell[data-theme=glass] .settings-card { background:rgba(22,25,31,.78); border-color:rgba(255,255,255,.09) }
+/* Only wallpaper or ambient pixels need blurring behind translucent settings cards. */
+:is(.has-wallpaper,.has-dynamic-wallpaper,.has-ambient-aurora) .library-shell:is([data-theme=glass-light],[data-theme=glass]) .settings-card { -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px) }
 .settings-card-header { margin-bottom:16px }
 .settings-card-title { font-size:13px; font-weight:600; letter-spacing:.02em; color:var(--muted) }
 .settings-card-description { margin:4px 0 0; font-size:12px; color:var(--muted); opacity:1 }
@@ -1227,7 +1239,7 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .playlist-nav-label { color:var(--muted); font-size:13px; font-weight:500; user-select:none }
 .playlist-hero { --hero-wash:color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 15%,transparent); flex-shrink:0; display:flex; align-items:center; gap:24px; margin:0 0 14px; padding:22px 26px; border:1px solid var(--border-subtle,var(--line)); border-radius:18px; background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 26%,transparent),transparent 56%),linear-gradient(130deg,var(--hero-wash),var(--surface-elevated,var(--surface)) 74%); color:var(--ink) }
 .library-shell[data-theme=glass-light] .playlist-hero { background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 24%,transparent),transparent 60%),rgba(255,255,255,.78); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px) }
-.library-shell[data-theme=glass] .playlist-hero { background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 30%,transparent),transparent 60%),rgba(24,26,29,.76); border-color:rgba(255,255,255,.09); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px) }
+.library-shell[data-theme=glass] .playlist-hero { background:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--hero-accent,var(--accent-fill)) 32%,transparent),transparent 60%),rgba(22,25,31,.78); border-color:rgba(255,255,255,.1); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px) }
 .playlist-hero-cover { flex:none; width:148px; height:148px; border-radius:16px; overflow:hidden; box-shadow:0 14px 36px rgba(0,0,0,.18),0 2px 8px rgba(0,0,0,.08) }
 .playlist-hero-cover .cover { width:100%; height:100%; border-radius:0; font-size:48px }
 .playlist-hero-cover .playlist-heart { width:56px; height:56px }
