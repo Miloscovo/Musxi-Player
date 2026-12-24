@@ -152,4 +152,6 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.player-surface\s*\{[^}]*border-radius:\s*18px/);
   assert.match(styleCss, /\.play-controls\s+\.play-button\s*\{[^}]*background:\s*var\(--accent-fill\)/);
   assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
+  assert.match(styleCss, /\.playlist-hero-primary[^{]*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*font-size:/);
 });

@@ -766,13 +766,13 @@ export async function verifyWebPage() {
     await waitFor(() => fixture.querySelectorAll('.song.track-row').length === 1, 'Single-song fixture did not restore');
     const playlistPlay = fixture.querySelector<HTMLButtonElement>('[aria-label="播放歌单"]')!;
     const previousTheme = document.documentElement.getAttribute('data-theme');
-    const buttonBackground=document.createElement('span');buttonBackground.style.background='var(--side)';fixture.append(buttonBackground);
+    const buttonBackground=document.createElement('span');buttonBackground.style.background='var(--accent-fill)';fixture.append(buttonBackground);
     try {
       for (const theme of ['dark', 'glass']) {
         document.documentElement.setAttribute('data-theme', theme);
         await new Promise(resolve=>setTimeout(resolve,250));
         const style = getComputedStyle(playlistPlay);
-        if (style.backgroundColor !== getComputedStyle(buttonBackground).backgroundColor || style.color !== 'rgb(255, 255, 255)')
+        if (style.backgroundColor !== getComputedStyle(buttonBackground).backgroundColor || style.color === style.backgroundColor || style.color === 'rgba(0, 0, 0, 0)')
           throw new Error(`Playlist play button colors changed in ${theme}`);
       }
     } finally {

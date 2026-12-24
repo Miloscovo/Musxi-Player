@@ -395,6 +395,31 @@ export default function LibraryView(props: {
     onScroll: checkLoadMore, playback, onResume, menuId, onMenu: menu, onCloseMenu: closeMenu, songsLoading, trackSkeletonCount, showPlaylistError, emptyTracksLabel,
   };
 
+  const isPlaylistDetailRoute = route.kind === 'library-playlist' || route.kind === 'discovery-detail';
+  const isDiscoverySearchMode = headerSpec.searchMode === 'discovery';
+  const searchValue = isDiscoverySearchMode ? query : playlistQuery;
+  const playPlaylistDisabled = busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete ||
+    !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform && !state?.playlistId.startsWith('ext:')) ||
+    (!!discoveryDetail && state?.playlistId !== discoveryDetail.id);
+  const handlePlayPlaylist = () => {
+    if (guestPlatform) signIn(guestPlatform);
+    else if (state) void lib.playPlaylist(state.playlistId);
+  };
+  const handleRescanLocal = () => {
+    if (state) {
+      setRescanning(true);
+      void lib.rescanLocal(state.playlistId);
+    }
+  };
+  const handlePlaylistSearchChange = (value: string) => {
+    resetScroll();
+    setPlaylistQuery(value);
+  };
+  const handlePlaylistSearchClear = () => {
+    resetScroll();
+    setPlaylistQuery('');
+  };
+
   const renderWorkspace = (): ReactNode => {
     switch (route.kind) {
       case 'extensions':
@@ -523,11 +548,24 @@ export default function LibraryView(props: {
             {(route.kind === 'library-playlist' || route.kind === 'discovery-detail') && (
               <PlaylistHeroHeader
                 title={heroTitle}
+                titleTabIndex={headerSpec.titleTabIndex}
                 cover={heroCover}
                 eyebrow={heroEyebrow}
                 trackCount={heroTrackCount}
                 subtitle={heroSubtitle}
                 isFavoriteHeart={isFavoriteHeart}
+                showPlayPlaylist={headerSpec.showPlayPlaylist}
+                onPlayPlaylist={handlePlayPlaylist}
+                playPlaylistDisabled={playPlaylistDisabled}
+                showRescanLocal={headerSpec.showRescanLocal}
+                onRescanLocal={handleRescanLocal}
+                rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}
+                rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
+                searchValue={playlistQuery}
+                onSearchChange={handlePlaylistSearchChange}
+                onSearchSubmit={() => void searchSongs()}
+                onSearchClear={handlePlaylistSearchClear}
+                searchDisabled={busy || !playlistQuery.trim()}
               />
             )}
             <TrackListContainer
@@ -544,12 +582,6 @@ export default function LibraryView(props: {
       }
     }
   };
-
-  const isDiscoverySearchMode = headerSpec.searchMode === 'discovery';
-  const searchValue = isDiscoverySearchMode ? query : playlistQuery;
-  const playPlaylistDisabled = busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete ||
-    !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform && !state?.playlistId.startsWith('ext:')) ||
-    (!!discoveryDetail && state?.playlistId !== discoveryDetail.id);
 
   return (
     <PageSession playback={playback}>
@@ -574,20 +606,13 @@ export default function LibraryView(props: {
           >
             <PageHeader
               spec={headerSpec}
+              compactNavOnly={isPlaylistDetailRoute}
               onBack={handleHeaderBack}
               onClearRecent={() => void lib.recentClear()}
               clearRecentDisabled={pending || !state?.recent?.length}
-              onPlayPlaylist={() => {
-                if (guestPlatform) signIn(guestPlatform);
-                else if (state) void lib.playPlaylist(state.playlistId);
-              }}
+              onPlayPlaylist={handlePlayPlaylist}
               playPlaylistDisabled={playPlaylistDisabled}
-              onRescanLocal={() => {
-                if (state) {
-                  setRescanning(true);
-                  void lib.rescanLocal(state.playlistId);
-                }
-              }}
+              onRescanLocal={handleRescanLocal}
               rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}
               rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
               extensionHeaderActionsRef={setExtensionHeaderActions}
