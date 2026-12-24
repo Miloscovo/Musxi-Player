@@ -314,8 +314,7 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) { --floating-
   border:1px solid color-mix(in srgb,var(--ink) 9%,transparent); border-radius:18px;
   background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*94%),transparent);
   color:var(--ink);
-  box-shadow:0 12px 36px rgba(15,23,42,.12),0 2px 8px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.72);
-  transition:background-color .22s ease-out,border-color .22s ease-out,box-shadow .22s ease-out
+  box-shadow:0 12px 36px rgba(15,23,42,.12),0 2px 8px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.72)
 }
 :root:is([data-theme=dark],[data-theme=glass]) .player-surface {
   border-color:rgba(255,255,255,.11);
@@ -995,7 +994,7 @@ main.app-shell[data-player-layout="topbar"] .floating-notice-layer { bottom:16px
 .player-rail:hover::after,.player-rail:focus-visible::after { background:var(--line) }
 .player-content { display:contents; visibility:visible }
 .player[data-lyrics-mode] { clip-path:inset(var(--lyrics-cover-height) 0 0); z-index:3; transition:background-color .22s ease-out,border-color .22s ease-out,box-shadow .22s ease-out }
-.player[data-lyrics-mode] .player-surface { backdrop-filter:none; -webkit-backdrop-filter:none }
+.player[data-lyrics-mode] .player-surface { backdrop-filter:none; -webkit-backdrop-filter:none; transition:background-color .22s ease-out,border-color .22s ease-out,box-shadow .22s ease-out }
 .app-shell .player[data-lyrics-collapsed] { background-color:transparent; border-color:transparent; box-shadow:none }
 .app-shell .player[data-lyrics-collapsed] .player-surface { background-color:transparent; border-color:transparent; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none }
 .player[data-lyrics-collapsed] .player-content { visibility:hidden; transition:visibility 0s .22s }
