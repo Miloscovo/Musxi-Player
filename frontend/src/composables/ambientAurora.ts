@@ -24,16 +24,21 @@ function addSample(acc: ColorAccumulator, r: number, g: number, b: number, weigh
 
 function normalizeRgb(r: number, g: number, b: number): [number, number, number] {
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const minLum = 65;
-  const maxLum = 195;
+  const boost = 1.32;
+  const sr = luminance + (r - luminance) * boost;
+  const sg = luminance + (g - luminance) * boost;
+  const sb = luminance + (b - luminance) * boost;
+  const satLum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+  const minLum = 78;
+  const maxLum = 200;
   let scale = 1;
-  if (luminance > 0 && luminance < minLum) {
-    scale = minLum / luminance;
-  } else if (luminance > maxLum) {
-    scale = maxLum / luminance;
+  if (satLum > 0 && satLum < minLum) {
+    scale = minLum / satLum;
+  } else if (satLum > maxLum) {
+    scale = maxLum / satLum;
   }
   const clamp = (value: number) => Math.max(0, Math.min(255, Math.round(value)));
-  return [clamp(r * scale), clamp(g * scale), clamp(b * scale)];
+  return [clamp(sr * scale), clamp(sg * scale), clamp(sb * scale)];
 }
 
 function formatRgb(rgb: [number, number, number]): string {
@@ -106,8 +111,8 @@ export function extractAuroraPalette(
   let tertiary = averageRgb(opposite) ?? base;
 
   if (sameColor(primary, secondary) && sameColor(primary, tertiary)) {
-    secondary = shiftRgb(primary, -22, 16, 28);
-    tertiary = shiftRgb(primary, 24, -18, 20);
+    secondary = shiftRgb(primary, -28, 22, 44);
+    tertiary = shiftRgb(primary, 34, -22, 32);
   }
 
   return Object.freeze({

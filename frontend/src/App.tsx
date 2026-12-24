@@ -218,7 +218,7 @@ export default function App() {
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
       playerLayout={effectivePlayerLayout} queueOpen={drawerOpen} onToggleQueue={handleToggleQueue}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
-      onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
+      onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); if (!lyricsOpen) setLyricsPlayerCollapsed(true); setLyricsOpen(open => !open); }}>
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
     </PlayerDock>
     <div

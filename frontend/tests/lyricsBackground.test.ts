@@ -6,9 +6,10 @@ import {
   writeLyricsBackground,
 } from '../src/composables/lyricsBackground.ts';
 
-test('lyrics background defaults to main and restores valid cover or aurora settings', () => {
-  for (const value of [null, '', 'invalid', 'main'])
-    assert.equal(readLyricsBackground({ getItem: () => value }), 'main');
+test('lyrics background defaults to aurora and restores valid main, cover or aurora settings', () => {
+  for (const value of [null, '', 'invalid', 'aurora'])
+    assert.equal(readLyricsBackground({ getItem: () => value }), 'aurora');
+  assert.equal(readLyricsBackground({ getItem: key => key === lyricsBackgroundKey ? 'main' : null }), 'main');
   assert.equal(readLyricsBackground({ getItem: key => key === lyricsBackgroundKey ? 'cover' : null }), 'cover');
   assert.equal(readLyricsBackground({ getItem: key => key === lyricsBackgroundKey ? 'aurora' : null }), 'aurora');
 
@@ -19,9 +20,9 @@ test('lyrics background defaults to main and restores valid cover or aurora sett
       map.set(key, value);
     },
   };
-  writeLyricsBackground(storage, 'aurora');
-  assert.equal(map.get(lyricsBackgroundKey), 'aurora');
-  assert.equal(readLyricsBackground(storage), 'aurora');
+  writeLyricsBackground(storage, 'main');
+  assert.equal(map.get(lyricsBackgroundKey), 'main');
+  assert.equal(readLyricsBackground(storage), 'main');
 
   const throwing = {
     getItem: () => {
@@ -31,6 +32,6 @@ test('lyrics background defaults to main and restores valid cover or aurora sett
       throw new Error('blocked');
     },
   };
-  assert.equal(readLyricsBackground(throwing), 'main');
+  assert.equal(readLyricsBackground(throwing), 'aurora');
   assert.doesNotThrow(() => writeLyricsBackground(throwing, 'aurora'));
 });

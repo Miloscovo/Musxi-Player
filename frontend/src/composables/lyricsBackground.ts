@@ -6,9 +6,9 @@ export function readLyricsBackground(
 ): LyricsBackground {
   try {
     const value = storage?.getItem(lyricsBackgroundKey);
-    return value === 'cover' || value === 'aurora' ? value : 'main';
+    return value === 'main' || value === 'cover' || value === 'aurora' ? value : 'aurora';
   } catch {
-    return 'main';
+    return 'aurora';
   }
 }
 

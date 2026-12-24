@@ -159,7 +159,12 @@ export default function LyricsView({
       }
     }
   }, [present]);
-  useLayoutEffect(() => { if (bottomOffset > 0) expandButton.current?.focus({ preventScroll: true }); }, [bottomOffset]);
+  const prevBottomOffsetRef = useRef(bottomOffset);
+  useLayoutEffect(() => {
+    const prev = prevBottomOffsetRef.current;
+    prevBottomOffsetRef.current = bottomOffset;
+    if (prev <= 0 && bottomOffset > 0) expandButton.current?.focus({ preventScroll: true });
+  }, [bottomOffset]);
   const userScroll = useRef(0);
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
@@ -384,7 +389,11 @@ export default function LyricsView({
       ) : (
         <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
           {lines.map((line, index) => (
-            <li key={index} aria-current={index === active ? 'true' : undefined}>
+            <li
+              key={index}
+              aria-current={index === active ? 'true' : undefined}
+              data-distance={synced && active >= 0 ? Math.min(4, Math.abs(index - active)) : undefined}
+            >
               {synced ? (
                 <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
                   {line.text || '♪'}{dual && line.translation && <small>{line.translation}</small>}

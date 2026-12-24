@@ -1509,7 +1509,7 @@ export async function verifyWebPage() {
   const trackBounds = lyricsPage.querySelector('.lyrics-track')!.getBoundingClientRect();
   const lyricArea = lyricsPage.querySelector('.lyrics-lines,.lyrics-message')!;
   const lyricBounds = lyricArea.getBoundingClientRect();
-  const coverBounds = lyricsPage.querySelector('.vinyl-cover')!.getBoundingClientRect();
+  const coverBounds = lyricsPage.querySelector('.lyrics-square-cover,.vinyl-cover')!.getBoundingClientRect();
   const pageCenter = (pageBounds.top + pageBounds.bottom) / 2;
   const narrowLyrics = window.innerWidth <= 800;
   if (narrowLyrics ? trackBounds.bottom > lyricBounds.top :
@@ -1529,10 +1529,16 @@ export async function verifyWebPage() {
   const lyricsClose=document.querySelector<HTMLButtonElement>('.lyrics-close')!;
   if(document.activeElement!==lyricsClose || !document.querySelector('.library-layer')?.hasAttribute('inert'))
     throw new Error('Lyrics page did not move focus or disable the covered library');
-  const controlsAfter=controls.getBoundingClientRect();
-  if(!playerTrack.hasAttribute('inert') || getComputedStyle(playerTrack).visibility!=='hidden' ||
-    Math.abs(controlsBefore.x-controlsAfter.x)>1 || Math.abs(controlsBefore.y-controlsAfter.y)>1)
-    throw new Error('Lyrics page did not hide track metadata while preserving player controls');
+  const player = document.querySelector<HTMLElement>('.player')!;
+  if (player.hasAttribute('data-lyrics-collapsed')) {
+    if (!player.querySelector('.player-content')?.hasAttribute('inert'))
+      throw new Error('Auto-collapsed lyrics dock did not mark player content inert');
+  } else {
+    const controlsAfter=controls.getBoundingClientRect();
+    if(!playerTrack.hasAttribute('inert') || getComputedStyle(playerTrack).visibility!=='hidden' ||
+      Math.abs(controlsBefore.x-controlsAfter.x)>1 || Math.abs(controlsBefore.y-controlsAfter.y)>1)
+      throw new Error('Lyrics page did not hide track metadata while preserving player controls');
+  }
   for(const control of Array.from(document.querySelectorAll('.lyrics-close,.lyrics-track button,.lyrics-lines li.lyric-interactive,.lyrics-message button')))
     if(getComputedStyle(control).getPropertyValue('-webkit-app-region').trim()!=='no-drag')
       throw new Error('Lyrics controls overlap native draggable regions');
@@ -1567,7 +1573,17 @@ export async function verifyWebPage() {
   if (getComputedStyle(lyricsPage).getPropertyValue('-webkit-app-region').trim() !== 'no-drag')
     throw new Error('Lyrics dragging blocks a modal dialog');
   dialogOverlay.remove();
-  if ((await native.window.getState()).enabled) await verifyLyricsPlayerCollapse();
+  if ((await native.window.getState()).enabled) {
+    if (player.hasAttribute('data-lyrics-collapsed')) {
+      document.querySelector<HTMLButtonElement>('.lyrics-player-expand')?.click();
+      await waitFor(() => !player.hasAttribute('data-lyrics-collapsed'), 'Lyrics player did not expand before collapse verification');
+      const controlsAfter = controls.getBoundingClientRect();
+      if (!playerTrack.hasAttribute('inert') || getComputedStyle(playerTrack).visibility !== 'hidden' ||
+        Math.abs(controlsBefore.x - controlsAfter.x) > 1 || Math.abs(controlsBefore.y - controlsAfter.y) > 1)
+        throw new Error('Lyrics page did not hide track metadata while preserving player controls');
+    }
+    await verifyLyricsPlayerCollapse();
+  }
   document.querySelector<HTMLButtonElement>('.queue-control')!.click();
   await waitFor(() => {
     const close = document.querySelector<HTMLButtonElement>('.queue-drawer .queue-close');
