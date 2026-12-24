@@ -312,20 +312,24 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) { --floating-
   position:relative; pointer-events:auto; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
   align-items:center; gap:14px; width:min(1040px,100%); height:84px; padding:10px 20px 26px;
   border:1px solid color-mix(in srgb,var(--ink) 9%,transparent); border-radius:18px;
-  background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*88%),transparent);
-  backdrop-filter:blur(10px) saturate(1.22); -webkit-backdrop-filter:blur(10px) saturate(1.22);
+  background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*94%),transparent);
   color:var(--ink);
   box-shadow:0 12px 36px rgba(15,23,42,.12),0 2px 8px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.72);
   transition:background-color .22s ease-out,border-color .22s ease-out,box-shadow .22s ease-out
 }
-:root:is([data-theme=glass],[data-theme=glass-light]) .player-surface,
-:is(.has-wallpaper,.has-dynamic-wallpaper,.has-ambient-aurora) .player-surface {
-  backdrop-filter:blur(16px) saturate(1.38); -webkit-backdrop-filter:blur(16px) saturate(1.38)
-}
 :root:is([data-theme=dark],[data-theme=glass]) .player-surface {
   border-color:rgba(255,255,255,.11);
-  background:color-mix(in srgb,#1c2023 calc(var(--player-background-opacity,var(--background-opacity,1))*86%),transparent);
+  background:color-mix(in srgb,#1c2024 calc(var(--player-background-opacity,var(--background-opacity,1))*92%),transparent);
   box-shadow:0 16px 44px rgba(0,0,0,.46),0 2px 10px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.09)
+}
+:root:is([data-theme=glass],[data-theme=glass-light]) .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)) .player-surface,
+:is(.has-wallpaper,.has-dynamic-wallpaper,.has-ambient-aurora) .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)) .player-surface {
+  background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*86%),transparent);
+  backdrop-filter:blur(16px) saturate(1.38); -webkit-backdrop-filter:blur(16px) saturate(1.38)
+}
+:root[data-theme=glass] .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)) .player-surface,
+:root[data-theme=dark] :is(.has-wallpaper,.has-dynamic-wallpaper,.has-ambient-aurora) .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)) .player-surface {
+  background:color-mix(in srgb,#1c2024 calc(var(--player-background-opacity,var(--background-opacity,1))*84%),transparent)
 }
 .player-now-capsule { display:contents }
 .player-track,.player-side { display:flex; align-items:center; min-width:0 }
@@ -917,8 +921,12 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) .queue-panel.
 main.app-shell[data-player-layout="topbar"]:not(.compact-player) > .player {
   position:relative; order:-1; flex:none; margin-top:0; height:52px; min-height:52px; padding:0;
   border-top:0; border-bottom:1px solid var(--border-subtle); background:var(--dock);
-  backdrop-filter:blur(18px) saturate(1.35); -webkit-backdrop-filter:blur(18px) saturate(1.35); box-shadow:none;
+  box-shadow:none;
   -webkit-app-region:drag
+}
+:root:is([data-theme=glass],[data-theme=glass-light]) main.app-shell[data-player-layout="topbar"]:not(.compact-player) > .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)),
+main.app-shell[data-player-layout="topbar"]:is(.has-wallpaper,.has-dynamic-wallpaper,.has-ambient-aurora):not(.compact-player) > .player:not([data-lyrics-mode]):not(:has(> .liquid-glass-surface)) {
+  backdrop-filter:blur(16px) saturate(1.35); -webkit-backdrop-filter:blur(16px) saturate(1.35)
 }
 main.app-shell[data-player-layout="topbar"]:not(.compact-player) > .player :is(button,input,.player-now-capsule) { -webkit-app-region:no-drag }
 main.app-shell[data-player-layout="topbar"]:has(> .window-bar) > .window-bar { left:auto; width:136px; height:52px; align-items:center; padding-right:4px }
