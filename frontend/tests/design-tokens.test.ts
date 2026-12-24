@@ -149,4 +149,7 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.lyrics-aurora-blob\s*\{/);
   assert.match(styleCss, /\.lyrics-page:is\(\[data-cover-background\],\[data-aurora-background\]\)\s*\{[^}]*--accent-soft:/);
   assert.match(styleCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.lyrics-aurora-blob\s*\{\s*animation:\s*none/);
+  assert.match(styleCss, /\.player-surface\s*\{[^}]*border-radius:\s*18px/);
+  assert.match(styleCss, /\.play-controls\s+\.play-button\s*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
 });

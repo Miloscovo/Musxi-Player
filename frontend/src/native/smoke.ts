@@ -354,14 +354,16 @@ export async function verifyPlaylistLoading(library: ReturnType<typeof useLibrar
 export async function verifyLyricsPlayerCollapse() {
   const page = document.querySelector<HTMLElement>('.lyrics-page')!;
   const player = document.querySelector<HTMLElement>('.player')!;
+  const surface = player.querySelector<HTMLElement>('.player-surface') ?? player;
   await Promise.allSettled(player.getAnimations().map(animation=>animation.finished));
+  await Promise.allSettled(surface.getAnimations().map(animation=>animation.finished));
   const height = window.innerHeight, pageHeight = page.getBoundingClientRect().height;
   const context=document.createElement('canvas').getContext('2d')!;
   const rgba=(color:string)=>{context.clearRect(0,0,1,1);context.fillStyle=color;context.fillRect(0,0,1,1);return context.getImageData(0,0,1,1).data;};
   // Canvas conversion can round translucent color channels by one byte.
   const sameColor=(actual:Uint8ClampedArray,expected:Uint8ClampedArray)=>actual.every((value,index)=>Math.abs(value-expected[index])<=1);
-  const originalBackground=rgba(getComputedStyle(player).backgroundColor);
-  const originalBorder=rgba(getComputedStyle(player).borderTopColor);
+  const originalBackground=rgba(getComputedStyle(surface).backgroundColor);
+  const originalBorder=rgba(getComputedStyle(surface).borderTopColor);
   const coveredHeight=pageHeight+player.getBoundingClientRect().height;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const coveredPixels=()=>parseFloat(getComputedStyle(player).clipPath.replace(/^inset\(/,'')) || 0;
@@ -377,8 +379,8 @@ export async function verifyLyricsPlayerCollapse() {
       checkCover();
       return Math.abs(page.getBoundingClientRect().height-coveredHeight)<1 &&
         getComputedStyle(player.querySelector('.play-controls')!).visibility==='hidden' &&
-        getComputedStyle(player).backgroundColor==='rgba(0, 0, 0, 0)' &&
-        getComputedStyle(player).borderTopColor==='rgba(0, 0, 0, 0)' && getComputedStyle(player).boxShadow==='none';
+        getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)' &&
+        getComputedStyle(surface).borderTopColor==='rgba(0, 0, 0, 0)' && getComputedStyle(surface).boxShadow==='none';
     }, 'Lyrics did not animate over the player');
     if(!reduced && !samples.some(value=>value>pageHeight+1 && value<coveredHeight-1))
       throw new Error('Lyrics player collapse skipped intermediate frames');
@@ -409,8 +411,8 @@ export async function verifyLyricsPlayerCollapse() {
     samples.push(page.getBoundingClientRect().height);
     checkCover();
     return !player.hasAttribute('data-lyrics-collapsed') && Math.abs(page.getBoundingClientRect().height-pageHeight)<1 &&
-      sameColor(rgba(getComputedStyle(player).backgroundColor),originalBackground) && sameColor(rgba(getComputedStyle(player).borderTopColor),originalBorder);
-  }, 'Lyrics player did not animate open').catch(error=>{throw new Error(`${error}: height=${page.getBoundingClientRect().height}/${pageHeight}, background=${rgba(getComputedStyle(player).backgroundColor)}/${originalBackground}, border=${rgba(getComputedStyle(player).borderTopColor)}/${originalBorder}`);});
+      sameColor(rgba(getComputedStyle(surface).backgroundColor),originalBackground) && sameColor(rgba(getComputedStyle(surface).borderTopColor),originalBorder);
+  }, 'Lyrics player did not animate open').catch(error=>{throw new Error(`${error}: height=${page.getBoundingClientRect().height}/${pageHeight}, background=${rgba(getComputedStyle(surface).backgroundColor)}/${originalBackground}, border=${rgba(getComputedStyle(surface).borderTopColor)}/${originalBorder}`);});
   if(!reduced && !samples.some(value=>value>pageHeight+1 && value<coveredHeight-1))
     throw new Error('Lyrics player expansion skipped intermediate frames');
   if (Math.abs(page.getBoundingClientRect().height - pageHeight) > 1
