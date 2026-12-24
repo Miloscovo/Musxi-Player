@@ -40,7 +40,7 @@ main.app-shell { --sidebar-width:clamp(210px,15.5vw,240px); overflow:hidden; bor
 :root:is([data-theme=dark],[data-theme=glass]) .app-wallpaper-layer::after { background:color-mix(in srgb,var(--app-surface) calc(var(--background-opacity,1)*65%),transparent) }
 .app-ambient-layer { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; border-radius:inherit; background:radial-gradient(ellipse 110% 90% at 20% 10%,color-mix(in srgb,var(--ambient-primary,#1d5ed6) 36%,#0b1020),#0a0d16 78%) }
 :root:is([data-theme=light],[data-theme=glass-light]) .app-ambient-layer { background:radial-gradient(ellipse 110% 90% at 20% 10%,color-mix(in srgb,var(--ambient-primary,#38bdf8) 18%,#f4f7fb),#f8fafc 78%) }
-.app-ambient-blob { position:absolute; border-radius:50%; pointer-events:none; filter:blur(64px); opacity:.62; will-change:transform }
+.app-ambient-blob { position:absolute; border-radius:50%; pointer-events:none; opacity:.62; will-change:transform }
 :root:is([data-theme=light],[data-theme=glass-light]) .app-ambient-blob { opacity:.28 }
 .app-ambient-blob.blob-1 { top:-28%; left:-16%; width:72vmax; height:72vmax; background:radial-gradient(circle,color-mix(in srgb,var(--ambient-primary,#2575fc) 72%,transparent) 0%,transparent 68%); animation:aurora-drift-1 26s ease-in-out infinite alternate }
 .app-ambient-blob.blob-2 { right:-20%; bottom:-26%; width:74vmax; height:74vmax; background:radial-gradient(circle,color-mix(in srgb,var(--ambient-secondary,#6344f5) 68%,transparent) 0%,transparent 68%); animation:aurora-drift-2 32s ease-in-out infinite alternate }
@@ -313,7 +313,7 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) { --floating-
   align-items:center; gap:14px; width:min(1040px,100%); height:84px; padding:10px 20px 26px;
   border:1px solid color-mix(in srgb,var(--ink) 9%,transparent); border-radius:18px;
   background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*88%),transparent);
-  backdrop-filter:blur(22px) saturate(1.45); -webkit-backdrop-filter:blur(22px) saturate(1.45);
+  backdrop-filter:blur(14px) saturate(1.3); -webkit-backdrop-filter:blur(14px) saturate(1.3);
   color:var(--ink);
   box-shadow:0 12px 36px rgba(15,23,42,.12),0 2px 8px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.72);
   transition:background-color .22s var(--ease-standard),border-color .22s var(--ease-standard),box-shadow .22s var(--ease-standard)
@@ -702,7 +702,7 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 .lyrics-cover-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 35% 45%,rgba(10,12,18,.22),rgba(10,12,18,.54) 76%),linear-gradient(180deg,rgba(8,10,16,.24) 0%,rgba(8,10,16,.30) 55%,rgba(8,10,16,.48) 100%); content:"" }
 .lyrics-aurora-background { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; background:radial-gradient(ellipse 120% 100% at 25% 30%,color-mix(in srgb,var(--aurora-primary,#1d63d8) 40%,#091224),#080d1a 82%) }
 .lyrics-aurora-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 38% 45%,rgba(8,12,22,.08),rgba(8,12,22,.38) 78%),linear-gradient(180deg,rgba(6,10,18,.14) 0%,rgba(6,10,18,.18) 55%,rgba(6,10,18,.34) 100%); content:"" }
-.lyrics-aurora-blob { position:absolute; border-radius:50%; pointer-events:none; will-change:transform; opacity:.86; filter:blur(48px) }
+.lyrics-aurora-blob { position:absolute; border-radius:50%; pointer-events:none; will-change:transform; opacity:.86 }
 .lyrics-aurora-blob.blob-1 { top:-26%; left:-18%; width:76vmax; height:76vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-primary,#2575fc) 82%,transparent) 0%,transparent 68%); animation:aurora-drift-1 22s ease-in-out infinite alternate }
 .lyrics-aurora-blob.blob-2 { right:-20%; bottom:-28%; width:80vmax; height:80vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-secondary,#6344f5) 78%,transparent) 0%,transparent 68%); animation:aurora-drift-2 28s ease-in-out infinite alternate }
 .lyrics-aurora-blob.blob-3 { top:18%; left:26%; width:64vmax; height:64vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-tertiary,#14b8a6) 68%,transparent) 0%,transparent 68%); animation:aurora-drift-3 34s ease-in-out infinite alternate }

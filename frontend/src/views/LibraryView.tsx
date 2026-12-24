@@ -526,9 +526,11 @@ export default function LibraryView(props: {
             : null;
         const isFavoriteHeart = route.kind === 'library-playlist' && activePlaylistId === 'musxi:cloud-favorites';
         const isLocalIntegrated = route.kind === 'library-playlist' && activePlaylistId === 'musxi:local';
-        const heroTitle = route.kind === 'discovery-detail'
-          ? (discoveryDetail?.name || playlistTitle || '推荐歌单')
-          : (playlistMeta?.name || playlistTitle || (isFavoriteHeart ? '云端收藏整合' : isLocalIntegrated ? '本地歌曲整合' : '歌单'));
+        const heroTitle = isLocalIntegrated
+          ? '本地歌曲整合'
+          : route.kind === 'discovery-detail'
+            ? (discoveryDetail?.name || playlistTitle || '推荐歌单')
+            : (playlistMeta?.name || playlistTitle || (isFavoriteHeart ? '云端收藏整合' : '歌单'));
         const heroCover = playlistMeta?.cover || '';
         const heroEyebrow = route.kind === 'discovery-detail'
           ? '推荐歌单'

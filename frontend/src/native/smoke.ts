@@ -354,7 +354,9 @@ export async function verifyPlaylistLoading(library: ReturnType<typeof useLibrar
 export async function verifyLyricsPlayerCollapse() {
   const page = document.querySelector<HTMLElement>('.lyrics-page')!;
   const player = document.querySelector<HTMLElement>('.player')!;
+  const shell = document.querySelector<HTMLElement>('.app-shell');
   const surface = player.querySelector<HTMLElement>('.player-surface') ?? player;
+  if (shell) await Promise.allSettled(shell.getAnimations().map(animation=>animation.finished));
   await Promise.allSettled(player.getAnimations().map(animation=>animation.finished));
   await Promise.allSettled(surface.getAnimations().map(animation=>animation.finished));
   const height = window.innerHeight, pageHeight = page.getBoundingClientRect().height;
@@ -1576,7 +1578,14 @@ export async function verifyWebPage() {
   if ((await native.window.getState()).enabled) {
     if (player.hasAttribute('data-lyrics-collapsed')) {
       document.querySelector<HTMLButtonElement>('.lyrics-player-expand')?.click();
-      await waitFor(() => !player.hasAttribute('data-lyrics-collapsed'), 'Lyrics player did not expand before collapse verification');
+      await waitFor(() => !player.hasAttribute('data-lyrics-collapsed') &&
+        Math.abs(lyricsPage.getBoundingClientRect().bottom - (window.innerHeight - player.getBoundingClientRect().height)) <= 1,
+        'Lyrics player did not expand before collapse verification');
+      await Promise.allSettled([
+        ...(document.querySelector('.app-shell')?.getAnimations() ?? []),
+        ...player.getAnimations(),
+        ...(player.querySelector('.player-surface')?.getAnimations() ?? []),
+      ].map(animation => animation.finished));
       const controlsAfter = controls.getBoundingClientRect();
       if (!playerTrack.hasAttribute('inert') || getComputedStyle(playerTrack).visibility !== 'hidden' ||
         Math.abs(controlsBefore.x - controlsAfter.x) > 1 || Math.abs(controlsBefore.y - controlsAfter.y) > 1)
