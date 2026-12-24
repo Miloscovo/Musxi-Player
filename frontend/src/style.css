@@ -917,7 +917,8 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) > .player {
   padding:0 16px 14px; background:transparent; border:0; box-shadow:none; pointer-events:none
 }
 main.app-shell[data-player-layout="floating"]:not(.compact-player) .sidebar { padding-bottom:112px }
-main.app-shell[data-player-layout="floating"]:not(.compact-player) :is(.song-scroll,.page-scroll) { padding-bottom:118px }
+main.app-shell[data-player-layout="floating"]:not(.compact-player) :is(.song-scroll,.page-scroll) { padding-bottom:118px; scroll-padding-bottom:118px }
+main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.update-notice) .page-scroll { padding-bottom:172px; scroll-padding-bottom:172px }
 main.app-shell[data-player-layout="floating"]:not(.compact-player) .queue-panel.queue-drawer { padding-bottom:116px }
 main.app-shell[data-player-layout="topbar"]:not(.compact-player) > .player {
   position:relative; order:-1; flex:none; margin-top:0; height:52px; min-height:52px; padding:0;
