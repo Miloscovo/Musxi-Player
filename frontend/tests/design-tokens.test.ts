@@ -117,8 +117,11 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   const lyricsViewTsx = readFileSync(path.join(srcDir, 'views/LyricsView.tsx'), 'utf8');
   assert.doesNotMatch(appTsx, /clipLyricsPlayer|onPlayerCover|\.style\.clipPath/);
   assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
-  assert.match(styleCss, /\.player\[data-lyrics-mode\]\[data-lyrics-collapsed\]\s*\{[^}]*clip-path:\s*inset\(var\(--player-dock-height/);
-  assert.match(styleCss, /\.lyrics-page\[data-player-collapsed="true"\]\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-bottom-offset/);
+  assert.match(appTsx, /style=\{playerCollapsed \? \{ '--lyrics-cover-height': .*playerHeight.* : undefined\}/);
+  assert.match(styleCss, /@property --lyrics-cover-height\s*\{[^}]*inherits:\s*true/);
+  assert.match(styleCss, /transition:\s*--lyrics-cover-height\s/);
+  assert.match(styleCss, /\.player\[data-lyrics-mode\]\s*\{[^}]*clip-path:\s*inset\(var\(--lyrics-cover-height\)/);
+  assert.match(styleCss, /\.lyrics-page\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-cover-height\)/);
 
   for (const deadSelector of [
     /\.brand\b/,

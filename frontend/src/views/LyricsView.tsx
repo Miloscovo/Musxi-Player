@@ -237,12 +237,10 @@ export default function LyricsView({
       data-alignment={display.alignment}
       data-player-style={playerStyle}
       data-lyrics-layout={effectiveLayout}
-      data-player-collapsed={bottomOffset > 0 ? 'true' : undefined}
       data-cover-background={backgroundImage ? 'true' : undefined}
       data-aurora-background={auroraActive ? 'true' : undefined}
       style={{
         '--lyrics-font-size': `${display.fontSize}px`,
-        '--lyrics-bottom-offset': `${bottomOffset}px`,
         ...(display.colorMode === 'cover' && now?.cover && coverColor.url === now.cover && coverColor.color
           ? { '--vinyl-color': coverColor.color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}),
         ...(activeAurora

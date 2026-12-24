@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { SettingsCard } from './ui/settings-card';
@@ -24,8 +24,9 @@ export default function ShortcutSettings({ shortcuts: keys, overlayEnabled = fal
   };
   useEffect(() => () => { void cancel.current(); }, []);
   // Focus updates can refresh settings between keydown and keyup.
-  useEffect(() => { pending.current = null; }, [keys.recording, keys.ready]);
-  useEffect(() => {
+  useLayoutEffect(() => { pending.current = null; }, [keys.recording, keys.ready]);
+  // Receive the first keystroke as soon as the recording prompt is visible.
+  useLayoutEffect(() => {
     if (!keys.recording) return;
     const isCancelButtonActivation = (event: KeyboardEvent) => {
       const button = cancelButtonRef.current;

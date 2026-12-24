@@ -177,9 +177,11 @@ export default function App() {
   }, [wantsPlay]);
   const handleLyricsPrev = useCallback(() => { void library.skip(-1); }, [library]);
   const handleLyricsNext = useCallback(() => { void library.skip(1); }, [library]);
-  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout} onContextMenu={event => {
-    if ((event.target as Element).closest('button')) event.preventDefault();
-  }}>
+  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout}
+    style={playerCollapsed ? { '--lyrics-cover-height': `${playerHeight}px` } as CSSProperties : undefined}
+    onContextMenu={event => {
+      if ((event.target as Element).closest('button')) event.preventDefault();
+    }}>
     <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
     <WindowTitleBar shell={shell} compact={compact} />
     <AppShellProvider value={shellCtx}>
@@ -202,7 +204,7 @@ export default function App() {
     <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
-      playerLayout={effectivePlayerLayout} playerHeight={playerHeight} queueOpen={queueOpen && !compact} onToggleQueue={handleToggleQueue}
+      playerLayout={effectivePlayerLayout} queueOpen={queueOpen && !compact} onToggleQueue={handleToggleQueue}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
       onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
