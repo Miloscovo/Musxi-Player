@@ -9,8 +9,17 @@ import {
 import {
   computeTrackListLayout,
   createDebouncedScheduler,
+  remapTrackScrollTop,
   resolveTrackListWidth,
 } from '../src/viewmodels/trackListVm.ts';
+
+test('drawer resize preserves the visible song and partial row across both height changes', () => {
+  assert.equal(remapTrackScrollTop(12200, 0, 61, 70), 14000);
+  assert.equal(remapTrackScrollTop(14000, 0, 70, 61), 12200);
+  assert.equal(remapTrackScrollTop(12224, 7, 61, 70), 14024);
+  assert.equal(remapTrackScrollTop(14069, 0, 70, 61), 12260);
+  assert.equal(remapTrackScrollTop(4, 7, 70, 61), 4);
+});
 
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));

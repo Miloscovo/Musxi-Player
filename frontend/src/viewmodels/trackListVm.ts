@@ -5,7 +5,6 @@ import type { useLibrary } from '../composables/useLibrary.ts';
 import type { Track } from '../native/library.ts';
 import { hasMoreTracks } from '../stores/pagination.ts';
 import {
-  TRACK_ROW_HEIGHT,
   trackRowHeightForLayout,
   trackRowHeightForWidth,
 } from '../styles/breakpoints.ts';
@@ -104,6 +103,14 @@ export function resolveTrackListWidth(
     return containerWidth;
   }
   return viewportWidth;
+}
+
+// A width change keeps row order intact. Preserve the top row and its clipped pixels.
+export function remapTrackScrollTop(top: number, margin: number, from: number, to: number): number {
+  if (top <= margin) return top;
+  const row = Math.floor((top - margin) / from);
+  const clipped = (top - margin) % from;
+  return margin + row * to + Math.min(clipped, to - 1);
 }
 
 export function computeTrackListLayout(
@@ -236,18 +243,32 @@ export function useTrackListVm({
     measureListOffset();
   }, [measureListOffset, tracksVisible, rows.length, showTracks, view, requestedPlaylist, layoutKey]);
 
+  // Apply after React commits the new virtual height so the old scroll range cannot clamp it.
+  const pendingScroll = useRef<{ element: HTMLDivElement; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingScroll.current;
+    pendingScroll.current = null;
+    if (pending && pending.element === songScroll.current) pending.element.scrollTop = pending.top;
+  });
+
   useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
     containerWidthRef.current = element.clientWidth;
-    let compactRows = getRowHeight() === TRACK_ROW_HEIGHT.compact;
+    let rowHeight = getRowHeight();
     const observer = new ResizeObserver(entries => {
       const nextContainerWidth = entries[0]?.contentRect.width || element.clientWidth;
       containerWidthRef.current = nextContainerWidth;
-      const nextCompactRows = getRowHeight() === TRACK_ROW_HEIGHT.compact;
-      // Width-only changes do not change row height; retain measured scroll positions.
-      if (compactRows !== nextCompactRows) {
-        compactRows = nextCompactRows;
+      const nextHeight = getRowHeight();
+      if (rowHeight !== nextHeight) {
+        const scroll = songScroll.current;
+        if (scroll) {
+          pendingScroll.current = {
+            element: scroll,
+            top: remapTrackScrollTop(scroll.scrollTop, virtualSongs.options.scrollMargin, rowHeight, nextHeight),
+          };
+        }
+        rowHeight = nextHeight;
         virtualSongs.measure();
       }
       measureListOffset();

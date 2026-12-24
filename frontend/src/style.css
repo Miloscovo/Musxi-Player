@@ -25,7 +25,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .library-content>header,.sidebar{-webkit-app-region:drag;user-select:none}.sidebar button,.library-content>header button{-webkit-app-region:no-drag}
 /* Let outside clicks reach Radix dismissal instead of starting a native window drag. */
 body:has([data-slot="popover-content"]:not([data-queue-drawer]),[data-slot="context-menu-content"],[data-slot="select-content"]) :is(.window-bar,.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag }
-@media (max-width:960px) { body:has([data-queue-drawer]) :is(.window-bar,.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag } }
+.app-body[data-queue-overlay]:has([data-queue-drawer]) :is(.library-content>header,.sidebar,.lyrics-page) { -webkit-app-region:no-drag }
 body:has([role=dialog]) .lyrics-page { -webkit-app-region:no-drag }
 
 .icon{width:22px;height:22px;vertical-align:middle;flex-shrink:0}
@@ -454,11 +454,9 @@ html,body,#app,main.app-shell { background:transparent!important }
 main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-top:12px }
 .queue-close svg { width:15px; height:15px }
 :root:is([data-theme=glass],[data-theme=glass-light]) :is(.update-notice,.message-alert) { background:color-mix(in srgb,var(--app-surface) 92%,transparent); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px) }
-@media (max-width:960px) {
-  .queue-drawer-backdrop { display:block; position:absolute; inset:0; z-index:calc(var(--z-shell) - 2); background:rgba(0,0,0,.24) }
-  .queue-panel.queue-drawer { position:absolute; top:0; right:0; bottom:0; z-index:calc(var(--z-shell) - 1); width:min(320px,calc(100vw - 24px)); max-width:none; border-left:1px solid var(--line); background:var(--surface-modal); box-shadow:var(--shadow-lg) }
-  :root:is([data-theme=glass],[data-theme=glass-light]) .queue-panel.queue-drawer { background:color-mix(in srgb,var(--surface-modal) 92%,transparent); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px) }
-}
+.app-body[data-queue-overlay] .queue-drawer-backdrop { display:block; position:absolute; inset:0; z-index:calc(var(--z-shell) - 2); background:rgba(0,0,0,.24) }
+.app-body[data-queue-overlay] .queue-panel.queue-drawer { position:absolute; top:0; right:0; bottom:0; z-index:calc(var(--z-shell) - 1); width:min(320px,calc(100vw - 24px)); max-width:none; border-left:1px solid var(--line); background:var(--surface-modal); box-shadow:var(--shadow-lg) }
+:root:is([data-theme=glass],[data-theme=glass-light]) .app-body[data-queue-overlay] .queue-panel.queue-drawer { background:color-mix(in srgb,var(--surface-modal) 92%,transparent); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px) }
 .queue-pages { display:flex; align-items:center; justify-content:space-between; gap:4px; padding-top:8px; border-top:1px solid var(--line); font-size:13px }
 .queue-pages input { width:64px; color:inherit; background:transparent; border:1px solid var(--line); border-radius:4px; text-align:center }
 .queue-pages button { padding:4px; border-radius:4px }

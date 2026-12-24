@@ -1566,6 +1566,16 @@ export async function verifyWebPage() {
     throw new Error('Lyrics dragging blocks a modal dialog');
   dialogOverlay.remove();
   if ((await native.window.getState()).enabled) await verifyLyricsPlayerCollapse();
+  document.querySelector<HTMLButtonElement>('.queue-control')!.click();
+  await waitFor(() => {
+    const close = document.querySelector<HTMLButtonElement>('.queue-drawer .queue-close');
+    if (!close || !lyricsPage.inert) return false;
+    const rect = close.getBoundingClientRect();
+    return close.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  }, 'Lyrics blocked the queue drawer');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
+  await waitFor(() => !document.querySelector('.queue-drawer') && !lyricsPage.inert && lyricsPage.isConnected,
+    'Dismissing the queue did not restore lyrics');
   const handledEscape=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
   handledEscape.preventDefault();lyricsClose.dispatchEvent(handledEscape);
   if(!document.querySelector('.lyrics-page'))throw new Error('Handled Escape closed the lyrics page');

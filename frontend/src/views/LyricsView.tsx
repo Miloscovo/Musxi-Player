@@ -26,6 +26,7 @@ import { usePlayerPosition } from '../stores/playerStore';
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
 
 export default function LyricsView({
+  blocked = false,
   trackId,
   now,
   fallbackCover,
@@ -43,6 +44,7 @@ export default function LyricsView({
   bottomOffset,
   onExpandPlayer,
 }: {
+  blocked?: boolean;
   trackId: string;
   now?: LibraryState['now'];
   positionMs?: number;
@@ -199,7 +201,6 @@ export default function LyricsView({
   useLayoutEffect(() => {
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
-
   const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
   const inlineSeekInput = useRef<HTMLInputElement>(null);
   const onSeekRef = useRef(onSeek);
@@ -228,7 +229,7 @@ export default function LyricsView({
       ref={sectionRef}
       className="lyrics-page"
       aria-label="歌词"
-      inert={!present}
+      inert={!present || blocked}
       initial={reduced ? false : { opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: reduced ? 0 : 24 }}
