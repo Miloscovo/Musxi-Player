@@ -260,7 +260,7 @@ export default function LyricsView({
     >
       {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt="" /></div>}
       {auroraActive && (
-        <div className="lyrics-aurora-background" aria-hidden="true">
+        <div className="lyrics-aurora-background" data-playing={playing ? 'true' : 'false'} aria-hidden="true">
           <span className="lyrics-aurora-blob blob-1" />
           <span className="lyrics-aurora-blob blob-2" />
           <span className="lyrics-aurora-blob blob-3" />

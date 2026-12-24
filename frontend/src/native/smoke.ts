@@ -427,7 +427,11 @@ export async function verifyLyricsPlayerCollapse() {
   document.elementFromPoint(target.left+target.width/2,target.top+target.height/2)!
     .dispatchEvent(new MouseEvent('click',{bubbles:true,button:0}));
   await waitFor(()=>!player.hasAttribute('data-lyrics-collapsed') && Math.abs(page.getBoundingClientRect().height-pageHeight)<1, 'Expand icon did not respond to a click');
-  await Promise.allSettled(player.getAnimations().map(animation=>animation.finished));
+  await Promise.allSettled([
+    ...(shell?.getAnimations() ?? []),
+    ...player.getAnimations(),
+    ...surface.getAnimations(),
+  ].map(animation => animation.finished));
   await collapse();
 }
 
