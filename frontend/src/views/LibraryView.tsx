@@ -131,6 +131,7 @@ export default function LibraryView(props: {
   const {
     rows,
     playlistFilter,
+    flushPlaylistFilter,
     waitingForPlaylist,
     songScroll,
     songList,
@@ -138,6 +139,7 @@ export default function LibraryView(props: {
     listOffset,
     skeletonPageRows,
     scrollbarVisible,
+    scrollPlaylist,
     checkLoadMore,
     resetScroll,
   } = useTrackListVm({
@@ -206,6 +208,9 @@ export default function LibraryView(props: {
     : skeletonPageRows;
   const starting = !!state && !state.connected && !state.accounts?.length &&
     (state.status === '登录后，把收藏带到这里。' || state.status === '正在连接本机接口…');
+  const accountError = (!state && error) || state?.accounts?.some(item => item.error);
+  const readingAccounts = !state || state.status === '正在连接本机接口…' || state.accounts?.some(item => item.verifying);
+  const accountStatus = accountError ? '账号状态异常，点击查看' : readingAccounts ? '正在读取账号…' : undefined;
   const playlistsLoading = !error && (!state || (!state.playlists.length && (state.playlistsRefreshing ?? (busy || starting))));
   const skeletonCount = playlistsLoading
     ? (visiblePlaylists.length ? visiblePlaylists.length + Number(librarySection === 'created') : readPlaylistLoadingCount(localStorage, starting ? null : state, librarySection))
@@ -419,6 +424,10 @@ export default function LibraryView(props: {
     resetScroll();
     setPlaylistQuery('');
   };
+  const handlePlaylistSearchSubmit = () => {
+    resetScroll();
+    flushPlaylistFilter();
+  };
 
   const renderWorkspace = (): ReactNode => {
     switch (route.kind) {
@@ -565,7 +574,7 @@ export default function LibraryView(props: {
                 rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
                 searchValue={playlistQuery}
                 onSearchChange={handlePlaylistSearchChange}
-                onSearchSubmit={() => void searchSongs()}
+                onSearchSubmit={handlePlaylistSearchSubmit}
                 onSearchClear={handlePlaylistSearchClear}
                 searchDisabled={busy || !playlistQuery.trim()}
               />
@@ -592,6 +601,7 @@ export default function LibraryView(props: {
           <LibrarySidebar
             groups={sidebarGroups}
             state={state}
+            accountStatus={accountStatus}
             liquidGlass={liquidGlass}
             onOpenAccountManager={() => {
               setAccountPlatform(null);
@@ -602,6 +612,7 @@ export default function LibraryView(props: {
           />
           <div
             ref={content}
+            data-scroll-playlist={scrollPlaylist || undefined}
             className={`library-content${fixedPageHeader ? ' fixed-page-header' : ''}${scrollbarVisible ? ' scrollbar-visible' : ''}`}
             onScroll={checkLoadMore}
           >
@@ -627,7 +638,10 @@ export default function LibraryView(props: {
                   setPlaylistQuery(value);
                 }
               }}
-              onSearchSubmit={() => void searchSongs()}
+              onSearchSubmit={() => {
+                if (isDiscoverySearchMode) void searchSongs();
+                else handlePlaylistSearchSubmit();
+              }}
               onSearchClear={() => {
                 if (isDiscoverySearchMode) clearDiscoverySearch();
                 else {

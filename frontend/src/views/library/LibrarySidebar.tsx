@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { ExtensionIcon } from '../../components/ExtensionIcon';
 import LiquidGlassSurface from '../../components/LiquidGlassSurface';
 import { Button } from '../../components/ui/button';
@@ -19,6 +19,7 @@ import {
 export interface LibrarySidebarProps {
   groups: SidebarGroupSection[];
   state: LibraryState | null;
+  accountStatus?: string;
   liquidGlass?: boolean;
   onOpenAccountManager: () => void;
   onSelectPrimary: (id: SidebarPrimaryId) => void;
@@ -132,6 +133,7 @@ export default function LibrarySidebar({
   state,
   liquidGlass,
   onOpenAccountManager,
+  accountStatus,
   onSelectPrimary,
   onSelectChild,
 }: LibrarySidebarProps) {
@@ -145,6 +147,7 @@ export default function LibrarySidebar({
     writeSidebarSublistOpen(getLocalStorage(), next);
   };
 
+  const accountDescriptionId = useId();
   const accountStates = SIDEBAR_PLATFORMS.map(platform => {
     const entry = state?.accounts?.find(a => a.platform === platform);
     const connected = entry?.connected ?? (platform === 'kugou' && !!state?.connected);
@@ -157,9 +160,9 @@ export default function LibrarySidebar({
   const primaryAccount = connectedAccounts[0] ?? null;
   const pillAvatar = primaryAccount?.avatar || '';
   const pillTitle = primaryAccount?.user || (connectedAccounts.length ? '已登录账号' : '登录音乐平台');
-  const pillSubtitle = connectedAccounts.length
+  const pillSubtitle = accountStatus || (connectedAccounts.length
     ? `${connectedAccounts.length} 个平台已连接`
-    : '网易云 · QQ · 酷狗';
+    : '网易云 · QQ · 酷狗');
 
   return (
     <>
@@ -251,6 +254,7 @@ export default function LibrarySidebar({
               variant="unstyled"
               className="sidebar-account-pill"
               aria-label="账号管理"
+              aria-describedby={accountDescriptionId}
               title="管理音乐平台账号"
               onClick={onOpenAccountManager}
             >
@@ -264,7 +268,7 @@ export default function LibrarySidebar({
                   </svg>
                 )}
               </span>
-              <span className="sidebar-account-meta">
+              <span className="sidebar-account-meta" id={accountDescriptionId}>
                 <strong>{pillTitle}</strong>
                 <small>{pillSubtitle}</small>
               </span>

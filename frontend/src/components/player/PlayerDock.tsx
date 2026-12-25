@@ -75,8 +75,7 @@ export default function PlayerDock({
 }: PlayerDockProps) {
   const popoverSide = playerLayout === 'topbar' ? 'bottom' : 'top';
   return <section ref={playerElement} className="player" data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
-    // Menus and lyrics need the full viewport rather than a clipped player strip.
-    if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle,.queue-control')) void onSetCompact(false);
+    if (compact && (event.target as Element).closest('[aria-haspopup],.queue-control')) void onSetCompact(false);
   }}>
     {shellEnabled && <Button variant="unstyled" ref={playerRail} className="player-rail" hidden={playerCollapsed} data-state={compact ? 'collapsed' : 'expanded'} disabled={compactBusy || playerCollapsed}
       aria-label={railLabel} aria-expanded={!compact && !playerCollapsed}

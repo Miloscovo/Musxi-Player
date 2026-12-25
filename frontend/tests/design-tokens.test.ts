@@ -117,7 +117,10 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   const lyricsViewTsx = readFileSync(path.join(srcDir, 'views/LyricsView.tsx'), 'utf8');
   assert.doesNotMatch(appTsx, /clipLyricsPlayer|onPlayerCover|\.style\.clipPath/);
   assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
-  assert.match(appTsx, /style=\{playerCollapsed \? \{ '--lyrics-cover-height': .*playerHeight.* : undefined\}/);
+  assert.match(appTsx, /'--lyrics-cover-height': playerCollapsed \? .*playerHeight.* : undefined/);
+  assert.match(appTsx, /'--preview-space': .*previewSpace/);
+  assert.match(appTsx, /'--notice-height': .*noticeHeight/);
+  assert.doesNotMatch(appTsx, /style\.setProperty\('--(?:preview-space|notice-height)'/);
   assert.match(styleCss, /@property --lyrics-cover-height\s*\{[^}]*inherits:\s*true/);
   assert.match(styleCss, /transition:\s*--lyrics-cover-height\s/);
   assert.match(styleCss, /\.player\[data-lyrics-mode\]\s*\{[^}]*clip-path:\s*inset\(var\(--lyrics-cover-height\)/);

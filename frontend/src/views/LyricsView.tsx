@@ -32,6 +32,7 @@ export default function LyricsView({
   fallbackCover,
   positionMs,
   playing,
+  wantsPlay = playing,
   canSeek,
   durationMs = 0,
   canControl = false,
@@ -49,6 +50,7 @@ export default function LyricsView({
   now?: LibraryState['now'];
   positionMs?: number;
   playing: boolean;
+  wantsPlay?: boolean;
   canSeek: boolean;
   durationMs?: number;
   canControl?: boolean;
@@ -61,8 +63,6 @@ export default function LyricsView({
   onEntered: () => void;
   bottomOffset: number;
   onExpandPlayer: () => void;
-  /** Retained optional for dynamicWallpaperSmoke.ts signature compatibility. */
-  onPlayerCover?: (covered: number) => void;
 }) {
   const present = useIsPresent();
   const storePositionMs = usePlayerPosition(positionMs === undefined);
@@ -190,15 +190,31 @@ export default function LyricsView({
   useLayoutEffect(() => {
     const container = list.current;
     const row = container?.children[Math.max(0, active)] as HTMLElement | undefined;
-    // Leave the view alone for a few seconds after the user scrolls it.
-    if (!container || !row || Date.now() - userScroll.current < 3000) return;
-    const top = row.offsetTop - container.clientHeight / 2 + row.clientHeight / 2;
-    if (reduced) container.scrollTop = top;
-    else scrollAnimation.current = animate(container.scrollTop, top, {
-      ...lyricScrollTransition, onUpdate: value => { container.scrollTop = value; },
+    if (!container || !row) return;
+    const recentlyScrolled = () => Date.now() - userScroll.current < 3000;
+    const centeredTop = () => row.offsetTop + (row.clientHeight - container.clientHeight) / 2;
+    const start = container.scrollTop;
+    let target = centeredTop();
+    if (!recentlyScrolled()) {
+      if (reduced) container.scrollTop = target;
+      else scrollAnimation.current = animate(0, 1, {
+        ...lyricScrollTransition,
+        onUpdate: progress => { container.scrollTop = start + (target - start) * progress; },
+        onComplete: () => { scrollAnimation.current = null; },
+      });
+    }
+    // Track the animated font and dock sizes without restarting the scroll on each frame.
+    const resize = new ResizeObserver(() => {
+      if (recentlyScrolled()) return;
+      target = centeredTop();
+      if (!scrollAnimation.current) container.scrollTop = target;
     });
-    return () => { scrollAnimation.current?.stop(); scrollAnimation.current = null; };
-    // Showing or hiding translations or switching layout changes row heights; re-centre the current line.
+    resize.observe(container, { box: 'border-box' });
+    resize.observe(row, { box: 'border-box' });
+    return () => {
+      resize.disconnect();
+      scrollAnimation.current?.stop(); scrollAnimation.current = null;
+    };
   }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced]);
   const markScrolled = () => { userScroll.current = Date.now(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
   const message = !trackId ? '尚未播放歌曲' : loading ? '正在加载歌词…' : failed ? '歌词加载失败，请检查网络后重试' :
@@ -213,7 +229,7 @@ export default function LyricsView({
   const showInlineSeek = bottomOffset > 0 && effectiveLayout === 'split' && !!onTogglePlay && durationMs > 0;
   useLayoutEffect(() => {
     setInlineSeekDraft(null);
-  }, [trackId, canSeek, bottomOffset]);
+  }, [trackId, canSeek, showInlineSeek]);
   useEffect(() => {
     const input = inlineSeekInput.current;
     if (!input || !showInlineSeek) return;
@@ -358,6 +374,8 @@ export default function LyricsView({
                   aria-label="歌曲进度"
                   style={{ '--progress': `${progressPercent}%` } as CSSProperties}
                   onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
+                  onPointerCancel={() => setInlineSeekDraft(null)}
+                  onBlur={() => setInlineSeekDraft(null)}
                   onChange={() => {}}
                 />
                 <span aria-label="总时长">{inlineTimes.total}</span>
@@ -367,8 +385,8 @@ export default function LyricsView({
               <Button variant="unstyled" className="lyrics-inline-icon" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13" /><path d="M18.5 5.5v13L8 12z" /></svg>
               </Button>
-              <Button variant="unstyled" className="lyrics-inline-play" aria-label={playing ? '暂停' : '播放'} disabled={!canControl} onClick={onTogglePlay}>
-                {playing ? (
+              <Button variant="unstyled" className="lyrics-inline-play" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!canControl} onClick={onTogglePlay}>
+                {wantsPlay ? (
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2" /><rect x="13.5" y="5" width="3.5" height="14" rx="1.2" /></svg>
                 ) : (
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 5.5v13L19.6 12z" /></svg>

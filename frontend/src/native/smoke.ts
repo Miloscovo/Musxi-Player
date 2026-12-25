@@ -1,4 +1,5 @@
 import { native } from './client';
+import type { LibraryState } from './library';
 import type { CefTransport } from './transport';
 import { request } from './transport';
 import type { PlayerEvent } from './events';
@@ -15,6 +16,9 @@ import { AccountDialog } from '../components/AccountDialog';
 import type { useLibrary } from '../composables/useLibrary';
 import { verifyDesktopWindow } from './desktopSmoke';
 import { observeLyricDragRegions } from '../composables/lyrics';
+import { LYRICS_CENTERED_FALLBACK_BREAKPOINT } from '../composables/lyricsLayout';
+import { ambientBackgroundKey } from '../composables/ambientBackground';
+import { playerLayoutKey } from '../composables/playerLayout';
 import { verifyUpdatesUI } from './updatesSmoke';
 import { verifyWallpaperUI } from './wallpaperSmoke';
 import { verifyDynamicWallpaperUI } from './dynamicWallpaperSmoke';
@@ -34,6 +38,45 @@ async function waitFor(check: () => boolean, message = 'Event/UI update timed ou
   while (!check()) {
     if (Date.now() > end) throw new Error(message);
     await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+function canHitCenter(control: HTMLElement) {
+  if (control.closest('[inert]') || !control.getClientRects().length) return false;
+  const bounds = control.getBoundingClientRect();
+  return control.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+}
+
+async function verifyTopbar(shell: HTMLElement) {
+  const original = shell.dataset.playerLayout;
+  const enableAmbient = !shell.matches('.has-ambient-aurora,.has-wallpaper,.has-dynamic-wallpaper');
+  const player = shell.querySelector<HTMLElement>('.player')!;
+  const menu = document.createElement('div');
+  menu.dataset.slot = 'popover-content';
+  try {
+    window.dispatchEvent(new CustomEvent(playerLayoutKey, { detail: 'topbar' }));
+    if (enableAmbient) {
+      window.dispatchEvent(new CustomEvent(ambientBackgroundKey, { detail: true }));
+      await waitFor(() => shell.classList.contains('has-ambient-aurora'));
+    }
+    await waitFor(() => shell.dataset.playerLayout === 'topbar');
+    const buttons = Array.from(shell.querySelectorAll<HTMLButtonElement>('.window-buttons button'));
+    if (buttons.length !== 3 || !buttons.every(canHitCenter)) throw new Error('Topbar blocks window controls');
+    if (!player.querySelector('.liquid-glass-surface') && getComputedStyle(player).backdropFilter === 'none')
+      throw new Error('Topbar background lost its blur in the production build');
+    if (getComputedStyle(player.querySelector('.player-surface')!).backdropFilter !== 'none')
+      throw new Error('Topbar player surface added a second blur');
+    document.body.append(menu);
+    if (getComputedStyle(player).getPropertyValue('-webkit-app-region').trim() !== 'no-drag')
+      throw new Error('Topbar dragging blocks menu dismissal');
+    menu.remove();
+    if (getComputedStyle(player).getPropertyValue('-webkit-app-region').trim() !== 'drag')
+      throw new Error('Topbar dragging did not recover');
+  } finally {
+    menu.remove();
+    if (enableAmbient) window.dispatchEvent(new CustomEvent(ambientBackgroundKey, { detail: false }));
+    window.dispatchEvent(new CustomEvent(playerLayoutKey, { detail: original }));
+    await waitFor(() => shell.dataset.playerLayout === original);
   }
 }
 
@@ -447,15 +490,19 @@ export async function verifyCompactWindowAnimation() {
       let finished=false;
       const command=native.window.setCompact(compact,compactHeight).finally(()=>{finished=true;});
       while(!finished) {
-        samples.push((await request(window as CefTransport,'test.windowSize',{}) as {height:number}).height);
-        await new Promise(resolve=>setTimeout(resolve,16));
+        // Include the bridge round trip in the sampling interval.
+        const [size] = await Promise.all([
+          request(window as CefTransport, 'test.windowSize', {}),
+          new Promise(resolve => setTimeout(resolve, 16)),
+        ]);
+        samples.push((size as { height: number }).height);
       }
       const state=await command;
       await waitFor(()=>compact ? window.innerHeight===compactHeight : window.innerHeight===height, 'Animated window did not reach its final height');
       if(state.compact!==compact)throw new Error('Animated compact reply has the wrong state');
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches &&
         new Set(samples.filter(value=>value>compactHeight && value<height)).size<2)
-        throw new Error('Window transition did not render intermediate heights');
+        throw new Error(`Window transition did not render intermediate heights (compact=${compact}, samples=${samples.join(',')})`);
       if(layouts.some(value=>value>compactHeight && value<height))
         throw new Error('Window animation repeatedly relaid out the CEF viewport');
     } finally { window.removeEventListener('resize',resized); }
@@ -612,7 +659,14 @@ export async function verifyWebPage() {
   await waitFor(() => sections[1].getAttribute('aria-pressed') === 'true');
   sections[0].click();
   await waitFor(() => sections[0].getAttribute('aria-pressed') === 'true');
-  // Isolated UI fixture: exercise the actual virtual row/menu without account writes.
+  const prefix = 'musxi-reload:';
+  // The synthetic library uses a separate React root with no state across reloads.
+  // Exercise it once, and verify the live shell and paint on both sides of the reload.
+  if (!window.name.startsWith(prefix)) await verifyLibraryFixtures(library);
+  await verifyShellAndReload(prefix);
+}
+
+async function verifyLibraryFixtures(library: LibraryState) {
   const fixture = document.createElement('div');
   fixture.style.cssText = 'position:fixed;inset:40px;display:flex;z-index:60;background:var(--surface)';
   document.body.append(fixture);
@@ -773,12 +827,13 @@ export async function verifyWebPage() {
     const playlistPlay = fixture.querySelector<HTMLButtonElement>('[aria-label="播放歌单"]')!;
     const previousTheme = document.documentElement.getAttribute('data-theme');
     const buttonBackground=document.createElement('span');buttonBackground.style.background='var(--accent-fill)';fixture.append(buttonBackground);
+    buttonBackground.style.color='var(--tw-primary-contrast)';
     try {
       for (const theme of ['dark', 'glass']) {
         document.documentElement.setAttribute('data-theme', theme);
         await new Promise(resolve=>setTimeout(resolve,250));
         const style = getComputedStyle(playlistPlay);
-        if (style.backgroundColor !== getComputedStyle(buttonBackground).backgroundColor || style.color === style.backgroundColor || style.color === 'rgba(0, 0, 0, 0)')
+        if (style.backgroundColor !== getComputedStyle(buttonBackground).backgroundColor || style.color !== getComputedStyle(buttonBackground).color || style.color === style.backgroundColor)
           throw new Error(`Playlist play button colors changed in ${theme}`);
       }
     } finally {
@@ -1009,7 +1064,7 @@ export async function verifyWebPage() {
     root.render(createElement(SmokeLibraryView,{library:fixtureLibrary,theme:'light'}));
     await waitFor(()=>!!fixture.querySelector('.sidebar'));
     Array.from(fixture.querySelectorAll<HTMLButtonElement>('.sidebar button')).find(button=>button.textContent?.includes('最近播放'))!.click();
-    await waitFor(()=>fixture.querySelectorAll('.song-platform-tag').length===3);
+    await waitFor(()=>fixture.querySelectorAll('.song-platform-tag').length===3, 'Recent song did not expose all three platform tags');
     if(JSON.stringify(Array.from(fixture.querySelectorAll('.song-platform-tag')).map(tag=>tag.textContent))!==JSON.stringify(['网易云','酷狗','QQ']))throw new Error('Recent history did not display all supported platforms');
     const avatar='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT9sAAAAASUVORK5CYII=';
     for(const platform of ['netease','qq','kugou'] as const) {
@@ -1057,6 +1112,9 @@ export async function verifyWebPage() {
     if(alerts.bottom>=notice.top || notice.bottom>playerBounds.top-76+1)
       throw new Error('Wallpaper preview overlaps update or transient notices');
   } finally { root.unmount(); fixture.remove(); }
+}
+
+async function verifyShellAndReload(prefix: string) {
   const settingsTab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.settings-sections button'))
     .find(button => button.textContent?.trim() === label);
   document.querySelector<HTMLButtonElement>('button[aria-label="扩展"]')!.click();
@@ -1130,9 +1188,16 @@ export async function verifyWebPage() {
   await checkFixedPageHeader(document);
   const originalVolume = (await native.player.getState()).volumePercent;
   const shortcutBinding = (id: string) => document.querySelector<HTMLButtonElement>(`[aria-labelledby="shortcut-${id} shortcut-value-${id}"]`)!;
+  const startRecording = async (id: string) => {
+    await waitFor(() => shortcutBinding(id)?.disabled === false, 'Shortcut binding still disabled: ' + id);
+    const binding = shortcutBinding(id);
+    binding.focus();
+    binding.click();
+    await waitFor(() => binding.getAttribute('aria-pressed') === 'true' && binding.textContent === '请按下要绑定快捷键',
+      'Shortcut recorder did not start: ' + id);
+  };
   const bind = async (id: string, code: string, key: string) => {
-    shortcutBinding(id).click();
-    await waitFor(() => document.querySelector('.shortcut-binding[aria-pressed=true]')?.textContent === '请按下要绑定快捷键', 'Shortcut recorder did not start');
+    await startRecording(id);
     window.dispatchEvent(new KeyboardEvent('keydown', { code, key, bubbles: true, cancelable: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code, key, bubbles: true, cancelable: true }));
     await waitFor(() => !document.querySelector('.shortcut-binding[aria-pressed=true]'), 'Shortcut recording did not finish');
@@ -1160,15 +1225,13 @@ export async function verifyWebPage() {
     window.addEventListener('keydown', observeSpace, true); window.addEventListener('keyup', observeSpace, true);
     try {
       const binding = shortcutBinding('playPause');
-      binding.focus(); binding.click();
-      await waitFor(() => binding.textContent === '请按下要绑定快捷键');
+      await startRecording('playPause');
       await request(window as unknown as CefTransport, 'test.pressSpace', {});
       await waitFor(() => binding.textContent === 'Space', 'Native CEF Space key was not recorded');
       if (nativeSpaces.length !== 2 || nativeSpaces.some(event => !event.isTrusted)
         || (await native.shortcuts.getState()).bindings.playPause?.key !== 32) throw new Error('Space test did not use native CEF keyboard input');
     } finally { window.removeEventListener('keydown', observeSpace, true); window.removeEventListener('keyup', observeSpace, true); }
-    shortcutBinding('volumeDown').click();
-    await waitFor(() => document.querySelector('.shortcut-binding[aria-pressed=true]')?.textContent === '请按下要绑定快捷键');
+    await startRecording('volumeDown');
     window.dispatchEvent(new KeyboardEvent('keydown', { key:' ', code:'', keyCode:32, ctrlKey:true, bubbles:true, cancelable:true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { key:'Control', code:'', keyCode:17, bubbles:true, cancelable:true }));
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -1298,7 +1361,8 @@ export async function verifyWebPage() {
     }
     const playerDock=document.querySelector<HTMLElement>('.player')!;
     const appShell=document.querySelector<HTMLElement>('.app-shell')!;
-    const shellStyle=appShell.getAttribute('style');
+    await verifyTopbar(appShell);
+    const { width, height, margin } = appShell.style;
     try {
       for(const [width,height] of [[800,560],[900,560],[expandedWidth,expandedHeight]]) {
         appShell.style.width=`${width}px`;appShell.style.height=`${height}px`;appShell.style.margin='0';
@@ -1314,8 +1378,10 @@ export async function verifyWebPage() {
         }
       }
     } finally {
-      if(shellStyle===null)appShell.removeAttribute('style');else appShell.setAttribute('style',shellStyle);
+      Object.assign(appShell.style, { width, height, margin });
     }
+    // Finish repainting the restored viewport before measuring native animation frames.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     const settingsPage=document.querySelector('.settings-content');
     const rail=document.querySelector<HTMLElement>('.player-rail')!;
     const railBounds=rail.getBoundingClientRect();
@@ -1379,22 +1445,22 @@ export async function verifyWebPage() {
       for (const value of levels) {
         setRange(value);
         await waitFor(() => document.documentElement.style.getPropertyValue('--background-opacity') === String(1 - value / 100));
-        const end = Date.now() + 3000; const expected = Math.round(255 * (1 - value / 100));
-        while (Math.abs(Number(await pixel(window.innerWidth - 24, Math.round(window.innerHeight * .65))) - expected) > 1) {
-          if (Date.now() > end) throw new Error(`Native background alpha did not reach ${expected}`);
-          await new Promise(resolve => setTimeout(resolve, 30));
-        }
-        // Header and title bar must not compound the page's background alpha.
-        for (const [x, y] of [[window.innerWidth - 60, 70], [window.innerWidth - 160, 16], [10, 16]]) {
-          let alpha = Number(await pixel(x, y));
-          while (Math.abs(alpha - expected) > 1 && Date.now() < end) {
-            await new Promise(resolve => setTimeout(resolve, 30));
-            alpha = Number(await pixel(x, y));
+        const end = Date.now() + 3000;
+        const expected = Math.round(255 * (1 - value / 100));
+        // Verify the background and header at the same opacity before checking the card.
+        const points = [
+          [window.innerWidth - 24, Math.round(window.innerHeight * .65)],
+          [window.innerWidth - 60, 70], [window.innerWidth - 160, 16], [10, 16],
+        ];
+        while (true) {
+          const alphas = await Promise.all(points.map(([x, y]) => pixel(x, y)));
+          const mismatch = alphas.findIndex(alpha => Math.abs(Number(alpha) - expected) > 1);
+          if (mismatch < 0) break;
+          if (Date.now() > end) {
+            throw new Error(`Transparency differs at ${points[mismatch]}: ${alphas[mismatch]}, expected ${expected}`);
           }
-          if (Math.abs(alpha - expected) > 1)
-            throw new Error(`Header transparency differs at ${x},${y}: ${alpha}, expected ${expected}`);
+          await new Promise(resolve => requestAnimationFrame(resolve));
         }
-        // Selected controls stay opaque while the window background becomes transparent.
         const preview = themeCard.getBoundingClientRect();
         if (await pixel(Math.round(preview.left + 10), Math.round(preview.top + 10)) !== 255)
           throw new Error('Transparency faded controls');
@@ -1428,7 +1494,6 @@ export async function verifyWebPage() {
   }
   if (!document.querySelector('#playback') || !document.querySelector('#volume')?.textContent?.includes(`${state.volumePercent}%`))
     throw new Error('React state was not rendered');
-  const prefix = 'musxi-reload:';
   if (!window.name.startsWith(prefix)) {
     const host = window as unknown as CefTransport;
     for (const [command, params, expected] of [
@@ -1517,7 +1582,7 @@ export async function verifyWebPage() {
   const lyricBounds = lyricArea.getBoundingClientRect();
   const coverBounds = lyricsPage.querySelector('.lyrics-square-cover,.vinyl-cover')!.getBoundingClientRect();
   const pageCenter = (pageBounds.top + pageBounds.bottom) / 2;
-  const narrowLyrics = window.innerWidth <= 800;
+  const narrowLyrics = window.innerWidth <= LYRICS_CENTERED_FALLBACK_BREAKPOINT;
   if (narrowLyrics ? trackBounds.bottom > lyricBounds.top :
     Math.abs((trackBounds.top + trackBounds.bottom) / 2 - pageCenter) > 1
       || Math.abs((lyricBounds.top + lyricBounds.bottom) / 2 - pageCenter) > 1)
@@ -1536,15 +1601,12 @@ export async function verifyWebPage() {
   if(document.activeElement!==lyricsClose || !document.querySelector('.library-layer')?.hasAttribute('inert'))
     throw new Error('Lyrics page did not move focus or disable the covered library');
   const player = document.querySelector<HTMLElement>('.player')!;
-  if (player.hasAttribute('data-lyrics-collapsed')) {
-    if (!player.querySelector('.player-content')?.hasAttribute('inert'))
-      throw new Error('Auto-collapsed lyrics dock did not mark player content inert');
-  } else {
-    const controlsAfter=controls.getBoundingClientRect();
-    if(!playerTrack.hasAttribute('inert') || getComputedStyle(playerTrack).visibility!=='hidden' ||
-      Math.abs(controlsBefore.x-controlsAfter.x)>1 || Math.abs(controlsBefore.y-controlsAfter.y)>1)
-      throw new Error('Lyrics page did not hide track metadata while preserving player controls');
-  }
+  if (!player.hasAttribute('data-lyrics-collapsed') || !player.querySelector('.player-content')?.hasAttribute('inert'))
+    throw new Error('Lyrics dock did not start collapsed and inert');
+  if (!canHitCenter(lyricsClose)) throw new Error('Window bar blocks the lyrics close button');
+  const inlinePlay = lyricsPage.querySelector('.lyrics-inline-play');
+  if (inlinePlay && inlinePlay.getAttribute('aria-label') !== player.querySelector('.play-button')?.getAttribute('aria-label'))
+    throw new Error('Inline and dock playback actions disagree');
   for(const control of Array.from(document.querySelectorAll('.lyrics-close,.lyrics-track button,.lyrics-lines li.lyric-interactive,.lyrics-message button')))
     if(getComputedStyle(control).getPropertyValue('-webkit-app-region').trim()!=='no-drag')
       throw new Error('Lyrics controls overlap native draggable regions');
@@ -1568,6 +1630,10 @@ export async function verifyWebPage() {
     }
     lyricsProbe.scrollTop = 0;
     await waitFor(() => first.classList.contains('lyric-interactive'), 'Returning lyric row lost interaction');
+    first.querySelector('button')!.style.height = '150vh';
+    await waitFor(() => !first.classList.contains('lyric-interactive') &&
+      getComputedStyle(lyricsProbe).getPropertyValue('-webkit-app-region').trim() === 'no-drag',
+      'Oversized lyric is not clickable within the viewport');
   } finally { stopObserving(); lyricsProbe.replaceWith(lyricArea); }
   const menuOverlay = document.createElement('div'); menuOverlay.dataset.slot = 'popover-content';
   document.body.append(menuOverlay);
@@ -1597,15 +1663,20 @@ export async function verifyWebPage() {
     }
     await verifyLyricsPlayerCollapse();
   }
-  document.querySelector<HTMLButtonElement>('.queue-control')!.click();
+  const expandPlayer = document.querySelector<HTMLButtonElement>('.lyrics-player-expand')!;
+  await waitFor(() => canHitCenter(expandPlayer), 'Cannot reach the collapsed dock');
+  expandPlayer.click();
+  const queueControl = document.querySelector<HTMLButtonElement>('.queue-control')!;
+  await waitFor(() => canHitCenter(queueControl), 'Expanded dock did not expose the queue');
+  queueControl.click();
   await waitFor(() => {
     const close = document.querySelector<HTMLButtonElement>('.queue-drawer .queue-close');
-    if (!close || !lyricsPage.inert) return false;
+    if (!close || !lyricsPage.inert || document.activeElement !== close) return false;
     const rect = close.getBoundingClientRect();
     return close.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
   }, 'Lyrics blocked the queue drawer');
   document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
-  await waitFor(() => !document.querySelector('.queue-drawer') && !lyricsPage.inert && lyricsPage.isConnected,
+  await waitFor(() => !document.querySelector('.queue-drawer') && !lyricsPage.inert && lyricsPage.isConnected && document.activeElement === queueControl,
     'Dismissing the queue did not restore lyrics');
   const handledEscape=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
   handledEscape.preventDefault();lyricsClose.dispatchEvent(handledEscape);

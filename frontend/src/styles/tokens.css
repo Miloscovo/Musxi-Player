@@ -22,6 +22,7 @@
     --state-info: #2459a3;
 
     /* 2. Accent mapping (default green tone) */
+    --tone-dark: #68c9a9;
     --accent-fill: #0a7c67;
     --accent-text: #0a7c67;
     --accent: var(--accent-fill);
@@ -140,6 +141,7 @@
 
   /* Accent tone overrides (light & glass-light) */
   :root[data-tone="blue"] {
+    --tone-dark: #9dc6f7;
     --accent-fill: #3171c4;
     --accent-text: #2459a3;
     --accent: var(--accent-fill);
@@ -150,6 +152,7 @@
   }
 
   :root[data-tone="pink"] {
+    --tone-dark: #ff8fc7;
     --accent-fill: #ff69b4;
     --accent-text: #c23379;
     --accent: var(--accent-fill);
@@ -160,6 +163,7 @@
   }
 
   :root[data-tone="red"] {
+    --tone-dark: #ef7a7f;
     --accent-fill: #c23e43;
     --accent-text: #b32d33;
     --accent: var(--accent-fill);

@@ -1,5 +1,9 @@
 param([Parameter(Mandatory=$true)][string]$HostPath)
 $ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+$menuItems=[System.Windows.Automation.PropertyCondition]::new(
+ [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+ [System.Windows.Automation.ControlType]::MenuItem)
 Add-Type @'
 using System;
 using System.Text;
@@ -107,7 +111,13 @@ function Open-Menu {
   },[IntPtr]::Zero)
   $script:content -ne [IntPtr]::Zero
  } 'Tray menu CEF renderer did not start'
- Start-Sleep -Milliseconds 700
+ # The renderer HWND can precede React mounting and the native lyrics subscription.
+ # Wait for all four menu items, including the initially disabled lock action.
+ Wait-For {
+  $menu=[System.Windows.Automation.AutomationElement]::FromHandle($panel)
+  $items=$menu.FindAll([System.Windows.Automation.TreeScope]::Descendants,$menuItems)
+  $items.Count -eq 4 -and !$items[3].Current.IsOffscreen
+ } 'Tray menu did not finish rendering the lyrics actions'
  return $script:content
 }
 # PowerShell is DPI-unaware; without this, window and cursor coordinates are

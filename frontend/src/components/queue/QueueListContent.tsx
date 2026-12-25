@@ -1,10 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
 import type { useLibrary } from '../../composables/useLibrary';
 import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
 import CoverImage from '../CoverImage';
 import { Button } from '../ui/button';
+
+const COVER_ROOT_MARGIN = '120px 0px';
 
 function formatQueueDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -24,7 +26,8 @@ export default function QueueListContent({
   open,
   onClose,
 }: QueueListContentProps) {
-  const currentRow = useRef<HTMLLIElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
   const queue = useQueueVm({ library, open });
   const {
     count,
@@ -36,7 +39,6 @@ export default function QueueListContent({
     tracks,
     loadFailed,
     loading,
-    selectionKey,
     canClear,
     pending,
     isCurrentRow,
@@ -49,11 +51,42 @@ export default function QueueListContent({
     clearQueue,
   } = queue;
 
-  useEffect(() => {
-    if (open) currentRow.current?.scrollIntoView({ block: 'nearest' });
-  }, [open, selectionKey, tracks]);
+  // Polling can replace the tracks array without changing the selected row.
+  const currentRow = useCallback((row: HTMLLIElement | null) => {
+    if (open) row?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
 
   useEffect(() => () => resetPageSelection(), [resetPageSelection]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!open || !list || !tracks?.length || typeof IntersectionObserver === 'undefined') {
+      setVisibleCovers(previous => previous.size ? new Set() : previous);
+      return;
+    }
+
+    const keys = new Set<string>();
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const key = entry.target.getAttribute('data-queue-cover-key')!;
+          if (entry.isIntersecting) keys.add(key);
+          else keys.delete(key);
+        }
+        setVisibleCovers(new Set(keys));
+      },
+      { root: list, rootMargin: COVER_ROOT_MARGIN },
+    );
+
+    list.querySelectorAll('[data-queue-cover-key]').forEach(cover => observer.observe(cover));
+
+    return () => {
+      observer.takeRecords();
+      observer.disconnect();
+    };
+  }, [open, listKey, tracks]);
+
+  const hasIntersectionObserver = typeof IntersectionObserver !== 'undefined';
 
   return (
     <>
@@ -84,11 +117,13 @@ export default function QueueListContent({
           </Button>
         )}
       </div>
-      <ul key={listKey} className="queue-panel-list">
+      <ul key={listKey} ref={listRef} className="queue-panel-list">
         {tracks?.map((track, idx) => {
           const globalIndex = pageStart + idx;
+          const rowKey = queueRowKey(track, globalIndex);
           const current = isCurrentRow(track, globalIndex);
           const cannotPlay = !canPlayRow(track);
+          const coverVisible = open && (!hasIntersectionObserver || visibleCovers.has(rowKey));
           const sourceSlot = resolvePlaybackSourceSlot({
             trackId: track.id,
             originPlatform: track.platform,
@@ -100,7 +135,7 @@ export default function QueueListContent({
           const showSourceBadge = sourceSlot.isBorrowed || sourceSlot.isExternal;
           return (
             <li
-              key={queueRowKey(track, globalIndex)}
+              key={rowKey}
               ref={current ? currentRow : undefined}
               className={`queue-row${current ? ' current' : ''}`}
               data-queue-entry-id={sourceSlot.entryId}
@@ -114,8 +149,12 @@ export default function QueueListContent({
                 title={sourceSlot.borrowedTooltip ? `${track.name}（${sourceSlot.borrowedTooltip}）` : track.name}
                 onClick={() => void playTrack(track.id)}
               >
-                <span className="queue-song-cover">
-                  <CoverImage url={track.cover} size={300} animateLoading />
+                <span className="queue-song-cover" data-queue-cover-key={rowKey}>
+                  {coverVisible ? (
+                    <CoverImage url={track.cover} size={300} animateLoading />
+                  ) : (
+                    <span className="cover placeholder" aria-hidden="true" />
+                  )}
                 </span>
                 <span className="queue-song-info">
                   <strong>{track.name}</strong>

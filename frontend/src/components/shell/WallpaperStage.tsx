@@ -8,6 +8,7 @@ import type { DynamicWallpaperController } from '../../composables/useDynamicWal
 export interface WallpaperStageProps {
   showWallpaper: boolean;
   showAmbientAurora?: boolean;
+  ambientPlaying?: boolean;
   ambientPalette?: AuroraPalette | null;
   wallpaper: WallpaperController;
   dynamicWallpaper: DynamicWallpaperController;
@@ -17,6 +18,7 @@ export interface WallpaperStageProps {
 export default function WallpaperStage({
   showWallpaper,
   showAmbientAurora = false,
+  ambientPlaying = false,
   ambientPalette = null,
   wallpaper,
   dynamicWallpaper,
@@ -31,7 +33,7 @@ export default function WallpaperStage({
     : undefined;
   return <>
     {showAmbientAurora && (
-      <div className="app-ambient-layer" aria-hidden="true" style={ambientStyle}>
+      <div className="app-ambient-layer" data-playing={ambientPlaying} aria-hidden="true" style={ambientStyle}>
         <span className="app-ambient-blob blob-1" />
         <span className="app-ambient-blob blob-2" />
         <span className="app-ambient-blob blob-3" />
