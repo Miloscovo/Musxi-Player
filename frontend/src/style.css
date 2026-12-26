@@ -783,7 +783,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 .lyrics-lines li { margin:2px 0 }
 /* Let the first and last lines scroll to the vertical center. */
 .lyrics-lines::before,.lyrics-lines::after { display:block; height:45%; content:"" }
-.lyrics-lines :is(button,span) { display:block; width:100%; padding:12px 16px; border-radius:14px; background:transparent; color:var(--muted); font:inherit; font-size:calc(var(--lyrics-font-size,20px) * 1.12); font-weight:600; line-height:1.45; letter-spacing:-.01em; text-align:left; overflow-wrap:anywhere }
+.lyrics-lines > li > :is(button,span) { display:block; width:100%; padding:12px 16px; border-radius:14px; background:transparent; color:var(--muted); font:inherit; font-size:calc(var(--lyrics-font-size,20px) * 1.12); font-weight:600; line-height:1.45; letter-spacing:-.01em; text-align:left; overflow-wrap:anywhere }
 .lyrics-lines.synced button { transition:color .28s var(--ease-standard),font-size .28s var(--ease-standard),opacity .28s var(--ease-standard),background-color .18s var(--ease-standard) }
 .lyrics-lines.synced button:enabled:hover { background:var(--hover-surface); cursor:pointer; opacity:.92 }
 .lyrics-lines.synced button:disabled { cursor:default; opacity:1 }
@@ -797,7 +797,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines li[data-distance="3"] button { color:rgba(255,255,255,.40); opacity:1 }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines li[data-distance="4"] button { color:rgba(255,255,255,.34); opacity:1 }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines.synced li:not([aria-current=true]) button:enabled:is(:hover,:focus-visible) { color:rgba(255,255,255,.88); background:var(--hover-surface) }
-.lyrics-lines:not(.synced) span { color:var(--ink) }
+.lyrics-lines:not(.synced) > li > span { color:var(--ink) }
 .lyrics-message { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; color:var(--muted); font-size:16px }
 .lyrics-message p { margin:0 }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-message { color:rgba(255,255,255,.84); text-shadow:0 1px 10px rgba(0,0,0,.35) }
@@ -827,7 +827,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-title { align-items:flex-start }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-track h2 { margin:0 0 2px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) :is(.lyrics-lines,.lyrics-message) { width:min(100%,760px) }
-  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines :is(button,span) { text-align:center }
+  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines > li > :is(button,span) { text-align:center }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines.dual button { align-items:center }
 }
 .lyrics-page[data-player-style=none] { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
@@ -871,9 +871,9 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 /* Platform translations: one row per original line, translation below it.
    The row stays a single button so clicking either line seeks the original time. */
 .lyrics-lines.dual button,.lyrics-match-preview ol.dual button { display:flex; flex-direction:column; align-items:flex-start; gap:2px }
-.lyrics-page .lyrics-lines :is(button,span) { font-size:calc(var(--lyrics-font-size,20px) * 1.12) }
+.lyrics-page .lyrics-lines > li > :is(button,span) { font-size:calc(var(--lyrics-font-size,20px) * 1.12) }
 .lyrics-page .lyrics-lines li[aria-current=true] button { font-size:calc(var(--lyrics-font-size,20px) * 1.48) }
-.lyrics-page[data-alignment=center] .lyrics-lines :is(button,span) { text-align:center }
+.lyrics-page[data-alignment=center] .lyrics-lines > li > :is(button,span) { text-align:center }
 .lyrics-page[data-alignment=center] .lyrics-lines.dual button { align-items:center }
 .lyrics-lines.dual li { margin:6px 0 }
 .lyrics-lines small,.lyrics-match-preview li small { display:block; color:inherit; opacity:.74; font-size:.72em; font-weight:400; line-height:1.4; margin-top:2px }
@@ -1341,6 +1341,43 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 :root:is([data-theme=dark],[data-theme=glass]) .queue-song .queue-source-badge[data-borrowed="true"],
 :root:is([data-theme=dark],[data-theme=glass]) .player .playback-platform[data-borrowed-source="true"] { color:var(--state-warning,#eab308) }
 @media (prefers-reduced-motion:reduce) { .settings-card,.discovery-songs .discovery-song,.discovery-playlists .playlist,.discovery-songs .discovery-song:hover:enabled,.discovery-playlists .playlist:hover:enabled { transition:none; transform:none } .ui-skeleton,.playlist-skeleton .cover.ui-skeleton { animation:none; background:var(--surface-input,var(--search)) } }
+/* Apple Music-style active-line word-by-word sweep (zero-re-render CSS variable driven; no offscreen filter blur for CEF OSR performance). */
+.lyric-word-line { display:inline }
+.lyric-word {
+  --word-lit: var(--lyrics-color, var(--accent));
+  --word-dim: color-mix(in srgb, var(--lyrics-color, var(--accent)) 42%, transparent);
+  display: inline-block;
+  white-space: pre-wrap;
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--word-lit) calc(var(--wp, 0) * 114% - 14%), var(--word-dim) calc(var(--wp, 0) * 114%));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lyrics-page:is([data-cover-background],[data-aurora-background]) .lyric-word {
+  --word-lit: color-mix(in srgb, var(--lyrics-color, var(--accent)) 28%, #ffffff);
+  --word-dim: rgba(255, 255, 255, 0.48);
+}
+.lyric-word[data-state="active"] {
+  transform: translateY(-1px);
+}
+.lyric-word[data-state="done"] {
+  --wp: 1;
+  transform: none;
+}
+.lyric-word-preview {
+  display: inline-block;
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--lyrics-color, var(--accent)) 56%, color-mix(in srgb, var(--lyrics-color, var(--accent)) 40%, transparent) 72%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+@media (prefers-reduced-motion:reduce) {
+  .lyric-word,.lyric-word-preview { color:inherit; background-image:none; -webkit-background-clip:border-box; background-clip:border-box; -webkit-text-fill-color:currentColor; transform:none; transition:none }
+}
+:root[data-low-power="true"] :is(.lyric-word,.lyric-word-preview) { color:inherit; background-image:none; -webkit-background-clip:border-box; background-clip:border-box; -webkit-text-fill-color:currentColor; transform:none; transition:none }
 }
 /* Must override both @layer legacy and Tailwind @layer utilities focus rings when navigating by mouse. */
 :root[data-keyboard-navigation=false] :focus-visible { outline:none; box-shadow:none }

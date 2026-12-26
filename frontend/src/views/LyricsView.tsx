@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type SyntheticEvent } from 'react';
 import { animate, motion, useIsPresent } from 'motion/react';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
@@ -7,11 +7,13 @@ import {
   resolveEffectiveLyricsLayout,
 } from '../composables/lyricsLayout';
 import { useLyricsLayout } from '../composables/useLyricsLayout';
+import { useDocumentLowPower, useWordLyrics } from '../composables/useWordLyrics';
 import { playbackTimes } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 import { sampleAuroraPalette, type AuroraPalette } from '../composables/ambientAurora';
 import { sampleCoverColor } from '../composables/vinylColor';
 import LyricsMatchDialog from '../components/LyricsMatchDialog';
+import WordSyncedLine from '../components/lyrics/WordSyncedLine';
 import VinylCover from '../components/VinylCover';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
@@ -21,9 +23,62 @@ import { useLyricsTranslation } from '../composables/lyricsTranslation';
 import { translationHint } from '../composables/translationStatus';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import type { LibraryState } from '../native/library';
-import { usePlayerPosition } from '../stores/playerStore';
+import { playerStore, usePlayerPosition } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
+
+function LyricsInlineSeek({ trackId, positionMs, canSeek, durationMs, onSeek }: {
+  trackId: string; positionMs?: number; canSeek: boolean; durationMs: number; onSeek: (positionMs: number) => void;
+}) {
+  const storePositionMs = usePlayerPosition(positionMs === undefined);
+  const currentPositionMs = positionMs ?? storePositionMs;
+  const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
+  const inlineSeekInput = useRef<HTMLInputElement>(null);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+  useLayoutEffect(() => { setInlineSeekDraft(null); }, [trackId, canSeek]);
+  useEffect(() => {
+    const input = inlineSeekInput.current;
+    if (!input) return;
+    const handleCommit = () => {
+      onSeekRef.current(Number(input.value));
+      setInlineSeekDraft(null);
+    };
+    input.addEventListener('change', handleCommit);
+    return () => input.removeEventListener('change', handleCommit);
+  }, []);
+  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
+  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
+  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
+  return (
+    <div className="lyrics-inline-seek">
+      <span aria-label="已播放">{inlineTimes.elapsed}</span>
+      <input
+        ref={inlineSeekInput}
+        className="lyrics-inline-range"
+        type="range"
+        min={0}
+        max={Math.max(0, durationMs - 1)}
+        value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
+        disabled={!canSeek}
+        aria-label="歌曲进度"
+        style={{ '--progress': `${progressPercent}%` } as CSSProperties}
+        onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
+        onPointerCancel={() => setInlineSeekDraft(null)}
+        onBlur={() => setInlineSeekDraft(null)}
+        onChange={() => { }}
+      />
+      <span aria-label="总时长">{inlineTimes.total}</span>
+    </div>
+  );
+}
+
+function LyricsMatchDialogHost({ id, positionMs, canSeek, onSeek, onClose, onSaved }: {
+  id: string; positionMs?: number; canSeek: boolean; onSeek: (positionMs: number) => void; onClose: () => void; onSaved: () => void;
+}) {
+  const storePositionMs = usePlayerPosition(positionMs === undefined);
+  return <LyricsMatchDialog key={id} id={id} positionMs={positionMs ?? storePositionMs} canSeek={canSeek} onSeek={onSeek} onClose={onClose} onSaved={onSaved} />;
+}
 
 export default function LyricsView({
   blocked = false,
@@ -65,8 +120,6 @@ export default function LyricsView({
   onExpandPlayer: () => void;
 }) {
   const present = useIsPresent();
-  const storePositionMs = usePlayerPosition(positionMs === undefined);
-  const currentPositionMs = positionMs ?? storePositionMs;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   useLayoutEffect(() => { if (present && reduced) onEntered(); }, [present, reduced, onEntered]);
   const { lyrics, loading, failed, retry, retryTranslation, translation, settleManual } = useLyrics(trackId, true);
@@ -76,6 +129,17 @@ export default function LyricsView({
     [hint.transient, hint.text]);
   const [matching, setMatching] = useState(false);
   const [showTranslation, setShowTranslation] = useLyricsTranslation();
+  const [wordLyricsEnabled] = useWordLyrics();
+  const lowPower = useDocumentLowPower();
+  const [pageVisible, setPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && pageVisible;
   const [display] = useLyricsDisplay();
   const [background] = useLyricsBackground();
   const [playerStyle] = usePlayerStyle();
@@ -169,7 +233,12 @@ export default function LyricsView({
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
   const lines = lyrics?.lines || [];
-  const active = synced ? activeLyricLine(lines, currentPositionMs) : -1;
+  const storeActive = useSyncExternalStore(
+    positionMs === undefined && synced ? playerStore.subscribeClock : () => () => { },
+    () => (positionMs === undefined && synced ? activeLyricLine(lines, playerStore.getPositionMs()) : -1),
+    () => -1,
+  );
+  const active = synced ? (positionMs !== undefined ? activeLyricLine(lines, positionMs) : storeActive) : -1;
   const translated = synced && lines.some(line => line.translation);
   const dual = translated && showTranslation;
   useEffect(() => { closeButton.current?.focus({ focusVisible: false } as FocusOptions); }, []);
@@ -222,28 +291,7 @@ export default function LyricsView({
   useLayoutEffect(() => {
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
-  const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
-  const inlineSeekInput = useRef<HTMLInputElement>(null);
-  const onSeekRef = useRef(onSeek);
-  onSeekRef.current = onSeek;
   const showInlineSeek = bottomOffset > 0 && effectiveLayout === 'split' && !!onTogglePlay && durationMs > 0;
-  useLayoutEffect(() => {
-    setInlineSeekDraft(null);
-  }, [trackId, canSeek, showInlineSeek]);
-  useEffect(() => {
-    const input = inlineSeekInput.current;
-    if (!input || !showInlineSeek) return;
-    const handleCommit = () => {
-      onSeekRef.current(Number(input.value));
-      setInlineSeekDraft(null);
-    };
-    input.addEventListener('change', handleCommit);
-    return () => input.removeEventListener('change', handleCommit);
-  }, [showInlineSeek]);
-
-  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
-  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
-  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
 
   return (
     <motion.section
@@ -360,26 +408,8 @@ export default function LyricsView({
         </div>
         {bottomOffset > 0 && effectiveLayout === 'split' && onTogglePlay && (
           <div className="lyrics-inline-controls">
-            {durationMs > 0 && (
-              <div className="lyrics-inline-seek">
-                <span aria-label="已播放">{inlineTimes.elapsed}</span>
-                <input
-                  ref={inlineSeekInput}
-                  className="lyrics-inline-range"
-                  type="range"
-                  min={0}
-                  max={Math.max(0, durationMs - 1)}
-                  value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
-                  disabled={!canSeek}
-                  aria-label="歌曲进度"
-                  style={{ '--progress': `${progressPercent}%` } as CSSProperties}
-                  onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
-                  onPointerCancel={() => setInlineSeekDraft(null)}
-                  onBlur={() => setInlineSeekDraft(null)}
-                  onChange={() => {}}
-                />
-                <span aria-label="总时长">{inlineTimes.total}</span>
-              </div>
+            {showInlineSeek && (
+              <LyricsInlineSeek trackId={trackId} positionMs={positionMs} canSeek={canSeek} durationMs={durationMs} onSeek={onSeek} />
             )}
             <div className="lyrics-inline-buttons">
               <Button variant="unstyled" className="lyrics-inline-icon" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
@@ -414,7 +444,19 @@ export default function LyricsView({
             >
               {synced ? (
                 <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
-                  {line.text || '♪'}{dual && line.translation && <small>{line.translation}</small>}
+                  {index === active && line.words?.length ? (
+                    <WordSyncedLine
+                      text={line.text}
+                      words={line.words}
+                      active
+                      playing={playing}
+                      animate={wordAnimate}
+                      externalPositionMs={positionMs}
+                    />
+                  ) : (
+                    line.text || '♪'
+                  )}
+                  {dual && line.translation && <small>{line.translation}</small>}
                 </Button>
               ) : (
                 <span>{line.text || ' '}</span>
@@ -428,7 +470,7 @@ export default function LyricsView({
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
         </Button>
       )}
-      {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={currentPositionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
+      {matching && <LyricsMatchDialogHost id={trackId} positionMs={positionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
     </motion.section>
   );
 }

@@ -23,6 +23,8 @@ class LyricsService {
     for(const field of ['translationOnly','includeTranslation'])
       if(request[field]!==undefined && (typeof request[field]!=='boolean' || (request[field] && expected!=='kugou')))
         throw Error('无效翻译请求');
+    if(request.includeWords!==undefined && typeof request.includeWords!=='boolean')
+      throw Error('无效逐字歌词请求');
     if(!this.adapters.has(expected))this.adapters.set(expected,this.create(expected));
     let timer;
     try {return await Promise.race([this.adapters.get(expected).run(request),new Promise((_,reject)=>{

@@ -147,3 +147,63 @@ test('KuGou 404 with no candidates is a song without lyrics, other errors still 
   const odd=new Adapter(async()=>({body:{status:404,errcode:404}}));
   await assert.rejects(odd.run({op:'lyrics',track,session:{}}),/酷狗接口返回错误/);
 });
+
+test('NetEase includeWords uses lyric_new for YRC/ytlrc and falls back to legacy lyric',async()=>{
+  const {NeteaseAdapter}=require('./netease.cjs');
+  const calls=[];
+  const a=new NeteaseAdapter(async(name,p)=>{
+    calls.push(name);
+    if(name==='lyric_new')return {body:{code:200,yrc:{lyric:'[1000,1000](1000,500,0)Hel(1500,500,0)lo'},ytlrc:{lyric:'[00:01.00]你好'},lrc:{lyric:'[00:01.00]Hello'}}};
+    throw Error('should not call legacy lyric');
+  });
+  const yrc=await a.run({op:'lyrics',id:'netease:42',includeWords:true});
+  assert.equal(yrc.format,'yrc');
+  assert.equal(yrc.translationState,'available');
+  assert.equal(yrc.translation,'[00:01.00]你好');
+  assert.equal(yrc.timingRevision,1);
+  assert.deepEqual(calls,['lyric_new']);
+  // Fallback when lyric_new throws.
+  const b=new NeteaseAdapter(async(name)=>{
+    if(name==='lyric_new')throw Error('network');
+    return {body:{code:200,lrc:{lyric:'[00:01.00]Hello'},tlyric:{lyric:'[00:01.00]你好'}}};
+  });
+  const fb=await b.run({op:'lyrics',id:'netease:42',includeWords:true});
+  assert.equal(fb.format,'lrc');
+  assert.equal(fb.text,'[00:01.00]Hello');
+  // Service accepts boolean includeWords and rejects non-boolean.
+  const service=new LyricsService(()=>({run:async req=>({ok:true,got:req.includeWords})}));
+  await service.run({op:'lyrics',platform:'qq',id:'qq:123',includeWords:true});
+  await assert.rejects(service.run({op:'lyrics',platform:'qq',id:'qq:123',includeWords:'yes'}));
+});
+
+test('NetEase hanging lyric_new times out fast and falls back to legacy lyric, and YRC exports tlyric without lrc',async()=>{
+  const {NeteaseAdapter}=require('./netease.cjs');
+  const seen=[];
+  const hanging=new NeteaseAdapter(async(name,params)=>{
+    seen.push([name,params.timeout]);
+    if(name==='lyric_new')return new Promise(()=>{});
+    return {body:{code:200,lrc:{lyric:'[00:01.00]Legacy'},tlyric:{lyric:'[00:01.00]旧版译文'}}};
+  });
+  hanging.lyricNewTimeoutMs=80;
+  const fallback=await hanging.run({op:'lyrics',id:'netease:7',includeWords:true});
+  assert.equal(fallback.format,'lrc');
+  assert.equal(fallback.text,'[00:01.00]Legacy');
+  assert.equal(fallback.translation,'[00:01.00]旧版译文');
+  assert.equal(seen[0][0],'lyric_new');
+  assert.ok(seen[0][1]>0 && seen[0][1]<=80);
+  assert.equal(seen[1][0],'lyric');
+  // Valid YRC with missing ytlrc and missing b.lrc keeps yrcFallbackTranslation separate from legacy pair.
+  const noLrcCalls=[];
+  const noLrc=new NeteaseAdapter(async(name)=>{
+    noLrcCalls.push(name);
+    if(name==='lyric_new')return {body:{code:200,yrc:{lyric:'bad'},tlyric:{lyric:'[00:04.00]newT'}}};
+    return {body:{code:200,lrc:{lyric:'[00:01.00]A'},tlyric:{lyric:'[00:01.00]oldT'}}};
+  });
+  const res=await noLrc.run({op:'lyrics',id:'netease:8',includeWords:true});
+  assert.equal(res.format,'yrc');
+  assert.equal(res.yrcFallbackTranslation,'[00:04.00]newT');
+  assert.equal(res.fallbackText,'[00:01.00]A');
+  assert.equal(res.fallbackTranslationState,'available');
+  assert.equal(res.fallbackTranslation,'[00:01.00]oldT');
+  assert.deepEqual(noLrcCalls,['lyric_new','lyric']);
+});

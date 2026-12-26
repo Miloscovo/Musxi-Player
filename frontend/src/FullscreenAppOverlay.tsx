@@ -1,10 +1,11 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { animate, AnimatePresence, motion } from 'motion/react';
+import { animate, AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { reportDesktopPage } from './native/desktopSmoke';
 import FloatingLyricsControls from './DesktopLyrics';
 import CoverImage from './components/CoverImage';
 import LiquidGlassSurface from './components/LiquidGlassSurface';
 import VinylCover from './components/VinylCover';
+import WordSyncedLine, { type WordPositionSource } from './components/lyrics/WordSyncedLine';
 import { Button } from './components/ui/button';
 import { readVisualSettings } from './composables/appearancePreview';
 import { useKeyboardNavigationMode } from './composables/useKeyboardNavigationMode';
@@ -20,6 +21,7 @@ import { usePlayerStyle } from './composables/usePlayerStyle';
 import { sampleCoverColor } from './composables/vinylColor';
 import { readLyricsDisplay, lyricsDisplayKey } from './composables/lyricsDisplay';
 import { readLyricsTranslation } from './composables/lyricsTranslation';
+import { useDocumentLowPower, useWordLyrics } from './composables/useWordLyrics';
 import { native } from './native/client';
 import { useTrackMetadata } from './composables/useTrackMetadata';
 import type { PlayerState } from './native/types';
@@ -53,8 +55,35 @@ function useOverlayAppearance(kind: 'lyrics' | 'track') {
   return { display, translation, style, trackTransparency, liquidGlass };
 }
 
-function OverlayLyrics({ trackId, positionMs, connected, editing, display, translation, following, onManualScroll, style, mode, active: visible }: {
-  trackId: string; positionMs: number; connected: boolean; editing: boolean;
+function OverlaySingleContent({ line, playing, wordAnimate, positionSource, translation, reduceMotion }: {
+  line?: NonNullable<ReturnType<typeof useDesktopTrack>['lyrics']>['lines'][number];
+  playing: boolean;
+  wordAnimate: boolean;
+  positionSource: WordPositionSource;
+  translation: boolean;
+  reduceMotion: boolean;
+}) {
+  const isPresent = useIsPresent();
+  return <motion.div className="overlay-single-content" aria-hidden={!isPresent || undefined}
+    initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
+    transition={{ duration: reduceMotion ? 0 : .3, ease: 'easeOut' }}>
+    <span>{line?.words?.length ? (
+      <WordSyncedLine
+        text={line.text}
+        words={line.words}
+        active
+        playing={playing}
+        animate={wordAnimate}
+        positionSource={positionSource}
+        frozen={!isPresent}
+      />
+    ) : (line?.text || '♪')}</span>
+    {translation && line?.translation && <small>{line.translation}</small>}
+  </motion.div>;
+}
+
+function OverlayLyrics({ trackId, positionMs, playing, durationMs, connected, editing, display, translation, following, onManualScroll, style, mode, active: visible }: {
+  trackId: string; positionMs: number; playing: boolean; durationMs: number; connected: boolean; editing: boolean;
   display: ReturnType<typeof readLyricsDisplay>; translation: boolean; following: boolean; onManualScroll: () => void;
   style: FullscreenAppLyricsStyle; mode: 'single' | 'multi'; active: boolean;
 }) {
@@ -65,9 +94,13 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
   const lines = lyrics?.lines;
-  const dual = synced && translation && !!lines?.some(line => line.translation);
+  const hasTranslation = useMemo(() => !!lines?.some(line => line.translation), [lines]);
+  const dual = synced && translation && hasTranslation;
   const active = synced && lines ? activeLyricLine(lines, positionMs) : -1;
+  const [wordLyricsEnabled] = useWordLyrics();
+  const lowPower = useDocumentLowPower();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wordAnimate = wordLyricsEnabled && !lowPower && !reduceMotion && visible;
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0; }, [trackId]);
   useLayoutEffect(() => {
     const container = list.current; if (!container || !synced || !following || !visible || mode === 'single') return;
@@ -96,31 +129,64 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
     if (!editing) return;
     scrollAnimation.current?.stop(); scrollAnimation.current = null; onManualScroll();
   };
-  const rows = useMemo(() => lines?.map((line, index) => <li key={index} aria-current={synced && index === active ? 'true' : undefined}>
-    <span>{line.text || '♪'}</span>{dual && line.translation && <small>{line.translation}</small>}
-  </li>), [lines, synced, active, dual]);
+  const posRef = useRef(positionMs);
+  const playingRef = useRef(playing);
+  const durationRef = useRef(durationMs);
+  const anchoredAtRef = useRef(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  if (!Object.is(posRef.current, positionMs) || playingRef.current !== playing) {
+    anchoredAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+  posRef.current = positionMs;
+  playingRef.current = playing;
+  durationRef.current = durationMs;
+  const posListenersRef = useRef(new Set<(ms: number) => void>());
+  const positionSource = useMemo<WordPositionSource>(() => ({
+    get: () => posRef.current,
+    getInterpolated: () => {
+      if (!playingRef.current) return posRef.current;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsed = Math.min(250, Math.max(0, now - anchoredAtRef.current));
+      const next = posRef.current + elapsed;
+      return durationRef.current > 0 ? Math.min(durationRef.current, next) : next;
+    },
+    subscribe: listener => {
+      posListenersRef.current.add(listener);
+      return () => { posListenersRef.current.delete(listener); };
+    },
+  }), []);
+  useEffect(() => {
+    for (const listener of posListenersRef.current) listener(positionMs);
+  }, [positionMs]);
+  const rows = useMemo(() => (mode === 'single' ? null : lines?.map((line, index) => <li key={index} aria-current={synced && index === active ? 'true' : undefined}>
+    <span>{synced && index === active && line.words?.length ? (
+      <WordSyncedLine text={line.text} words={line.words} active playing={playing} animate={wordAnimate} positionSource={positionSource} />
+    ) : (line.text || '♪')}</span>{dual && line.translation && <small>{line.translation}</small>}
+  </li>)), [mode, lines, synced, active, dual, playing, wordAnimate, positionSource]);
   return status ? <div className="overlay-message" role="status">{status}</div> :
     <div className="overlay-lyrics-viewport" data-style={style} data-mode={mode} style={{
       ...(color ? { '--vinyl-color': color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}),
     } as CSSProperties}>
       {display.colorMode === 'cover' && cover && <div hidden aria-hidden="true" onLoadCapture={event => {
         if (event.target instanceof HTMLImageElement) setSample({ url: cover, color: sampleCoverColor(event.target) });
-      }}><CoverImage url={cover}/></div>}
+      }}><CoverImage url={cover} /></div>}
       <ol ref={list} className="overlay-lyrics-list" aria-label={mode === 'single' ? '当前句歌词' : synced ? '同步滚动歌词' : '歌曲歌词'}
-      data-synced={synced} data-dual={dual} data-alignment={display.alignment}
-      style={{ '--overlay-lyric-size': `${display.fontSize}px` } as CSSProperties}
-      onWheel={manualScroll} onPointerDown={manualScroll}>
-      {mode === 'single' ? <li aria-current="true" className="overlay-single-line">
-        <AnimatePresence key={`${trackId}:${reduceMotion}`} initial={false}>
-          <motion.div key={active} className="overlay-single-content"
-            initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
-            transition={{ duration: reduceMotion ? 0 : .3, ease: 'easeOut' }}>
-            <span>{lines?.[Math.max(0, active)]?.text || '♪'}</span>
-            {translation && lines?.[Math.max(0, active)]?.translation && <small>{lines[Math.max(0, active)].translation}</small>}
-          </motion.div>
-        </AnimatePresence>
-      </li> : rows}
-    </ol></div>;
+        data-synced={synced} data-dual={dual} data-alignment={display.alignment}
+        style={{ '--overlay-lyric-size': `${display.fontSize}px` } as CSSProperties}
+        onWheel={manualScroll} onPointerDown={manualScroll}>
+        {mode === 'single' ? <li aria-current="true" className="overlay-single-line">
+          <AnimatePresence key={`${trackId}:${reduceMotion}`} initial={false}>
+            <OverlaySingleContent
+              key={active}
+              line={lines?.[Math.max(0, active)]}
+              playing={playing}
+              wordAnimate={wordAnimate}
+              positionSource={positionSource}
+              translation={translation}
+              reduceMotion={reduceMotion}
+            />
+          </AnimatePresence>
+        </li> : rows}
+      </ol></div>;
 }
 
 const OverlayTrackDetails = memo(function OverlayTrackDetails({ name, artist, cover, playing, connected, hasTrack }: {
@@ -183,15 +249,15 @@ export default function FullscreenAppOverlay({ kind }: { kind: 'lyrics' | 'track
     <Button variant="unstyled" title={label} aria-label={label} disabled={overlay.busy} onClick={() => void action()}>{children}</Button>;
   return <main ref={card} className="fullscreen-app-overlay" data-widget={kind} data-editing={editing} aria-label={kind === 'lyrics' ? '歌词悬浮组件' : '歌曲信息组件'}
     style={kind === 'track' ? { '--fullscreen-app-track-opacity': 1 - trackTransparency / 100 } as CSSProperties : undefined}>
-    {kind === 'track' && liquidGlass && <LiquidGlassSurface refract={false}/>}
+    {kind === 'track' && liquidGlass && <LiquidGlassSurface refract={false} />}
     {editing && <header className="overlay-widget-header">
-      <span aria-hidden="true"/>
+      <span aria-hidden="true" />
       <div>
         {control('完成编辑', () => overlay.setEditing(false), '完成')}
         {control(kind === 'lyrics' ? '关闭歌词组件' : '关闭歌曲信息组件', () => kind === 'lyrics' ? overlay.setLyricsVisible(false) : overlay.setTrackVisible(false), '关闭')}
       </div>
     </header>}
-    {kind === 'lyrics' ? <OverlayLyrics trackId={trackId} positionMs={player.state?.positionMs ?? 0} connected={player.connected}
+    {kind === 'lyrics' ? <OverlayLyrics trackId={trackId} positionMs={player.state?.positionMs ?? 0} playing={!!player.state?.playing} durationMs={player.state?.durationMs ?? 0} connected={player.connected}
       mode={overlay.state.lyricsMode} editing={editing} display={display} translation={translation} style={style} active={active} following={following} onManualScroll={() => setFollowing(false)} />
       : <OverlayTrack active={active} player={player.state} connected={player.connected} />}
     {kind === 'lyrics' && <FloatingLyricsControls playing={player.state?.requestedPlaying ?? player.state?.playing ?? false} pause={player.pause} resume={player.resume} />}

@@ -37,7 +37,7 @@ int main() {
         {std::ofstream out(fs::directory_iterator(directory)->path());
          out<<nlohmann::json{{"version",1},{"key",key},{"format","lrc"},{"savedAt",now},{"none",false},{"text","[00:01.00]Hello"}}.dump();}
         value=readCache(directory,key,now+1);
-        require(value && value->fresh && value->translationState==Translation::Unknown && !value->translationFresh,"v0.4 cache lost on upgrade");
+        require(value && value->fresh && value->translationState==Translation::Unknown && !value->translationFresh && value->timingRevision==0,"v0.4 cache lost on upgrade");
         CacheEntry translated;translated.text="[00:01.00]Hello\n[00:02.00]World";translated.translationState=Translation::Available;
         translated.translation="[00:01.00]你好\n[00:02.00]世界";
         require(writeCache(directory,key,translated,now),"translated cache write");
@@ -71,6 +71,20 @@ int main() {
         {nlohmann::json record;{std::ifstream in(stored);in>>record;}record["translationCheckedAt"]="broken";
          std::ofstream out(stored);out<<record;}
         require(readCache(directory,key,now+1)->text==none.text,"bad optional clock discarded original");
+        // Cache v3 stores optional word timings and degrades safely if damaged.
+        CacheEntry worded=translated;
+        worded.wordFormat="qrc";
+        worded.wordText="[1000,1000]Hel(1000,400)lo(1400,600)\n[2000,1000]Wor(2000,500)ld(2500,500)";
+        worded.timingRevision=1;
+        require(writeCache(directory,key,worded,now),"v3 word cache write");
+        const auto loadedWorded=readCache(directory,key,now+1);
+        require(loadedWorded && loadedWorded->wordFormat=="qrc" && loadedWorded->wordText==worded.wordText &&
+            loadedWorded->timingRevision==1,"v3 word cache read");
+        {nlohmann::json record;{std::ifstream in(stored);in>>record;}record["wordText"]=42;
+         std::ofstream out(stored);out<<record;}
+        const auto recovered=readCache(directory,key,now+1);
+        require(recovered && recovered->text==translated.text && recovered->translation==translated.translation &&
+            recovered->wordFormat.empty() && recovered->wordText.empty(),"damaged word cache discarded original or translation");
         for(int i=0;i<260;++i)require(writeCache(directory,"qq:"+std::to_string(i),{"",true},now),"bounded cache write");
         std::size_t count=0;for(const auto& file:fs::directory_iterator(directory))if(file.path().extension()==".json")++count;
         require(count<=256,"cache entry cap");

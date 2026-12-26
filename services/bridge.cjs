@@ -374,9 +374,9 @@ class Adapter {
         let result;
         try{result=require('./lyrics-result.cjs').foundLyrics(body.decodeContent);}
         catch{throw require('./lyrics-result.cjs').lyricsError('invalid_data','歌词内容无效');}
-        // Matching previews may include translations of this exact candidate.
+        // Matching previews may include translations & word timings of this exact candidate.
         // KRC damage or timeout never discards a valid LRC original.
-        if(request.includeTranslation===true)try {result.krc=await krc(4000);}
+        if(request.includeTranslation===true || request.includeWords===true)try {result.krc=await krc(4000);}
         catch(error){result.translationReason=require('./lyrics-result.cjs').errorReason(error);}
         return result;
       }

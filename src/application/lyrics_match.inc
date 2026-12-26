@@ -103,6 +103,7 @@ Json requestMatch(const Json& params) {
         const auto& track=matchCandidates[index];
         request={{"op","lyrics"},{"id",track.at("id")},{"platform",track.at("platform")},{"track",track},{"profileDir",profile.u8string()}};
         if(track.at("platform")=="kugou")request["includeTranslation"]=true;
+        else request["includeWords"]=true;
         const auto saved=cloud::readSession();const auto platform=track.at("platform").get<std::string>();
         request["session"]=saved.is_object()?(saved.value("platform","")=="multi"?saved.value("accounts",Json::object()).value(platform,Json(nullptr)):
             platform=="kugou"?saved:Json(nullptr)):Json(nullptr);
@@ -153,13 +154,20 @@ Json requestMatch(const Json& params) {
                 return {{"tracks",tracks},{"hasMore",data.value("hasMore",false)}};
             }
             if(data.at("outcome")=="none")return {{"selection",nullptr}};
-            if(data.at("outcome")!="found" || data.at("format")!="lrc")throw std::runtime_error("歌词格式无效");
+            if(data.at("outcome")!="found" || (data.at("format")!="lrc" && data.at("format")!="yrc"))throw std::runtime_error("歌词格式无效");
             auto text=data.at("text").get<std::string>();
             if(text.size()>musxi::lyrics::MaxOnlineLyricsBytes || !musxi::lyrics::normalizeText(text))throw std::runtime_error("歌词内容无效");
-            // The snapshot keeps the translation of this exact version alongside its original.
-            musxi::lyrics::CacheEntry entry;entry.text=text;attachTranslation(entry,data);
-            selection={{"text",text},{"offsetMs",0},{"platform",request.at("platform")},{"track",request.at("track")},
+            // The snapshot keeps the translation & word track of this exact version alongside its original.
+            musxi::lyrics::CacheEntry entry;entry.text=text;
+            if(data.at("format")=="yrc") {
+                auto entryCopy=lyricsEntry(data,std::nullopt);
+                entry=std::move(entryCopy);
+            } else {
+                attachTranslation(entry,data);
+            }
+            selection={{"text",entry.text},{"offsetMs",0},{"platform",request.at("platform")},{"track",request.at("track")},
                 {"translationState",musxi::lyrics::translationName(entry.translationState)},{"translation",entry.translation}};
+            if(!entry.wordFormat.empty()) {selection["wordFormat"]=entry.wordFormat;selection["wordText"]=entry.wordText;}
             if(entry.translationState!=musxi::lyrics::Translation::Unknown)selection["translationCheckedAt"]=lyricsNow();
             (void)musxi::lyrics::matchLyrics(selection);
             auto preview=lyricsReply("local","","local","matched",musxi::lyrics::matchLyrics(selection));

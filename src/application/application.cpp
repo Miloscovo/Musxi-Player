@@ -39,6 +39,7 @@
 #include "../audio/wasapi_player.hpp"
 #include "../cloud_bridge.hpp"
 #include "../lyrics/lyrics.hpp"
+#include "../lyrics/word_formats.hpp"
 #include "../lyrics/krc.hpp"
 #include "../lyrics/cache.hpp"
 #include "../lyrics/match.hpp"
