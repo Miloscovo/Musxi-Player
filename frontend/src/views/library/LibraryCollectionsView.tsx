@@ -86,7 +86,7 @@ export default function LibraryCollectionsView({
             <Button key={list.id} variant="unstyled" className="playlist" disabled={busy} onClick={() => onOpenPlaylist(list.id)}>
               <CoverImage url={list.cover}/>
               <div className="playlist-info">
-                <strong>{list.name}</strong>
+                <strong title={list.name}>{list.name}</strong>
                 <span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span>
               </div>
             </Button>

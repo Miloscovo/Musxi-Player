@@ -5,16 +5,25 @@
   :root {
     /* 1. Four-tier surface ladder & semantic ink/border/state tokens */
     --surface-canvas: #ffffff;
-    --surface-shell: #f1f3f4;
+    --surface-shell: #f5f6f8;
     --surface-dock: #fdfefe;
     --surface-elevated: #ffffff;
-    --surface-input: #f0f4f6;
+    --surface-input: rgba(15, 23, 42, 0.05);
     --surface-modal: #ffffff;
-    --border-subtle: #e7edf0;
-    --border-modal: #e2e8ec;
-    --ink-primary: #151d22;
-    --ink-muted: #5c6c7c;
-    --hover-surface: #eef2f4;
+    --border-subtle: rgba(15, 23, 42, 0.065);
+    --border-modal: rgba(15, 23, 42, 0.11);
+    --ink-primary: #15191f;
+    --ink-muted: #64707d;
+    --hover-surface: rgba(15, 23, 42, 0.045);
+    --selection-surface: rgba(15, 23, 42, 0.06);
+    --scrollbar-thumb: rgba(15, 23, 42, 0.20);
+    --glass-specular-top: rgba(255, 255, 255, 0.80);
+    --glass-specular-side: rgba(255, 255, 255, 0.36);
+    --glass-specular-bottom: rgba(15, 23, 42, 0.07);
+    --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.24), transparent 38%, transparent 74%, rgba(255, 255, 255, 0.08));
+    --elevation-ring: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    --aurora-content-alpha: 0.80;
+    --aurora-shell-alpha: 0.76;
 
     /* Semantic status colors */
     --state-danger: #c42b36;
@@ -22,6 +31,7 @@
     --state-info: #2459a3;
 
     /* 2. Accent mapping (default green tone) */
+    --tone-dark: #68c9a9;
     --accent-fill: #0a7c67;
     --accent-text: #0a7c67;
     --accent: var(--accent-fill);
@@ -68,28 +78,51 @@
     --z-toast: 80;
 
     /* 6. Typography & motion */
-    --font-sans: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring-snappy: linear(
+      0, 0.009, 0.036 2.6%, 0.145 5.8%, 0.45 12.2%, 0.692 18.4%, 0.858 24.8%,
+      0.96 31.6%, 1.012 38.6%, 1.024 45.2%, 1.015 54%, 1.002 68%, 0.999 82%, 1 100%
+    );
+    --ease-lyric-spring: linear(
+      0, 0.008, 0.031 2.8%, 0.125 6.4%, 0.39 13.6%, 0.625 20.8%, 0.798 28.4%,
+      0.912 36.8%, 0.976 46.2%, 1.006 56.8%, 1.012 67.5%, 1.004 82%, 1 100%
+    );
     --dur-fast: 120ms;
     --dur-normal: 200ms;
   }
 
   :root[data-theme="glass-light"] {
+    --surface-shell: #f6f8fa;
+    --surface-input: rgba(255, 255, 255, 0.62);
+    --border-subtle: rgba(15, 23, 42, 0.09);
+    --border-modal: rgba(15, 23, 42, 0.14);
     --hover-surface: rgba(21, 29, 34, 0.07);
+    --selection-surface: rgba(21, 29, 34, 0.08);
+    --accent-soft: color-mix(in srgb, var(--accent-fill) 13%, transparent);
   }
 
   :root[data-theme="dark"] {
-    --surface-canvas: #131313;
-    --surface-shell: #181818;
-    --surface-dock: #161616;
-    --surface-elevated: #1e1e1e;
-    --surface-input: #252525;
-    --surface-modal: #242424;
-    --border-subtle: #333333;
-    --border-modal: #383838;
-    --ink-primary: #f0f0f0;
-    --ink-muted: #ababab;
+    --surface-canvas: #111317;
+    --surface-shell: #16181e;
+    --surface-dock: #191c23;
+    --surface-elevated: #1c2027;
+    --surface-input: rgba(255, 255, 255, 0.07);
+    --surface-modal: #22262f;
+    --border-subtle: rgba(255, 255, 255, 0.075);
+    --border-modal: rgba(255, 255, 255, 0.12);
+    --ink-primary: #f1f4f7;
+    --ink-muted: #98a2ae;
     --hover-surface: rgba(255, 255, 255, 0.08);
+    --selection-surface: rgba(255, 255, 255, 0.08);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+    --glass-specular-top: rgba(255, 255, 255, 0.16);
+    --glass-specular-side: rgba(255, 255, 255, 0.07);
+    --glass-specular-bottom: rgba(0, 0, 0, 0.34);
+    --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.09), transparent 36%, transparent 72%, rgba(255, 255, 255, 0.03));
+    --elevation-ring: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --aurora-content-alpha: 0.62;
+    --aurora-shell-alpha: 0.56;
 
     --state-danger: #ef7a7f;
     --state-warning: #eab308;
@@ -109,17 +142,26 @@
   }
 
   :root[data-theme="glass"] {
-    --surface-canvas: #131313;
-    --surface-shell: #181818;
-    --surface-dock: #161616;
-    --surface-elevated: #1e1e1e;
-    --surface-input: #252525;
-    --surface-modal: #242424;
-    --border-subtle: #333333;
-    --border-modal: #383838;
-    --ink-primary: #f0f0f0;
-    --ink-muted: #ababab;
+    --surface-canvas: #0f1218;
+    --surface-shell: #141822;
+    --surface-dock: #161a23;
+    --surface-elevated: #1c2029;
+    --surface-input: rgba(255, 255, 255, 0.09);
+    --surface-modal: #202530;
+    --border-subtle: rgba(255, 255, 255, 0.095);
+    --border-modal: rgba(255, 255, 255, 0.14);
+    --ink-primary: #f4f7fb;
+    --ink-muted: #b4becc;
     --hover-surface: rgba(255, 255, 255, 0.08);
+    --selection-surface: rgba(255, 255, 255, 0.10);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.24);
+    --glass-specular-top: rgba(255, 255, 255, 0.20);
+    --glass-specular-side: rgba(255, 255, 255, 0.08);
+    --glass-specular-bottom: rgba(0, 0, 0, 0.32);
+    --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.11), transparent 36%, transparent 72%, rgba(255, 255, 255, 0.03));
+    --elevation-ring: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --aurora-content-alpha: 0.50;
+    --aurora-shell-alpha: 0.44;
 
     --state-danger: #ef7a7f;
     --state-warning: #eab308;
@@ -140,6 +182,7 @@
 
   /* Accent tone overrides (light & glass-light) */
   :root[data-tone="blue"] {
+    --tone-dark: #9dc6f7;
     --accent-fill: #3171c4;
     --accent-text: #2459a3;
     --accent: var(--accent-fill);
@@ -150,6 +193,7 @@
   }
 
   :root[data-tone="pink"] {
+    --tone-dark: #ff8fc7;
     --accent-fill: #ff69b4;
     --accent-text: #c23379;
     --accent: var(--accent-fill);
@@ -160,6 +204,7 @@
   }
 
   :root[data-tone="red"] {
+    --tone-dark: #ef7a7f;
     --accent-fill: #c23e43;
     --accent-text: #b32d33;
     --accent: var(--accent-fill);
@@ -214,6 +259,8 @@
     :root {
       --dur-fast: 0ms;
       --dur-normal: 0ms;
+      --ease-spring-snappy: linear;
+      --ease-lyric-spring: linear;
     }
   }
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import CardGridSkeleton from '../components/CardGridSkeleton';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../components/ui/context-menu';
 import type { useLibrary } from '../composables/useLibrary';
 import { platformNames, type DiscoveryKind, type DiscoveryResult, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
@@ -57,10 +58,21 @@ function useRecommendations(discover: ReturnType<typeof useLibrary>['discover'],
 function RecommendationStatus({ result, retry, label, kind, songCount }: ReturnType<typeof useRecommendations> & {label: string; kind: DiscoveryKind}) {
   if (!result) return <CardGridSkeleton count={kind === 'songs' ? songCount : 6}
     layout={kind === 'songs' ? 'discovery-songs' : 'discovery-playlists'} label={'正在加载' + label}/>;
-  if (result.status === 'failed') return <div className="discovery-status" role="status">
-    <span>{label}加载失败</span><Button variant="ghost" onClick={retry}>重试</Button>
-  </div>;
-  return result.rows.length ? null : <p className="discovery-status" role="status">暂无{label}</p>;
+  if (result.status === 'failed') return (
+    <EmptyState
+      className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+      role="status"
+      title={label + '加载失败'}
+      action={<Button variant="ghost" onClick={retry}>重试</Button>}
+    />
+  );
+  return result.rows.length ? null : (
+    <EmptyState
+      className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+      role="status"
+      title={'暂无' + label}
+    />
+  );
 }
 
 type DiscoveryProps = {
@@ -119,8 +131,13 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
           <ContextMenuTrigger asChild>
             <Button variant="unstyled" className="discovery-song" aria-label={'播放 ' + song.name}
               onClick={() => void library.playDiscovery(platform, song.id)}>
-              <CoverImage url={song.cover} size={300} animateLoading/>
-              <span className="discovery-song-info"><strong>{song.name}</strong><span>{song.artist}</span></span>
+              <span className="discovery-song-cover">
+                <CoverImage url={song.cover} size={300} animateLoading/>
+                <span className="discovery-song-play" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M8.5 5.5v13L19 12z"/></svg>
+                </span>
+              </span>
+              <span className="discovery-song-info"><strong title={song.name}>{song.name}</strong><span title={song.artist}>{song.artist}</span></span>
             </Button>
           </ContextMenuTrigger>
           <ContextMenuContent aria-label="歌曲操作">
@@ -128,16 +145,27 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
             <SongMenuActions song={song} library={library} selected={menuId === song.id}/>
           </ContextMenuContent>
         </ContextMenu>)}</div>}
-      </> : <div className="discovery-status"><span>登录{platformNames[platform]}查看{title}</span>
-        <Button variant="secondary" disabled={busy} onClick={() => signIn(platform)}>登录</Button></div>}
+      </> : (
+        <EmptyState
+          className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+          role="status"
+          title={'登录' + platformNames[platform] + '查看' + title}
+          action={<Button variant="secondary" disabled={busy} onClick={() => signIn(platform)}>登录</Button>}
+        />
+      )}
     </section>
     <section aria-labelledby="discovery-playlists">
       <h2 id="discovery-playlists">推荐歌单</h2>
       <RecommendationStatus {...playlists} kind="playlists" label="推荐歌单"/>
       {!!playlists.result?.rows.length && <div className="playlist-grid discovery-playlists">{playlists.result.rows.map(list =>
         <Button key={list.id} variant="unstyled" className="playlist" disabled={busy} onClick={() => open(list)}>
-          <CoverImage url={list.cover} animateLoading/>
-          <span className="playlist-info"><strong>{list.name}</strong>{list.count > 0 && <span>{list.count} 首</span>}</span>
+          <span className="discovery-playlist-cover">
+            <CoverImage url={list.cover} animateLoading/>
+            <span className="discovery-play-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8.5 5.5v13L19 12z"/></svg>
+            </span>
+          </span>
+          <span className="playlist-info"><strong title={list.name}>{list.name}</strong>{list.count > 0 && <span>{list.count} 首</span>}</span>
         </Button>)}</div>}
     </section>
   </>;

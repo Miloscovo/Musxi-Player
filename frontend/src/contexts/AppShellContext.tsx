@@ -15,6 +15,9 @@ export interface AppShellContextValue {
   transparency: number;
   onTransparency?: (value: number) => void;
   updates?: AppUpdates;
+  onOpenUpdates?: () => void;
+  compact?: boolean;
+  lyricsOpen?: boolean;
   shortcuts: ShortcutsController;
   overlay: ReturnType<typeof useFullscreenAppOverlay>;
   wallpaper?: WallpaperController;

@@ -75,41 +75,49 @@ export default function PlayerDock({
 }: PlayerDockProps) {
   const popoverSide = playerLayout === 'topbar' ? 'bottom' : 'top';
   return <section ref={playerElement} className="player" data-player-layout={playerLayout} data-lyrics-mode={lyricsOpen && !compact || undefined} data-lyrics-collapsed={playerCollapsed || undefined} aria-label="播放器" aria-busy={loading} onClickCapture={event => {
-    // Menus and lyrics need the full viewport rather than a clipped player strip.
-    if (compact && (event.target as Element).closest('[aria-haspopup],.lyrics-toggle,.queue-control')) void onSetCompact(false);
+    if (compact && (event.target as Element).closest('[aria-haspopup],.queue-control')) void onSetCompact(false);
   }}>
-    {liquidGlass && <LiquidGlassSurface/>}
     {shellEnabled && <Button variant="unstyled" ref={playerRail} className="player-rail" hidden={playerCollapsed} data-state={compact ? 'collapsed' : 'expanded'} disabled={compactBusy || playerCollapsed}
       aria-label={railLabel} aria-expanded={!compact && !playerCollapsed}
       title={railLabel} onClick={onToggleRail} />}
-    <div className="player-content" inert={playerCollapsed}>
-      <PlayerSeekBar />
+    <div className="player-surface" data-player-layout={playerLayout}>
+      {liquidGlass && <LiquidGlassSurface />}
+      <div className="player-content" inert={playerCollapsed}>
+        <div className="player-now-capsule">
+          <PlayerSeekBar />
 
-      <div className="player-track" inert={lyricsOpen && !compact}><Button variant="unstyled" className="lyrics-toggle" aria-expanded={lyricsOpen}
-        aria-label={lyricsOpen ? '收起歌词页' : '展开歌词页'} title={lyricsOpen ? '收起歌词' : '查看歌词'} onClick={onToggleLyrics}>
-        <CoverImage url={currentTrack?.cover || ''} size={300} animateLoading />
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={lyricsOpen ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'}/></svg>
-      </Button>
-      <div className="track"><div className="playback-title"><h2 id="playback" title={currentTrack?.name}>{currentTrack?.name || '尚未选择歌曲'}</h2>
-        <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''}/></div>
-        <p>{currentTrack?.artist || status}</p></div>
-      </div>
+          <div className="player-track" inert={lyricsOpen && !compact}><Button variant="unstyled" className="lyrics-toggle" aria-expanded={lyricsOpen}
+            aria-label={lyricsOpen ? '收起歌词页' : '展开歌词页'} title={lyricsOpen ? '收起歌词' : '查看歌词'} onClick={onToggleLyrics}>
+            <CoverImage url={currentTrack?.cover || ''} size={300} animateLoading />
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={lyricsOpen ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'} /></svg>
+          </Button>
+            <div className="track"><div className="playback-title"><h2 id="playback" title={currentTrack?.name}>{currentTrack?.name || '尚未选择歌曲'}</h2>
+              <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''} popoverSide={popoverSide} /></div>
+              <p title={currentTrack?.artist || undefined}>{currentTrack?.artist || status}</p></div>
+          </div>
+        </div>
 
-      {state && <PlayerActions library={library} currentId={currentTrack ? trackId : ''} onNotice={onNotice} popoverSide={popoverSide}>
-        <PlayerControl variant="unstyled" aria-label="上一首" onClick={() => library.skip(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13"/><path d="M18.5 5.5v13L8 12z"/></svg></PlayerControl>
-        <PlayerControl variant="unstyled" className="play-button" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!connected || !state.opened} onClick={() => wantsPlay ? void playerStore.pause() : void playerStore.resume()}>
-          {wantsPlay ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="3.5" height="14" rx="1.2"/></svg> :
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L19 12z"/></svg>}
-        </PlayerControl>
+        {state && <PlayerActions library={library} currentId={currentTrack ? trackId : ''} onNotice={onNotice} popoverSide={popoverSide}>
+          <PlayerControl variant="unstyled" aria-label="上一首" onClick={() => library.skip(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13" /><path d="M18.5 5.5v13L8 12z" /></svg></PlayerControl>
+          <PlayerControl variant="unstyled" className="play-button" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!connected || !state.opened} onClick={() => wantsPlay ? void playerStore.pause() : void playerStore.resume()}>
+            {wantsPlay ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2" /><rect x="13.5" y="5" width="3.5" height="14" rx="1.2" /></svg> :
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L19 12z" /></svg>}
+          </PlayerControl>
 
-        <PlayerControl variant="unstyled" aria-label="下一首" onClick={() => library.skip(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5v13"/><path d="M5.5 5.5v13L16 12z"/></svg></PlayerControl>
-      </PlayerActions>}
-      <div className="player-side">{desktop.state.enabled && <PlayerControl variant="unstyled" className="desktop-lyrics-toggle" aria-label="歌词悬浮组件"
-        aria-pressed={desktop.state.visible} title={desktop.state.visible ? '关闭歌词悬浮组件' : '打开歌词悬浮组件'} onClick={() => void desktop.setVisible(!desktop.state.visible)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="4.5" width="18.4" height="15" rx="4"/><text x="12" y="16.1" textAnchor="middle">词</text></svg>
-      </PlayerControl>}<PlayerVolumeControl onMute={onMute} />
+          <PlayerControl variant="unstyled" aria-label="下一首" onClick={() => library.skip(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5v13" /><path d="M5.5 5.5v13L16 12z" /></svg></PlayerControl>
+        </PlayerActions>}
+        <div className="player-side">{desktop.state.enabled && <PlayerControl variant="unstyled" className="desktop-lyrics-toggle" aria-label="歌词悬浮组件"
+          aria-pressed={desktop.state.visible} title={desktop.state.visible ? '关闭歌词悬浮组件' : '打开歌词悬浮组件'} onClick={() => void desktop.setVisible(!desktop.state.visible)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="4.5" width="18.4" height="15" rx="4" /><text x="12" y="16.1" textAnchor="middle">词</text></svg>
+        </PlayerControl>}<PlayerVolumeControl onMute={onMute} />
 
-      <QueuePanel library={library} drawerOpen={queueOpen} onToggleDrawer={onToggleQueue} popoverSide={popoverSide} />
+          <QueuePanel library={library} drawerOpen={queueOpen} onToggleDrawer={onToggleQueue} popoverSide={popoverSide} />
+        {lyricsOpen && !compact && !playerCollapsed && (
+          <PlayerControl variant="unstyled" className="lyrics-dock-collapse" aria-label="收起播放栏" aria-expanded={true} title="收起播放栏" onClick={onToggleRail}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </PlayerControl>
+        )}
+        </div>
       </div>
     </div>
     {children}

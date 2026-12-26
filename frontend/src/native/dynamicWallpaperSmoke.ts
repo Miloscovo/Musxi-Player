@@ -58,7 +58,7 @@ async function verifyLyricsBackground() {
   const render = (cover: string) => root.render(createElement('div', null,
     createElement(AppearanceSettings, {appearance:{mode:'light',tone:'green',transparent:false},onAppearance:()=>{},transparency:50,onTransparency:()=>{},dynamicWallpaperEnabled:true}),
     createElement(LyricsView, {trackId:'',now:{name:'Smoke',artist:'',cover},fallbackCover:image,positionMs:0,playing:false,canSeek:false,
-      onSeek:()=>{},onClose:()=>{},onEntered:()=>{},bottomOffset:0,onExpandPlayer:()=>{},onPlayerCover:()=>{}})));
+      onSeek:()=>{},onClose:()=>{},onEntered:()=>{},bottomOffset:0,onExpandPlayer:()=>{}})));
   const page = () => fixture.querySelector<HTMLElement>('.lyrics-page')!;
   const choice = (index: number) => fixture.querySelectorAll<HTMLButtonElement>('[aria-labelledby=lyrics-background-label] button')[index];
   try {

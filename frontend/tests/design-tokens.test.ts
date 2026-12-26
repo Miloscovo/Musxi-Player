@@ -112,4 +112,67 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(styleCss, /zoom\s*:\s*\.?82/);
   assert.match(styleCss, /main\.app-shell\[data-player-layout="topbar"\]\s+\.floating-notice-layer\s*\{\s*bottom:\s*16px/);
   assert.match(styleCss, /@container\s+library-content\s*\(max-width:\s*780px\)/);
+
+  const appTsx = readFileSync(path.join(srcDir, 'App.tsx'), 'utf8');
+  const lyricsViewTsx = readFileSync(path.join(srcDir, 'views/LyricsView.tsx'), 'utf8');
+  assert.doesNotMatch(appTsx, /clipLyricsPlayer|onPlayerCover|\.style\.clipPath/);
+  assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
+  assert.match(appTsx, /'--lyrics-cover-height': playerCollapsed \? .*playerHeight.* : undefined/);
+  assert.match(appTsx, /'--preview-space': .*previewSpace/);
+  assert.match(appTsx, /'--notice-height': .*noticeHeight/);
+  assert.doesNotMatch(appTsx, /style\.setProperty\('--(?:preview-space|notice-height)'/);
+  assert.match(styleCss, /@property --lyrics-cover-height\s*\{[^}]*inherits:\s*true/);
+  assert.match(styleCss, /transition:\s*--lyrics-cover-height\s/);
+  assert.match(styleCss, /\.player\[data-lyrics-mode\]\s*\{[^}]*clip-path:\s*inset\(var\(--lyrics-cover-height\)/);
+  assert.match(styleCss, /\.lyrics-page\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-cover-height\)/);
+
+  for (const deadSelector of [
+    /\.brand\b/,
+    /\.hero\b/,
+    /\.art\b/,
+    /\.now-playing\b/,
+    /\.modal-backdrop\b/,
+    /\.pagination\b/,
+    /\.search-form\b/,
+    /\.track-id\b/,
+    /\.note\b/,
+    /\.eyebrow\b/,
+    /\.extension-card\s*\{/,
+    /\.connection\b/,
+  ]) {
+    assert.doesNotMatch(styleCss, deadSelector, `dead legacy selector ${deadSelector} should stay removed`);
+  }
+  assert.match(styleCss, /\.settings-card\s*\{/);
+  assert.match(styleCss, /\.ui-skeleton\s*\{/);
+  assert.match(styleCss, /\.lyrics-preview\s*\{[^}]*width:\s*min\(560px,\s*100%\)/);
+  assert.match(styleCss, /\.playlist-hero\s*\{/);
+  assert.match(styleCss, /\.queue-source-badge\[data-borrowed="true"\]/);
+  assert.match(styleCss, /\.playback-platform\[data-borrowed-source="true"\]/);
+  assert.match(styleCss, /\.lyrics-aurora-background\s*\{/);
+  assert.match(styleCss, /\.lyrics-aurora-blob\s*\{/);
+  assert.match(styleCss, /\.lyrics-page:is\(\[data-cover-background\],\[data-aurora-background\]\)\s*\{[^}]*--accent-soft:/);
+  assert.match(styleCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.lyrics-aurora-blob\s*\{\s*animation:\s*none/);
+  assert.match(styleCss, /\.player-surface\s*\{[^}]*border-radius:\s*18px/);
+  assert.match(styleCss, /\.play-controls\s+\.play-button\s*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
+  assert.match(styleCss, /\.playlist-hero-primary[^{]*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*transform:\s*scale\(1\)/);
+  assert.match(liquidGlassCss, /\.liquid-glass-warp\s*\{\s*display:\s*none/);
+  assert.match(styleCss, /\.sidebar-update-dot\s*\{/);
+  assert.match(styleCss, /--scrollbar-thumb/);
+  assert.doesNotMatch(styleCss, /\.app-ambient-blob:where\(\.blob-1\)[^{]*\{[^}]*animation:/);
+  assert.match(styleCss, /\.app-ambient-layer\s*\{/);
+  assert.match(styleCss, /\.sidebar-account-pill\s*\{/);
+  assert.match(styleCss, /\.queue-song-cover\s*\{/);
+  assert.match(styleCss, /\.song\.track-row\.active\s*\{/);
+  assert.match(styleCss, /\.lyrics-toggle\s*>\s*svg\s*\{/);
+  assert.match(styleCss, /@keyframes\s+track-loading\s*\{/);
+  assert.doesNotMatch(styleCss, /62%,\s*transparent/);
+
+  assert.match(styleCss, /\.queue-pages input\s*\{[^}]*appearance:\s*textfield/);
+  assert.match(styleCss, /\.queue-pages input::-webkit-inner-spin-button/);
+  assert.match(styleCss, /button\{border:0;background:transparent;color:inherit;cursor:pointer\}/);
+  assert.doesNotMatch(styleCss, /\.play-button\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.doesNotMatch(styleCss, /\.lyrics-inline-play\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.lyrics-toggle\s*>\s*svg\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px/);
 });

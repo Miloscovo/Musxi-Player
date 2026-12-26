@@ -1,5 +1,9 @@
 param([Parameter(Mandatory=$true)][string]$HostPath)
 $ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+$menuItems=[System.Windows.Automation.PropertyCondition]::new(
+ [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+ [System.Windows.Automation.ControlType]::MenuItem)
 Add-Type @'
 using System;
 using System.Text;
@@ -107,7 +111,13 @@ function Open-Menu {
   },[IntPtr]::Zero)
   $script:content -ne [IntPtr]::Zero
  } 'Tray menu CEF renderer did not start'
- Start-Sleep -Milliseconds 700
+ # The renderer HWND can precede React mounting and the native lyrics subscription.
+ # Wait for all four menu items, including the initially disabled lock action.
+ Wait-For {
+  $menu=[System.Windows.Automation.AutomationElement]::FromHandle($panel)
+  $items=$menu.FindAll([System.Windows.Automation.TreeScope]::Descendants,$menuItems)
+  $items.Count -eq 4 -and !$items[3].Current.IsOffscreen
+ } 'Tray menu did not finish rendering the lyrics actions'
  return $script:content
 }
 # PowerShell is DPI-unaware; without this, window and cursor coordinates are
@@ -163,7 +173,10 @@ try {
  [void][TrayCheck]::SetWindowPos($window,[IntPtr]::Zero,$beforeResize.left,$beforeResize.top,
   $beforeResize.right-$beforeResize.left,$beforeResize.bottom-$beforeResize.top,0x14)
  Start-Sleep -Milliseconds 400
- [void][TrayCheck]::SetCursorPos(300,300)
+ # Keep the pointer outside the lyrics window so hover editing cannot override the lock.
+ $monitor=New-Object TrayCheck+MonitorInfo;$monitor.size=[Runtime.InteropServices.Marshal]::SizeOf($monitor)
+ [void][TrayCheck]::GetMonitorInfo([TrayCheck]::MonitorFromPoint($originalCursor,2),[ref]$monitor)
+ [void][TrayCheck]::SetCursorPos(($monitor.work.left+10),($monitor.work.bottom-10))
  if((Find-TestWindow 'MusxiFullscreenAppOverlay') -ne [IntPtr]::Zero) {
   $content=Open-Menu;Click-Menu $content 60
   Wait-For { (Find-TestWindow 'MusxiFullscreenAppOverlay') -eq [IntPtr]::Zero } 'Existing desktop lyrics did not close'
@@ -206,9 +219,7 @@ try {
  Start-Sleep -Milliseconds 500
  if($app.HasExited){throw 'Tray minimize terminated the application'}
  if(-not [TrayCheck]::IsWindowVisible($desktop)){throw 'Main hide also hid desktop lyrics'}
- $monitor=New-Object TrayCheck+MonitorInfo;$monitor.size=[Runtime.InteropServices.Marshal]::SizeOf($monitor)
- [void][TrayCheck]::GetMonitorInfo([TrayCheck]::MonitorFromPoint($originalCursor,2),[ref]$monitor)
- [void][TrayCheck]::SetCursorPos(($monitor.work.left+300),($monitor.work.top+300))
+ [void][TrayCheck]::SetCursorPos(($monitor.work.left+10),($monitor.work.bottom-10))
  $content=Open-Menu
  if([TrayCheck]::IsWindowVisible($window)){throw 'Opening the tray menu restored the main window'}
  Click-Menu $content 24
@@ -233,7 +244,8 @@ try {
  $expandedBounds=New-Object TrayCheck+Rect;[void][TrayCheck]::GetWindowRect($window,[ref]$expandedBounds)
  $client=New-Object TrayCheck+Rect;[void][TrayCheck]::GetClientRect($window,[ref]$client)
  $mainDpi=[TrayCheck]::GetDpiForWindow($window)/96.0
- $dockHeight=if($client.right/$mainDpi -le 900){88}else{110}
+ # The floating dock has the same 102 DIP height at both responsive widths.
+ $dockHeight=102
  Click-At $window ([int]($client.right/2)) ([int]($client.bottom-$dockHeight*$mainDpi))
  Wait-For {
   $compactBounds=New-Object TrayCheck+Rect;[void][TrayCheck]::GetWindowRect($window,[ref]$compactBounds)
