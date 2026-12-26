@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AlertDescription } from './ui/alert';
+import { Toast, ToastDescription } from './ui/toast';
 
 export type Message = { text: string; error?: boolean; token?: string };
 type VisibleMessage = Message & { id: number };
@@ -9,9 +9,9 @@ function TimedAlert({ message, onExpire }: { message: VisibleMessage; onExpire: 
     const timer = window.setTimeout(() => onExpire(message.id), 3000);
     return () => window.clearTimeout(timer);
   }, [message.id, onExpire]);
-  return <Alert variant={message.error ? 'destructive' : 'default'} role={message.error ? 'alert' : 'status'}>
-    <AlertDescription>{message.text}</AlertDescription>
-  </Alert>;
+  return <Toast variant={message.error ? 'destructive' : 'default'} role={message.error ? 'alert' : 'status'}>
+    <ToastDescription>{message.text}</ToastDescription>
+  </Toast>;
 }
 
 export default function MessageAlerts({ messages }: { messages: Record<string, Message> }) {

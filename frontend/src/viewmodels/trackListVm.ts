@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import { useCollectionRows } from '../composables/useCollectionRows.ts';
 import type { useLibrary } from '../composables/useLibrary.ts';
@@ -49,20 +49,32 @@ export function createDebouncedScheduler(delayMs: number, callback: () => void):
   };
 }
 
-export function useDebouncedValue<T>(value: T, delayMs = 150): T {
+export function createDebouncedValueControl<T>(delayMs: number, commit: (value: T) => void) {
+  let latest: T;
+  const scheduler = createDebouncedScheduler(delayMs, () => commit(latest));
+  return {
+    schedule(value: T) {
+      latest = value;
+      scheduler.schedule();
+      if (value === '') scheduler.flushNow();
+    },
+    flush: scheduler.flushNow,
+    cancel: scheduler.cancel,
+  };
+}
+
+function useDebouncedValueControl<T>(value: T, delayMs = 150): readonly [T, () => void] {
   const [debounced, setDebounced] = useState<T>(value);
-
+  const control = useMemo(() => createDebouncedValueControl<T>(delayMs, setDebounced), [delayMs]);
   useEffect(() => {
-    if (typeof value === 'string' && value === '') {
-      setDebounced(value);
-      return;
-    }
-    const scheduler = createDebouncedScheduler(delayMs, () => setDebounced(value));
-    scheduler.schedule();
-    return () => scheduler.cancel();
-  }, [value, delayMs]);
+    control.schedule(value);
+    return control.cancel;
+  }, [control, value]);
+  return [debounced, control.flush];
+}
 
-  return debounced;
+export function useDebouncedValue<T>(value: T, delayMs = 150): T {
+  return useDebouncedValueControl(value, delayMs)[0];
 }
 
 export interface TrackListScrollBox {
@@ -151,6 +163,7 @@ export interface TrackListVmOptions {
 export interface TrackListVm {
   rows: Track[];
   playlistFilter: string;
+  flushPlaylistFilter: () => void;
   waitingForPlaylist: boolean;
   tracksVisible: boolean;
   songScroll: RefObject<HTMLDivElement | null>;
@@ -159,6 +172,7 @@ export interface TrackListVm {
   listOffset: number;
   skeletonPageRows: number;
   scrollbarVisible: boolean;
+  scrollPlaylist: boolean;
   loadMore: () => Promise<void>;
   checkLoadMore: () => void;
   resetScroll: () => void;
@@ -180,7 +194,7 @@ export function useTrackListVm({
   pageScrollRef,
 }: TrackListVmOptions): TrackListVm {
   const { state, page } = lib;
-  const debouncedQuery = useDebouncedValue(playlistQuery, 150);
+  const [debouncedQuery, flushPlaylistFilter] = useDebouncedValueControl(playlistQuery, 150);
   const { rows, playlistFilter, waitingForPlaylist } = useCollectionRows({
     state,
     view,
@@ -214,9 +228,12 @@ export function useTrackListVm({
     [widthSource],
   );
 
+  const pendingScroll = useRef<{ element: HTMLDivElement; top: number } | null>(null);
+  const [scrollPlaylist, setScrollPlaylist] = useState(false);
+  const viewport = scrollPlaylist ? contentRef : songScroll;
   const virtualSongs = useVirtualizer({
     count: tracksVisible ? rows.length : 0,
-    getScrollElement: () => songScroll.current,
+    getScrollElement: () => viewport.current,
     getItemKey: index => rows[index].id,
     estimateSize: () => getRowHeight(),
     scrollMargin: listOffset,
@@ -224,9 +241,38 @@ export function useTrackListVm({
     useFlushSync: false,
   });
 
-  // Headers stay outside the song viewport; only the list padding offsets rows.
+  // Measure the unscrolled header and minimum table size in either layout.
+  // A notification can change the required clearance without resizing the window.
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const songs = songScroll.current;
+    const table = songs?.parentElement;
+    if (!content || !songs || !table || !content.querySelector(':scope > .playlist-hero')) {
+      setScrollPlaylist(false);
+      return;
+    }
+    const measure = () => {
+      const top = table.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop;
+      const available = content.clientHeight - top - parseFloat(getComputedStyle(content).paddingBottom);
+      const shared = available < parseFloat(getComputedStyle(table).minHeight);
+      if (shared === scrollPlaylist) return;
+      // Preserve the top song and its partially clipped pixels across scrollports.
+      const header = songs.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop;
+      pendingScroll.current = shared
+        ? { element: content, top: songs.scrollTop > 0 ? songs.scrollTop + header : 0 }
+        : { element: songs, top: Math.max(0, content.scrollTop - virtualSongs.options.scrollMargin) };
+      setScrollPlaylist(shared);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    for (const child of Array.from(content.children)) observer.observe(child, { box: 'border-box' });
+    measure();
+    return () => observer.disconnect();
+  }, [contentRef, tracksVisible, view, requestedPlaylist, layoutKey, scrollPlaylist, virtualSongs]);
+
+  // The virtualizer's scroll margin includes the header in the shared viewport.
   const measureListOffset = useCallback(() => {
-    const element = songScroll.current;
+    const element = viewport.current;
     const list = songList.current;
     if (!element || !list) return;
     const { offset, skeletonRows } = computeTrackListLayout(
@@ -237,18 +283,17 @@ export function useTrackListVm({
     );
     setListOffset(prev => (prev === offset ? prev : offset));
     setSkeletonPageRows(prev => (prev === skeletonRows ? prev : skeletonRows));
-  }, [widthSource, getRowHeight]);
+  }, [widthSource, getRowHeight, viewport]);
 
   useLayoutEffect(() => {
     measureListOffset();
   }, [measureListOffset, tracksVisible, rows.length, showTracks, view, requestedPlaylist, layoutKey]);
 
   // Apply after React commits the new virtual height so the old scroll range cannot clamp it.
-  const pendingScroll = useRef<{ element: HTMLDivElement; top: number } | null>(null);
   useLayoutEffect(() => {
     const pending = pendingScroll.current;
     pendingScroll.current = null;
-    if (pending && pending.element === songScroll.current) pending.element.scrollTop = pending.top;
+    if (pending && pending.element === viewport.current) pending.element.scrollTop = pending.top;
   });
 
   useLayoutEffect(() => {
@@ -261,7 +306,7 @@ export function useTrackListVm({
       containerWidthRef.current = nextContainerWidth;
       const nextHeight = getRowHeight();
       if (rowHeight !== nextHeight) {
-        const scroll = songScroll.current;
+        const scroll = viewport.current;
         if (scroll) {
           pendingScroll.current = {
             element: scroll,
@@ -275,7 +320,7 @@ export function useTrackListVm({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [contentRef, virtualSongs, measureListOffset, getRowHeight]);
+  }, [contentRef, virtualSongs, measureListOffset, getRowHeight, viewport]);
 
   const resetScroll = useCallback(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
@@ -286,7 +331,7 @@ export function useTrackListVm({
 
   useEffect(() => {
     function updateScrollbarVisibility(event: PointerEvent) {
-      const element = songScroll.current || pageScrollRef.current;
+      const element = songScroll.current ? viewport.current : pageScrollRef.current;
       if (!element) {
         setScrollbarVisible(false);
         return;
@@ -297,7 +342,7 @@ export function useTrackListVm({
     }
     window.addEventListener('pointermove', updateScrollbarVisibility, { passive: true });
     return () => window.removeEventListener('pointermove', updateScrollbarVisibility);
-  }, [pageScrollRef]);
+  }, [pageScrollRef, viewport]);
 
   const activePlaylistKey = view === 'library' && showTracks ? requestedPlaylist : '';
   useLayoutEffect(() => {
@@ -350,9 +395,9 @@ export function useTrackListVm({
     }
     // Wait for accumulated rows to render before checking the scroll height.
     if (!rows.length && (view === 'search' ? state?.search.length : state?.tracks.length)) return;
-    const element = songScroll.current;
+    const element = viewport.current;
     if (element && element.scrollHeight - element.scrollTop - element.clientHeight <= 140) void loadMore();
-  }, [view, showTracks, playlistFilter, loadMore, rows.length, state?.search.length, state?.tracks.length]);
+  }, [view, showTracks, playlistFilter, loadMore, viewport, rows.length, state?.search.length, state?.tracks.length]);
 
   checkLoadMoreRef.current = checkLoadMore;
 
@@ -363,6 +408,7 @@ export function useTrackListVm({
   return {
     rows,
     playlistFilter,
+    flushPlaylistFilter,
     waitingForPlaylist,
     tracksVisible,
     songScroll,
@@ -371,6 +417,7 @@ export function useTrackListVm({
     listOffset,
     skeletonPageRows,
     scrollbarVisible,
+    scrollPlaylist,
     loadMore,
     checkLoadMore,
     resetScroll,

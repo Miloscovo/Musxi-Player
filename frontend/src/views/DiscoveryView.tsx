@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import CardGridSkeleton from '../components/CardGridSkeleton';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../components/ui/context-menu';
 import type { useLibrary } from '../composables/useLibrary';
 import { platformNames, type DiscoveryKind, type DiscoveryResult, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
@@ -57,10 +58,21 @@ function useRecommendations(discover: ReturnType<typeof useLibrary>['discover'],
 function RecommendationStatus({ result, retry, label, kind, songCount }: ReturnType<typeof useRecommendations> & {label: string; kind: DiscoveryKind}) {
   if (!result) return <CardGridSkeleton count={kind === 'songs' ? songCount : 6}
     layout={kind === 'songs' ? 'discovery-songs' : 'discovery-playlists'} label={'正在加载' + label}/>;
-  if (result.status === 'failed') return <div className="discovery-status" role="status">
-    <span>{label}加载失败</span><Button variant="ghost" onClick={retry}>重试</Button>
-  </div>;
-  return result.rows.length ? null : <p className="discovery-status" role="status">暂无{label}</p>;
+  if (result.status === 'failed') return (
+    <EmptyState
+      className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+      role="status"
+      title={label + '加载失败'}
+      action={<Button variant="ghost" onClick={retry}>重试</Button>}
+    />
+  );
+  return result.rows.length ? null : (
+    <EmptyState
+      className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+      role="status"
+      title={'暂无' + label}
+    />
+  );
 }
 
 type DiscoveryProps = {
@@ -128,8 +140,14 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
             <SongMenuActions song={song} library={library} selected={menuId === song.id}/>
           </ContextMenuContent>
         </ContextMenu>)}</div>}
-      </> : <div className="discovery-status"><span>登录{platformNames[platform]}查看{title}</span>
-        <Button variant="secondary" disabled={busy} onClick={() => signIn(platform)}>登录</Button></div>}
+      </> : (
+        <EmptyState
+          className="discovery-status tw:min-h-12 tw:flex-row tw:flex-wrap tw:justify-start tw:gap-2.5 tw:px-4 tw:py-3 tw:text-left"
+          role="status"
+          title={'登录' + platformNames[platform] + '查看' + title}
+          action={<Button variant="secondary" disabled={busy} onClick={() => signIn(platform)}>登录</Button>}
+        />
+      )}
     </section>
     <section aria-labelledby="discovery-playlists">
       <h2 id="discovery-playlists">推荐歌单</h2>
