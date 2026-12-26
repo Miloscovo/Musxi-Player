@@ -85,7 +85,8 @@ export default function App() {
     requestAnimationFrame(() => {
       if (playerElement.current?.matches('[data-lyrics-mode]:not([data-lyrics-collapsed])') &&
           !document.querySelector('.queue-drawer:not([inert])')) {
-        playerRail.current?.focus({ preventScroll: true });
+        const focusTarget = playerRail.current ?? playerElement.current?.querySelector<HTMLButtonElement>('.lyrics-dock-collapse');
+        focusTarget?.focus({ preventScroll: true });
       }
     });
   }, []);
@@ -273,7 +274,7 @@ export default function App() {
           <LibraryView playback={state} onResume={handleResume} showUpdates={showUpdates} />
         </motion.div>
         <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
-          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" blocked={blockBackground} trackId={trackId} now={currentTrack} fallbackCover={smallCover}
+          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" blocked={blockBackground} pageVisible={dynamicWallpaper.visible} trackId={trackId} now={currentTrack} fallbackCover={smallCover}
             playing={!!state?.playing && dynamicWallpaper.visible} wantsPlay={wantsPlay}
             canSeek={connected && !!state?.opened && !!state.durationMs} durationMs={state?.durationMs ?? 0}
             canControl={connected && !!state?.opened} onTogglePlay={handleLyricsTogglePlay} onPrev={handleLyricsPrev} onNext={handleLyricsNext}

@@ -27,6 +27,7 @@ const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embe
 
 export default function LyricsView({
   blocked = false,
+  pageVisible = true,
   trackId,
   now,
   fallbackCover,
@@ -46,6 +47,7 @@ export default function LyricsView({
   onExpandPlayer,
 }: {
   blocked?: boolean;
+  pageVisible?: boolean;
   trackId: string;
   now?: LibraryState['now'];
   positionMs?: number;
@@ -128,6 +130,17 @@ export default function LyricsView({
   }
   const backgroundImage = background === 'cover' && now?.cover && coverColor.url === now.cover ? coverColor.image : '';
   const auroraActive = background === 'aurora';
+  const [docVisible, setDocVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const syncVisibility = () => setDocVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
+  const isVisible = pageVisible && docVisible;
+  const wasVisibleRef = useRef(isVisible);
+  const animateStage = playing && present && isVisible;
   const activeAurora = auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
   useEffect(() => { setMatching(false); }, [trackId]);
   const sectionRef = useRef<HTMLElement>(null);
@@ -190,13 +203,20 @@ export default function LyricsView({
   useLayoutEffect(() => {
     const container = list.current;
     const row = container?.children[Math.max(0, active)] as HTMLElement | undefined;
+    const justShown = !wasVisibleRef.current && isVisible;
+    wasVisibleRef.current = isVisible;
+    if (!isVisible) {
+      scrollAnimation.current?.stop();
+      scrollAnimation.current = null;
+      return;
+    }
     if (!container || !row) return;
     const recentlyScrolled = () => Date.now() - userScroll.current < 3000;
     const centeredTop = () => row.offsetTop + (row.clientHeight - container.clientHeight) / 2;
     const start = container.scrollTop;
     let target = centeredTop();
     if (!recentlyScrolled()) {
-      if (reduced) container.scrollTop = target;
+      if (reduced || justShown) container.scrollTop = target;
       else scrollAnimation.current = animate(0, 1, {
         ...lyricScrollTransition,
         onUpdate: progress => { container.scrollTop = start + (target - start) * progress; },
@@ -215,7 +235,7 @@ export default function LyricsView({
       resize.disconnect();
       scrollAnimation.current?.stop(); scrollAnimation.current = null;
     };
-  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced]);
+  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced, isVisible]);
   const markScrolled = () => { userScroll.current = Date.now(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
   const message = !trackId ? '尚未播放歌曲' : loading ? '正在加载歌词…' : failed ? '歌词加载失败，请检查网络后重试' :
     !lines.length ? (lyrics?.platform && lyrics.platform !== 'local' ? '这首歌在平台上暂无歌词' : '暂无歌词') : '';
@@ -276,7 +296,7 @@ export default function LyricsView({
     >
       {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt="" /></div>}
       {auroraActive && (
-        <div className="lyrics-aurora-background" data-playing={playing ? 'true' : 'false'} aria-hidden="true">
+        <div className="lyrics-aurora-background" data-playing={animateStage ? 'true' : 'false'} aria-hidden="true">
           <span className="lyrics-aurora-blob blob-1" />
           <span className="lyrics-aurora-blob blob-2" />
           <span className="lyrics-aurora-blob blob-3" />
@@ -304,7 +324,7 @@ export default function LyricsView({
         {playerStyle === 'vinyl' ? (
           <VinylCover
             url={now?.cover || ''}
-            playing={playing}
+            playing={animateStage}
             fallbackImage={fallbackCover}
             onColor={(url, color, image, element) =>
               setCoverColor({
@@ -405,12 +425,13 @@ export default function LyricsView({
           {failed && <Button variant="ghost" onClick={retry}>重试</Button>}
         </div>
       ) : (
-        <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
+        <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} data-single-line={lines.length === 1 ? 'true' : undefined} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
           {lines.map((line, index) => (
             <li
               key={index}
               aria-current={index === active ? 'true' : undefined}
               data-distance={synced && active >= 0 ? Math.min(4, Math.abs(index - active)) : undefined}
+              data-phase={synced && active >= 0 ? (index < active ? 'past' : index === active ? 'active' : 'future') : undefined}
             >
               {synced ? (
                 <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>

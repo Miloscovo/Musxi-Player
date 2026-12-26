@@ -81,7 +81,7 @@ export default function QueueDrawer({
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const transition = {
-    duration: reducedMotion ? 0 : 0.2,
+    duration: reducedMotion ? 0 : 0.22,
     ease: [0.22, 1, 0.36, 1] as const,
   };
 
@@ -109,9 +109,9 @@ export default function QueueDrawer({
           data-slot="popover-content"
           data-queue-drawer="true"
           aria-label="播放列表"
-          initial={reducedMotion ? false : { opacity: 0, x: 18 }}
+          initial={reducedMotion ? false : { opacity: 0, x: 28 }}
           animate={{ opacity: 1, x: 0 }}
-          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 18 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28 }}
           transition={transition}
         >
           {liquidGlass && <LiquidGlassSurface />}

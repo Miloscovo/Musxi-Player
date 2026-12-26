@@ -131,8 +131,13 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
           <ContextMenuTrigger asChild>
             <Button variant="unstyled" className="discovery-song" aria-label={'播放 ' + song.name}
               onClick={() => void library.playDiscovery(platform, song.id)}>
-              <CoverImage url={song.cover} size={300} animateLoading/>
-              <span className="discovery-song-info"><strong>{song.name}</strong><span>{song.artist}</span></span>
+              <span className="discovery-song-cover">
+                <CoverImage url={song.cover} size={300} animateLoading/>
+                <span className="discovery-song-play" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M8.5 5.5v13L19 12z"/></svg>
+                </span>
+              </span>
+              <span className="discovery-song-info"><strong title={song.name}>{song.name}</strong><span title={song.artist}>{song.artist}</span></span>
             </Button>
           </ContextMenuTrigger>
           <ContextMenuContent aria-label="歌曲操作">
@@ -154,8 +159,13 @@ function Recommendations({ platform, library, open, signIn, menuId, menu, closeM
       <RecommendationStatus {...playlists} kind="playlists" label="推荐歌单"/>
       {!!playlists.result?.rows.length && <div className="playlist-grid discovery-playlists">{playlists.result.rows.map(list =>
         <Button key={list.id} variant="unstyled" className="playlist" disabled={busy} onClick={() => open(list)}>
-          <CoverImage url={list.cover} animateLoading/>
-          <span className="playlist-info"><strong>{list.name}</strong>{list.count > 0 && <span>{list.count} 首</span>}</span>
+          <span className="discovery-playlist-cover">
+            <CoverImage url={list.cover} animateLoading/>
+            <span className="discovery-play-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8.5 5.5v13L19 12z"/></svg>
+            </span>
+          </span>
+          <span className="playlist-info"><strong title={list.name}>{list.name}</strong>{list.count > 0 && <span>{list.count} 首</span>}</span>
         </Button>)}</div>}
     </section>
   </>;

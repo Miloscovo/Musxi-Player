@@ -88,7 +88,7 @@ export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=nul
       <div className="account-platforms">{platforms.map(p=>{
         const a=lib.state?.accounts?.find(a=>a.platform===p);
         const signedIn=a?.connected ?? (p==='kugou' && lib.state?.connected);
-        return <Button key={p} variant="ghost" className="account-platform-button" disabled={busy} onClick={()=>{setPlatform(p);setPairingView(false);setConfirmLogout(false);if(!signedIn)void lib.login(p);}}><PlatformIcon platform={p}/><strong>{platformNames[p]}</strong><small>{signedIn ? a?.user || '已登录' : '扫码登录'}</small></Button>;
+        return <Button key={p} variant="ghost" className="account-platform-button tw:h-auto tw:flex-col tw:gap-2.5 tw:rounded-[var(--radius-md)] tw:border tw:border-[var(--border-subtle)] tw:bg-[var(--surface-input)] tw:px-2 tw:py-4 tw:text-[var(--ink-primary)] tw:hover:border-[var(--border-modal)] tw:hover:bg-[var(--hover-surface)]" disabled={busy} onClick={()=>{setPlatform(p);setPairingView(false);setConfirmLogout(false);if(!signedIn)void lib.login(p);}}><PlatformIcon platform={p}/><strong>{platformNames[p]}</strong><small>{signedIn ? a?.user || '已登录' : '扫码登录'}</small></Button>;
       })}</div>
       {pairing && <div className="account-pair-entry">
         <Button variant="secondary" className="account-pair-entry-btn" disabled={lib.pending} onClick={()=>startLanPairing('multi')}>
