@@ -465,8 +465,8 @@ main.app-shell.has-ambient-aurora:is(:has([data-theme=dark]),:has([data-theme=gl
    Only background colors use alpha; never fade the element or its children. */
 html,body,#app,main.app-shell { background:transparent!important }
 .library-content { background:var(--surface-alpha) }
-.library-shell[data-theme=glass-light] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) 84%,transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
-.library-shell[data-theme=glass] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) 82%,transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
+.library-shell[data-theme=glass-light] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 52% + 14%),transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
+.library-shell[data-theme=glass] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 54% + 12%),transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
 /* Recolor existing hover surfaces without adding backgrounds to player controls. */
 :root:is([data-theme=dark],[data-theme=glass]) .playlist:enabled:hover { background:var(--hover-surface) }
 @keyframes dialog-overlay-in { from { opacity:0 } to { opacity:1 } }
@@ -527,7 +527,7 @@ main.app-shell[data-player-layout="topbar"] .queue-panel.queue-drawer { padding-
 :root:is([data-theme=glass],[data-theme=glass-light]) .app-body[data-queue-overlay] .queue-panel.queue-drawer { background:color-mix(in srgb,var(--surface-modal) 92%,transparent) }
 :root:is([data-theme=glass],[data-theme=glass-light]) .app-body[data-queue-overlay] .queue-panel.queue-drawer:not(:has(> .liquid-glass-surface)) { -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px) }
 .app-body[data-queue-overlay]:has(.lyrics-page:is([data-cover-background],[data-aurora-background])) .queue-panel.queue-drawer { --ink:#f0f0f0; --muted:#b8c2be; --line:rgba(255,255,255,.14); --border-modal:rgba(255,255,255,.14); --border-subtle:rgba(255,255,255,.14); --side:rgba(14,18,28,.90); --opaque-side:#0e121c; --surface-modal:rgba(14,18,28,.90); --hover-surface:rgba(255,255,255,.09); --selection-surface:rgba(255,255,255,.14); --accent-text:#fff; background:var(--surface-modal); color:var(--ink); border-color:var(--border-modal) }
-main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-page:is([data-cover-background],[data-aurora-background])) .app-body[data-queue-overlay] .queue-panel.queue-drawer { top:44px; right:14px; bottom:calc(var(--floating-dock-height,102px) + 8px); height:auto; border:1px solid var(--border-modal); border-radius:14px; padding:14px 12px 12px }
+main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-page) .app-body[data-queue-overlay] .queue-panel.queue-drawer { top:44px; right:14px; bottom:calc(max(0px,var(--floating-dock-height,102px) - var(--lyrics-cover-height)) + 10px); height:auto; border:1px solid var(--border-modal); border-radius:14px; padding:14px 12px 12px }
 .queue-pages { display:flex; align-items:center; justify-content:space-between; gap:4px; padding-top:8px; border-top:1px solid var(--border-subtle,var(--line)); font-size:12.5px; font-variant-numeric:tabular-nums }
 .queue-pages input { width:58px; color:inherit; background:transparent; border:1px solid var(--border-subtle,var(--line)); border-radius:5px; text-align:center; font-variant-numeric:tabular-nums; -moz-appearance:textfield; appearance:textfield }
 .queue-pages input::-webkit-outer-spin-button,.queue-pages input::-webkit-inner-spin-button,.lyrics-match-offset input::-webkit-outer-spin-button,.lyrics-match-offset input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0 }
@@ -750,9 +750,9 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-p
 .lyrics-cover-background { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none }
 .lyrics-cover-background img { width:100%; height:100%; object-fit:cover; filter:blur(56px) saturate(1.36) brightness(.78); transform:scale(1.22) }
 .lyrics-cover-background img.lyrics-cover-preblurred { filter:none; transform:scale(1.08) }
-.lyrics-cover-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 35% 45%,rgba(8,10,16,.28),rgba(6,8,14,.62) 76%),linear-gradient(180deg,rgba(6,8,14,.28) 0%,rgba(6,8,14,.36) 55%,rgba(6,8,14,.56) 100%); content:"" }
+.lyrics-cover-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 35% 45%,rgba(8,10,16,.28),rgba(6,8,14,.62) 76%),linear-gradient(180deg,rgba(6,8,14,.28) 0%,rgba(6,8,14,.36) 55%,rgba(8,13,26,.78) 88%,#080d1a 100%); content:"" }
 .lyrics-aurora-background { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; background:radial-gradient(ellipse 120% 100% at 25% 30%,color-mix(in srgb,var(--aurora-primary,#1d63d8) 40%,#091224),#080d1a 82%) }
-.lyrics-aurora-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 38% 45%,rgba(6,10,18,.20),rgba(4,8,16,.56) 80%),linear-gradient(180deg,rgba(6,10,18,.20) 0%,rgba(6,10,18,.28) 55%,rgba(6,10,18,.48) 100%); content:"" }
+.lyrics-aurora-background::after { position:absolute; inset:0; background:radial-gradient(ellipse 85% 75% at 38% 45%,rgba(6,10,18,.20),rgba(4,8,16,.56) 80%),linear-gradient(180deg,rgba(6,10,18,.20) 0%,rgba(6,10,18,.28) 55%,rgba(8,13,26,.76) 88%,#080d1a 100%); content:"" }
 .lyrics-aurora-blob { position:absolute; border-radius:50%; pointer-events:none; will-change:auto; opacity:.86; transition:background 750ms var(--ease-standard) }
 .lyrics-aurora-blob:where(.blob-1) { top:-26%; left:-18%; width:76vmax; height:76vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-primary,#2575fc) 82%,transparent) 0%,transparent 68%) }
 .lyrics-aurora-blob:where(.blob-2) { right:-20%; bottom:-28%; width:80vmax; height:80vmax; background:radial-gradient(circle,color-mix(in srgb,var(--aurora-secondary,#6344f5) 78%,transparent) 0%,transparent 68%) }
@@ -760,6 +760,7 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-p
 .lyrics-aurora-background[data-playing=false] .lyrics-aurora-blob { opacity:.66; will-change:auto }
 body:has(.lyrics-page:is([data-cover-background],[data-aurora-background]):not([inert])) .window-buttons button { color:#f0f0f0 }
 main.app-shell[data-player-layout="floating"]:not(.compact-player) .lyrics-page { bottom:calc(var(--floating-dock-height,102px) - var(--lyrics-cover-height)) }
+main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-page) > .player:not([data-lyrics-collapsed]) { background:var(--surface) }
 main.app-shell[data-player-layout="floating"]:not(.compact-player):has(.lyrics-page:is([data-cover-background],[data-aurora-background])) > .player:not([data-lyrics-collapsed]) { background:#080d1a }
 main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-background])) > .player:not([data-lyrics-collapsed]) .player-surface { --tw-primary-contrast:#181818; --ink:#f0f0f0; --muted:#b8c2be; --line:rgba(255,255,255,.12); --surface-input:rgba(255,255,255,.1); --border-subtle:rgba(255,255,255,.14); --dock:#101214; --opaque-dock:#101214; --hover-surface:rgba(255,255,255,.08); --accent:var(--tone-dark,#68c9a9); --accent-fill:var(--tone-dark,#68c9a9); background:rgba(16,18,22,.84); border-color:rgba(255,255,255,.12); box-shadow:0 16px 44px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09); backdrop-filter:none; color:var(--ink) }
 .lyrics-page[inert] { pointer-events:none; -webkit-app-region:no-drag }
@@ -1332,8 +1333,8 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .fullscreen-app-overlay-settings>h2 { margin:0; font-size:18px }
 .settings-card { padding:20px; border:1px solid var(--border-subtle,var(--line)); border-radius:var(--radius-lg,14px); background:var(--surface-elevated,var(--surface)); transition:border-color var(--dur-fast,120ms) var(--ease-standard),background-color var(--dur-fast,120ms) var(--ease-standard) }
 .settings-card + .settings-card { margin-top:16px }
-.library-shell[data-theme=glass-light] :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project) { background:rgba(255,255,255,.8) }
-.library-shell[data-theme=glass] :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project),
+.library-shell[data-theme=glass-light] :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 48% + 12%),transparent); border-color:rgba(255,255,255,.55); box-shadow:inset 0 1px 0 rgba(255,255,255,.65); transition:none }
+.library-shell[data-theme=glass] :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 52% + 8%),transparent); border-color:rgba(255,255,255,.11); box-shadow:inset 0 1px 0 rgba(255,255,255,.07); transition:none }
 .has-ambient-aurora .library-shell[data-theme=dark] :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project) { background:rgba(22,25,31,.76); border-color:rgba(255,255,255,.09) }
 .settings-card-header { margin-bottom:16px }
 .settings-card-title { font-size:13px; font-weight:600; letter-spacing:.02em; color:var(--muted) }

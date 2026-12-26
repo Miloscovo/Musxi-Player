@@ -177,6 +177,12 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(styleCss, /\.play-button\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
   assert.doesNotMatch(styleCss, /\.lyrics-inline-play\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
   assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.lyrics-toggle\s*>\s*svg\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px/);
+  assert.match(styleCss, /main\.app-shell\[data-player-layout="floating"\]:not\(\.compact-player\):has\(\.lyrics-page\)\s*>\s*\.player:not\(\[data-lyrics-collapsed\]\)\s*\{\s*background:\s*var\(--surface\)\s*\}/);
+  assert.match(styleCss, /main\.app-shell\[data-player-layout="floating"\]:not\(\.compact-player\):has\(\.lyrics-page\)\s+\.app-body\[data-queue-overlay\]\s+\.queue-panel\.queue-drawer\s*\{[^}]*top:\s*44px;[^}]*right:\s*14px;[^}]*border-radius:\s*14px/);
+  assert.match(styleCss, /\.lyrics-cover-background::after\s*\{[^}]*#080d1a 100%/);
+  assert.match(styleCss, /\.lyrics-aurora-background::after\s*\{[^}]*#080d1a 100%/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
 });
 
 test('Wave 5 low-power CSS contracts disable blur, decorative layers, and continuous animations without breaking smoke selector order', () => {
