@@ -1,8 +1,11 @@
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ExtensionIcon } from '../../components/ExtensionIcon';
 import LiquidGlassSurface from '../../components/LiquidGlassSurface';
+import UpdateNotice from '../../components/UpdateNotice';
 import { Button } from '../../components/ui/button';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { Sidebar, SidebarRail } from '../../components/ui/sidebar';
+import type { AppUpdates } from '../../composables/useAppUpdates';
 import {
   safeImage,
   type BuiltinMusicPlatform as MusicPlatform,
@@ -21,6 +24,9 @@ export interface LibrarySidebarProps {
   state: LibraryState | null;
   accountStatus?: string;
   liquidGlass?: boolean;
+  updates?: AppUpdates;
+  hideUpdateDot?: boolean;
+  onOpenUpdates?: () => void;
   onOpenAccountManager: () => void;
   onSelectPrimary: (id: SidebarPrimaryId) => void;
   onSelectChild: (item: SidebarChildItem) => void;
@@ -132,6 +138,9 @@ export default function LibrarySidebar({
   groups,
   state,
   liquidGlass,
+  updates,
+  hideUpdateDot = false,
+  onOpenUpdates,
   onOpenAccountManager,
   accountStatus,
   onSelectPrimary,
@@ -140,6 +149,28 @@ export default function LibrarySidebar({
   const [sublistOpen, setSublistOpen] = useState<boolean>(() =>
     readSidebarSublistOpen(getLocalStorage(), true),
   );
+  const [updatePopoverOpen, setUpdatePopoverOpen] = useState(false);
+  const updateAvailable = !hideUpdateDot && !!updates?.notify && !!updates.state?.latest;
+  const lastReleaseId = useRef<string>('');
+  const settingsNavRef = useRef<HTMLButtonElement>(null);
+  const restoreSettingsFocusRef = useRef(false);
+  useEffect(() => {
+    const releaseId = updates?.state?.latest?.releaseId ?? '';
+    if (!updateAvailable) {
+      setUpdatePopoverOpen(false);
+      lastReleaseId.current = '';
+      if (restoreSettingsFocusRef.current) {
+        restoreSettingsFocusRef.current = false;
+        const frame = requestAnimationFrame(() => settingsNavRef.current?.focus({ preventScroll: true }));
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
+    if (lastReleaseId.current && lastReleaseId.current !== releaseId) {
+      setUpdatePopoverOpen(false);
+    }
+    lastReleaseId.current = releaseId;
+  }, [updateAvailable, updates?.state?.latest?.releaseId]);
 
   const toggleSublist = () => {
     const next = !sublistOpen;
@@ -178,20 +209,73 @@ export default function LibrarySidebar({
               {group.items.map(item => (
                 <Fragment key={item.id}>
                   {/* Level-1 nav buttons remain direct children of .sidebar for smoke.ts compatibility. */}
-                  <Button
-                    variant="unstyled"
-                    data-sidebar-item={item.id}
-                    data-level="1"
-                    className={[item.className, item.active ? 'selected' : '']
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-label={item.ariaLabel}
-                    aria-pressed={item.ariaPressed}
-                    aria-current={item.active ? 'page' : undefined}
-                    onClick={() => onSelectPrimary(item.id)}
-                  >
-                    <PrimaryIcon id={item.id} /> {item.label}
-                  </Button>
+                  {item.id === 'settings' && updateAvailable && updates ? (
+                    <Popover open={updatePopoverOpen} onOpenChange={setUpdatePopoverOpen}>
+                      <PopoverAnchor asChild>
+                        <div className="sidebar-settings-row">
+                          <Button
+                            ref={settingsNavRef}
+                            variant="unstyled"
+                            data-sidebar-item={item.id}
+                            data-level="1"
+                            className={[item.className, item.active ? 'selected' : '']
+                              .filter(Boolean)
+                              .join(' ')}
+                            aria-label={item.ariaLabel}
+                            aria-pressed={item.ariaPressed}
+                            aria-current={item.active ? 'page' : undefined}
+                            onClick={() => onSelectPrimary(item.id)}
+                          >
+                            <PrimaryIcon id={item.id} />
+                            <span className="sidebar-item-label">{item.label}</span>
+                          </Button>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="unstyled"
+                              type="button"
+                              className="sidebar-update-dot"
+                              aria-label={`发现新版本 ${updates.state?.latest?.version ?? ''}，点击查看`}
+                              title={`发现新版本 ${updates.state?.latest?.version ?? ''}`}
+                            >
+                              <span aria-hidden="true" />
+                            </Button>
+                          </PopoverTrigger>
+                        </div>
+                      </PopoverAnchor>
+                      <PopoverContent
+                        side="right"
+                        align="end"
+                        sideOffset={10}
+                        className="update-notice-popover"
+                      >
+                        <UpdateNotice
+                          updates={updates}
+                          onDetails={() => onOpenUpdates?.()}
+                          onClosePopover={() => setUpdatePopoverOpen(false)}
+                          onDismiss={() => {
+                            restoreSettingsFocusRef.current = true;
+                            setUpdatePopoverOpen(false);
+                          }}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                  ) : (
+                    <Button
+                      ref={item.id === 'settings' ? settingsNavRef : undefined}
+                      variant="unstyled"
+                      data-sidebar-item={item.id}
+                      data-level="1"
+                      className={[item.className, item.active ? 'selected' : '']
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-label={item.ariaLabel}
+                      aria-pressed={item.ariaPressed}
+                      aria-current={item.active ? 'page' : undefined}
+                      onClick={() => onSelectPrimary(item.id)}
+                    >
+                      <PrimaryIcon id={item.id} /> {item.label}
+                    </Button>
+                  )}
                   {item.collapsibleChildren && (
                     <div
                       className="sidebar-sublist-wrap"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { native } from '../native/client.ts';
-import { emptyShortcuts, shortcutActions, type ShortcutAction, type ShortcutSettings } from '../native/shortcuts.ts';
+import { emptyShortcuts, shortcutActions, type ShortcutAction, type ShortcutSettings, type ShortcutState } from '../native/shortcuts.ts';
 import { recordedKey, sameBinding } from './shortcutKeys.ts';
 import { useKeyboardNavigationMode } from './useKeyboardNavigationMode.ts';
 
@@ -36,6 +36,75 @@ export function shouldPassThroughRecordingKey(
   event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
 ): boolean {
   return event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey;
+}
+
+export type ShortcutKeyEvent = Pick<
+  KeyboardEvent,
+  'code' | 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'isComposing'
+> & { keyCode?: number };
+
+export function findMatchingShortcut(
+  event: ShortcutKeyEvent,
+  state: ShortcutState,
+  overlayEnabled: boolean,
+): ShortcutAction | null {
+  const binding = recordedKey(event);
+  if (!binding) return null;
+  const match = shortcutActions.find(
+    ([id]) => (overlayEnabled || !id.startsWith('overlay')) && sameBinding(binding, state.bindings[id]),
+  );
+  return match ? match[0] : null;
+}
+
+let activeShortcutMatcher: ((event: ShortcutKeyEvent) => boolean) | null = null;
+
+export function matchesActiveShortcut(event: ShortcutKeyEvent): boolean {
+  return activeShortcutMatcher?.(event) ?? false;
+}
+
+export interface ShortcutDispatchEvent extends ShortcutKeyEvent {
+  defaultPrevented: boolean;
+  repeat: boolean;
+  target: EventTarget | null;
+  preventDefault(): void;
+}
+
+export interface ShortcutDispatchOptions {
+  loaded: boolean;
+  recording: ShortcutAction | null;
+  busy: boolean;
+  state: ShortcutState;
+  overlayEnabled: boolean;
+  onExecute: (action: ShortcutAction) => void;
+  onMatched?: () => void;
+}
+
+export function handleShortcutKeyDown(
+  event: ShortcutDispatchEvent,
+  options: ShortcutDispatchOptions,
+): ShortcutAction | null {
+  const { loaded, recording, busy, state, overlayEnabled, onExecute, onMatched } = options;
+  if (!loaded || recording || busy || event.defaultPrevented || event.isComposing) return null;
+  const target = event.target;
+  if (typeof Element !== 'undefined') {
+    if (!(target instanceof Element)) return null;
+  } else if (!target || typeof (target as Element).closest !== 'function') {
+    return null;
+  }
+  const element = target as Element;
+  const binding = recordedKey(event);
+  if (!binding || (element.closest('button, [role=menuitem]') && [13, 32].includes(binding.key))) return null;
+  const action = findMatchingShortcut(event, state, overlayEnabled);
+  if (!action) return null;
+  const overlay = action.startsWith('overlay');
+  if (!overlay && (isTextEditingElement(element) || !!element.closest('[role=dialog]'))) return null;
+  onMatched?.();
+  event.preventDefault();
+  if (event.repeat) return null;
+  // The native listener owns global actions even when it lets the key reach CEF.
+  if (state.global && (!state.suspended || overlay) && !state.failed.includes(action)) return null;
+  onExecute(action);
+  return action;
 }
 
 function editingControl() { return document.hasFocus() && isTextEditingElement(document.activeElement); }
@@ -88,23 +157,26 @@ export function useShortcuts(overlayEnabled = false) {
     };
   }, [applySuspend]);
   useEffect(() => {
+    const matcher = (!loaded || recording || busy)
+      ? null
+      : (event: ShortcutKeyEvent) => findMatchingShortcut(event, state, overlayEnabled) !== null;
+    activeShortcutMatcher = matcher;
     function keyboard(event: KeyboardEvent) {
-      if (!loaded || recording || busy || event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (!(event.target instanceof Element)) return;
-      const target = event.target;
-      const binding = recordedKey(event);
-      if (!binding || (target.closest('button, [role=menuitem]') && [13, 32].includes(binding.key))) return;
-      const match = shortcutActions.find(([id]) => (overlayEnabled || !id.startsWith('overlay')) && sameBinding(binding, state.bindings[id]));
-      if (!match) return;
-      const overlay = match[0].startsWith('overlay');
-      if (!overlay && (isTextEditingElement(target) || !!target.closest('[role=dialog]'))) return;
-      document.documentElement.dataset.keyboardNavigation = 'false';
-      // The native listener owns global actions even when it lets the key reach CEF.
-      if (state.global && (!state.suspended || overlay) && !state.failed.includes(match[0])) { event.preventDefault(); return; }
-      event.preventDefault(); void execute(match[0]);
+      handleShortcutKeyDown(event, {
+        loaded,
+        recording,
+        busy,
+        state,
+        overlayEnabled,
+        onMatched: () => { document.documentElement.dataset.keyboardNavigation = 'false'; },
+        onExecute: action => { void execute(action); },
+      });
     }
     window.addEventListener('keydown', keyboard);
-    return () => window.removeEventListener('keydown', keyboard);
+    return () => {
+      if (activeShortcutMatcher === matcher) activeShortcutMatcher = null;
+      window.removeEventListener('keydown', keyboard);
+    };
   }, [state, loaded, recording, busy, execute, overlayEnabled]);
   async function save(settings: ShortcutSettings) {
     if (locked.current) return false;

@@ -1071,6 +1071,7 @@ async function verifyLibraryFixtures(library: LibraryState) {
       fixtureLibrary.state={...fixtureLibrary.state!,avatar:'',accounts:[{platform,name:platform,connected:true,user:'Avatar fixture',error:'',avatar,membership:{name:'VIP fixture',expiresAt:1800000000000}}]};
       root.render(createElement(AccountDialog,{key:platform,open:true,onOpenChange:()=>{},initialPlatform:platform,library:fixtureLibrary}));
       await waitFor(()=>document.querySelector<HTMLImageElement>('.account-user-avatar img')?.src===avatar);
+      await Promise.allSettled((document.querySelector('.close-dialog')?.getAnimations() ?? []).map(a=>a.finished));
       const box=document.querySelector<HTMLElement>('.account-user-avatar')!.getBoundingClientRect();
       if(box.width!==80 || box.height!==80)throw new Error('Account avatar is not an 80px square');
       await waitFor(()=>document.querySelector('.account-membership')?.textContent?.includes('到期')===true);
@@ -1091,6 +1092,7 @@ async function verifyLibraryFixtures(library: LibraryState) {
           createElement(MessageAlerts,{messages:{notice:{text,token}}}))));
     renderMessages('播放队列为空');
     await waitFor(() => !!fixture.querySelector('[data-slot=alert]'), 'shadcn Alert did not display');
+    await Promise.allSettled((fixture.querySelector('[data-slot=alert]')?.getAnimations() ?? []).map(a=>a.finished));
     const alertBounds=fixture.querySelector('[data-slot=alert]')!.getBoundingClientRect();
     const playerBounds=fixture.querySelector('.player')!.getBoundingClientRect();
     if(Math.abs(playerBounds.top-alertBounds.bottom-12)>1 || Math.abs(playerBounds.right-alertBounds.right-24)>1)
@@ -1107,6 +1109,7 @@ async function verifyLibraryFixtures(library: LibraryState) {
       'Repeated extension update did not renew its notification');
     renderMessages('导入完成', undefined, true);
     await waitFor(() => Array.from(fixture.querySelectorAll('[data-slot=alert-description]')).some(item => item.textContent === '导入完成'), 'New message did not display');
+    await Promise.allSettled(Array.from(fixture.querySelectorAll('.message-alerts [data-slot=alert]')).flatMap(el => el.getAnimations().map(a=>a.finished)));
     const notice=fixture.querySelector('.update-notice')!.getBoundingClientRect();
     const alerts=fixture.querySelector('.message-alerts')!.getBoundingClientRect();
     if(alerts.bottom>=notice.top || notice.bottom>playerBounds.top-76+1)
@@ -1526,7 +1529,7 @@ async function verifyShellAndReload(prefix: string) {
       slider.dispatchEvent(new Event('change', { bubbles: true }));
       await waitFor(() => events.some(e => e.event === 'player.volumeChanged' && e.state.volumePercent === target));
       await waitFor(() => document.querySelector('#volume')?.textContent === `${target}%`);
-      for(const [deltaY,expected] of [[120,target+5],[-120,target]]) {
+      for(const [deltaY,expected] of [[-120,target+5],[120,target]]) {
         const wheel=new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true});
         slider.dispatchEvent(wheel);
         if(!wheel.defaultPrevented)throw new Error('Volume wheel did not prevent page scrolling');
@@ -1535,7 +1538,15 @@ async function verifyShellAndReload(prefix: string) {
       }
       const mute=document.querySelector<HTMLButtonElement>('.volume-button');
       if(!mute)throw new Error('Mute button is missing');
-      await waitFor(()=>!mute.disabled);mute.click();
+      await waitFor(()=>!mute.disabled);
+      for(const [deltaY,expected] of [[-120,target+5],[120,target]]) {
+        const wheel=new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true});
+        mute.dispatchEvent(wheel);
+        if(!wheel.defaultPrevented)throw new Error('Volume button wheel did not prevent page scrolling');
+        await waitFor(()=>document.querySelector('#volume')?.textContent===`${expected}%`, 'Volume button wheel did not change native volume');
+        await waitFor(()=>Number(slider.value)===expected, 'Volume button wheel preview did not settle');
+      }
+      mute.click();
       await waitFor(()=>document.querySelector('#volume')?.textContent==='0%' && mute.getAttribute('aria-pressed')==='true' && !mute.disabled);
       if(!mute.querySelector('path[d="m16 9 6 6m0-6-6 6"]'))throw new Error('Muted speaker cross is missing');
       mute.click();await waitFor(()=>document.querySelector('#volume')?.textContent===`${target}%` && mute.getAttribute('aria-pressed')==='false');

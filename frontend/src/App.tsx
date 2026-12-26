@@ -171,6 +171,7 @@ export default function App() {
 
   const handleMute = useCallback(() => { void shortcuts.execute('mute'); }, [shortcuts.execute]);
   const handleResume = useCallback(() => { void playerStore.resume(); }, []);
+  const handleOpenUpdates = useCallback(() => { setShowUpdates(n => n + 1); }, []);
   const shellCtx = useMemo(() => ({
     theme: shell.theme,
     appearance: shell.appearance,
@@ -178,6 +179,9 @@ export default function App() {
     transparency: shell.transparency,
     onTransparency: shell.setTransparency,
     updates,
+    onOpenUpdates: handleOpenUpdates,
+    compact,
+    lyricsOpen,
     shortcuts,
     overlay,
     wallpaper,
@@ -196,6 +200,9 @@ export default function App() {
     shell.transparency,
     shell.setTransparency,
     updates,
+    handleOpenUpdates,
+    compact,
+    lyricsOpen,
     shortcuts,
     overlay,
     wallpaper,
@@ -289,7 +296,7 @@ export default function App() {
       className="floating-notice-layer"
       style={{ '--dock-height': `${effectivePlayerLayout === 'topbar' ? 0 : playerHeight}px` } as CSSProperties}
     >
-      <FloatingNoticeStack compact={compact} lyricsOpen={lyricsOpen} updates={updates} onUpdateDetails={() => setShowUpdates(n => n + 1)} messages={messages} />
+      <FloatingNoticeStack messages={messages} />
     </div>
   </main>;
 }

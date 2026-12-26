@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppUpdates } from '../composables/useAppUpdates';
 import { downloadReasonText, formatBytes, formatDate, formatTime, noteLines, shortCommit, updateSummary } from '../composables/appUpdates';
+import { scheduleUpdateFocusEffect } from '../composables/updateFocusRequest';
 import { isDemoMode } from '../demo/context';
 import { demoUpdateScenarios, type DemoUpdateScenario } from '../demo/updates';
 import { native } from '../native/client';
@@ -66,11 +67,36 @@ function DownloadProgress({ updates, onDismiss }: { updates: AppUpdates; onDismi
   </div>;
 }
 
-export default function UpdateSettings({ updates }: { updates: AppUpdates }) {
+export default function UpdateSettings({
+  updates,
+  focusRequest,
+  onConsumeFocusRequest,
+}: {
+  updates: AppUpdates;
+  focusRequest?: number;
+  onConsumeFocusRequest?: (requestId: number) => void;
+}) {
   const { state, busy } = updates;
   const [notesOpen, setNotesOpen] = useState(false);
   const [deferredPackage, setDeferredPackage] = useState('');
   const [scenario, setScenario] = useState<DemoUpdateScenario>('available');
+  const hasState = !!state;
+  const download = state?.download;
+  const isDownloading = !!download && download.status !== 'idle' && download.status !== 'cancelled';
+  const packageKey = download ? `${download.releaseId}/${download.assetId}` : '';
+  const progressDismissed = !!download && download.status === 'ready' && !download.superseded && deferredPackage === packageKey;
+  const completedFocusRequest = useRef(0);
+  useEffect(() => scheduleUpdateFocusEffect({
+    focusRequest: focusRequest ?? 0,
+    completedRef: completedFocusRequest,
+    unsupported: !!updates.unsupported,
+    hasState,
+    isDownloading,
+    progressDismissed,
+    clearDeferred: () => setDeferredPackage(''),
+    findTarget: () => document.querySelector<HTMLElement>('.update-download-progress'),
+    onConsume: onConsumeFocusRequest,
+  }), [focusRequest, updates.unsupported, hasState, isDownloading, progressDismissed, onConsumeFocusRequest]);
 
   const demo = isDemoMode() && <div className="playback-setting update-demo">
     <label id="update-demo-scenario-label" htmlFor="update-demo-scenario">演示状态</label>
@@ -88,10 +114,6 @@ export default function UpdateSettings({ updates }: { updates: AppUpdates }) {
   const throttled = !checking && !state.canCheck && state.retryAt > 0;
   const ignored = !!latest && state.preferences.ignoredReleaseId === latest.releaseId;
   const hasInAppDownload = state.capabilities?.installerDownload && latest?.inAppDownloadAvailable;
-  const download = state.download;
-  const isDownloading = download && (download.status !== 'idle' && download.status !== 'cancelled');
-  const packageKey = download ? `${download.releaseId}/${download.assetId}` : '';
-  const progressDismissed = download?.status === 'ready' && !download.superseded && deferredPackage === packageKey;
 
   return <section className="settings-content update-settings" aria-label="关于与更新" aria-busy={checking || !!busy}>
     <SettingsCard title="版本信息">

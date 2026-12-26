@@ -1,6 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Button } from '../ui/button';
 import { formatPlaybackTime, playbackTimes } from '../../composables/playbackTime';
+import { createSeekBarController, normalizeSeekMs } from '../../composables/seekInteraction';
+import { matchesActiveShortcut } from '../../composables/useShortcuts';
 import { bindWheelRange } from '../../composables/wheelRange';
 import { playerStore, usePlayerMeta, usePlayerPosition } from '../../stores/playerStore';
 
@@ -16,14 +18,91 @@ export default memo(function PlayerSeekBar() {
   }));
   const positionMs = usePlayerPosition();
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
-  const [hoverSeek, setHoverSeek] = useState<{ x: number; ms: number } | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
+  const [inputGeneration, setInputGeneration] = useState(0);
+  const restoreFocusRef = useRef(false);
   const seekInput = useRef<HTMLInputElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLSpanElement>(null);
+  const rectRef = useRef<{ left: number; width: number } | null>(null);
+  const hoverMsRef = useRef<number | null>(null);
+  const trackIdRef = useRef(trackId);
+  trackIdRef.current = trackId;
+  const seekSeqRef = useRef(0);
+  const seekMax = Math.max(0, durationMs - 1);
+  const seekMaxRef = useRef(seekMax);
+  seekMaxRef.current = seekMax;
+  const cancelWheelRef = useRef<(() => void) | null>(null);
+  const displayedPositionRef = useRef(0);
+  const canSeekRef = useRef(false);
+  const commitSeekRef = useRef<(value: number, clearDraft?: boolean) => Promise<void>>(async () => {});
+  const controllerRef = useRef<ReturnType<typeof createSeekBarController> | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createSeekBarController({
+      getTrackId: () => trackIdRef.current,
+      getMaxMs: () => seekMaxRef.current,
+      getDisplayedMs: () => displayedPositionRef.current,
+      canSeek: () => canSeekRef.current,
+      cancelWheel: () => cancelWheelRef.current?.(),
+      setDraft: setSeekDraft,
+      bumpSeq: () => { ++seekSeqRef.current; },
+      commit: ms => { void commitSeekRef.current(ms, true); },
+      isAppShortcut: event => matchesActiveShortcut({
+        code: event.code ?? '',
+        key: event.key,
+        keyCode: event.keyCode,
+        ctrlKey: !!event.ctrlKey,
+        altKey: !!event.altKey,
+        shiftKey: !!event.shiftKey,
+        metaKey: !!event.metaKey,
+        isComposing: !!event.isComposing,
+      }),
+    });
+  }
+
+  function isolateInvalidatedInput() {
+    if (document.activeElement === seekInput.current) {
+      restoreFocusRef.current = true;
+    }
+    setInputGeneration(generation => generation + 1);
+  }
 
   useLayoutEffect(() => {
-    setSeekDraft(null);
-    setHoverSeek(null);
+    const invalidatedActiveDrag = controllerRef.current?.handleTrackChange(trackId);
+    rectRef.current = null;
+    hoverMsRef.current = null;
+    if (trackRef.current) delete trackRef.current.dataset.hovering;
+    if (invalidatedActiveDrag) isolateInvalidatedInput();
   }, [trackId]);
+
+  useLayoutEffect(() => {
+    if (!restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const input = seekInput.current;
+    if (input && !input.disabled) {
+      input.focus({ preventScroll: true });
+    }
+  }, [inputGeneration]);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const invalidate = () => { rectRef.current = null; };
+    const observer = new ResizeObserver(invalidate);
+    observer.observe(track);
+    window.addEventListener('resize', invalidate);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', invalidate);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (seekDraft === null || !seekMax || !trackRef.current) return;
+    const ratio = Math.min(1, Math.max(0, seekDraft / seekMax));
+    trackRef.current.style.setProperty('--hover-x', `${ratio * 100}%`);
+    if (bubbleRef.current) bubbleRef.current.textContent = formatPlaybackTime(seekDraft);
+  }, [seekDraft, seekMax]);
 
   const wheelState = useRef({ pending, positionMs });
   wheelState.current = { pending, positionMs };
@@ -33,54 +112,117 @@ export default memo(function PlayerSeekBar() {
     if (input && connected) {
       return bindWheelRange(
         input,
-        playerStore.seek,
+        value => commitSeekRef.current(value, false),
         setSeekDraft,
         () => (wheelState.current.pending ? null : wheelState.current.positionMs),
         5000,
         1000,
+        { cancelRef: cancelWheelRef },
       );
     }
-  }, [hasState, connected, rawTrackId]);
+  }, [hasState, connected, rawTrackId, inputGeneration]);
 
-  useEffect(() => {
-    const seekElement = seekInput.current;
-    async function seekChanged() {
-      if (!seekElement) return;
-      try {
-        await playerStore.seek(Number(seekElement.value));
-      } finally {
+  const commitSeek = async (value: number, clearDraft = true) => {
+    const originTrack = trackIdRef.current;
+    const seq = ++seekSeqRef.current;
+    const normalized = normalizeSeekMs(value, seekMaxRef.current);
+    try {
+      await playerStore.seek(normalized);
+    } finally {
+      if (clearDraft && seekSeqRef.current === seq && trackIdRef.current === originTrack) {
         setSeekDraft(null);
       }
+    }
+  };
+  commitSeekRef.current = commitSeek;
+
+  useLayoutEffect(() => {
+    const seekElement = seekInput.current;
+    function seekChanged() {
+      if (!seekElement) return;
+      controllerRef.current?.handleNativeChange(Number(seekElement.value));
     }
     // Native change fires on commit, unlike React onChange for range inputs.
     seekElement?.addEventListener('change', seekChanged);
     return () => {
       seekElement?.removeEventListener('change', seekChanged);
     };
-  }, [hasState]);
+  }, [hasState, inputGeneration]);
 
-  const displayedPosition = seekDraft ?? positionMs;
+  const displayedPosition = Math.min(seekMax, Math.max(0, seekDraft ?? positionMs));
+  const progressRatio = seekMax > 0 ? Math.min(1, Math.max(0, displayedPosition / seekMax)) : 0;
+  const progressPercent = progressRatio * 100;
   const times = playbackTimes(opened, durationMs, displayedPosition);
+  const canSeek = connected && opened && durationMs > 0;
+  displayedPositionRef.current = displayedPosition;
+  canSeekRef.current = canSeek;
+
+  function cacheRect(target: HTMLElement) {
+    const box = target.getBoundingClientRect();
+    rectRef.current = { left: box.left, width: box.width };
+  }
 
   return <div className="player-progress">
     <span className="player-time elapsed" aria-label="已播放">{times.elapsed}</span>
-    <div className="seek-track">
-      {hasState && <input ref={seekInput} className="seek-bar" type="range" min="0" max={Math.max(0, durationMs - 1)}
+    <div
+      ref={trackRef}
+      className="seek-track"
+      data-dragging={seekDraft !== null ? 'true' : undefined}
+      style={{ '--progress': `${progressPercent}%`, '--progress-ratio': String(progressRatio) } as CSSProperties}
+    >
+      <div className="seek-visual" aria-hidden="true">
+        <div className="seek-visual-track">
+          <div className="seek-visual-fill" />
+        </div>
+        <div className="seek-visual-thumb" />
+      </div>
+      {hasState && <input key={inputGeneration} ref={seekInput} className="seek-bar" type="range" min="0" max={seekMax} step={1}
         value={displayedPosition} aria-valuetext={formatPlaybackTime(displayedPosition)}
-        style={{ '--progress': `${durationMs ? displayedPosition / durationMs * 100 : 0}%` } as CSSProperties}
-        disabled={!connected || !opened || !durationMs}
-        onPointerMove={event => {
-          // Hover bubble: time under the pointer (or the dragged value while seeking).
-          const box = event.currentTarget.getBoundingClientRect();
-          if (!durationMs || !box.width) return;
-          const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-          setHoverSeek({ x: ratio * 100, ms: seekDraft ?? ratio * durationMs });
+        disabled={!canSeek}
+        onPointerEnter={event => {
+          if (!durationMs) return;
+          cacheRect(event.currentTarget);
         }}
-        onPointerLeave={() => setHoverSeek(null)}
-        onInput={event => setSeekDraft(Number(event.currentTarget.value))} aria-label="歌曲进度" />}
-      {hoverSeek && durationMs ? <span className="seek-bubble" aria-hidden="true"
-        style={{ left: `${seekDraft !== null ? seekDraft / durationMs * 100 : hoverSeek.x}%` }}>
-        {formatPlaybackTime(seekDraft ?? hoverSeek.ms)}</span> : null}
+        onPointerDown={event => {
+          if (!durationMs) return;
+          controllerRef.current?.handlePointerDown();
+          cacheRect(event.currentTarget);
+        }}
+        onPointerMove={event => {
+          if (!durationMs || !trackRef.current) return;
+          if (!rectRef.current) cacheRect(event.currentTarget);
+          const { left, width } = rectRef.current!;
+          if (!width) return;
+          const ratio = Math.min(1, Math.max(0, (event.clientX - left) / width));
+          const hoverMs = Math.round(ratio * seekMax);
+          hoverMsRef.current = hoverMs;
+          trackRef.current.style.setProperty('--hover-x', `${ratio * 100}%`);
+          trackRef.current.dataset.hovering = 'true';
+          if (bubbleRef.current) {
+            bubbleRef.current.textContent = formatPlaybackTime(seekDraft ?? hoverMs);
+          }
+        }}
+        onPointerCancel={() => {
+          const cancelledActiveDrag = controllerRef.current?.handlePointerCancel();
+          rectRef.current = null;
+          hoverMsRef.current = null;
+          if (trackRef.current) delete trackRef.current.dataset.hovering;
+          if (cancelledActiveDrag) isolateInvalidatedInput();
+        }}
+        onPointerLeave={() => {
+          rectRef.current = null;
+          hoverMsRef.current = null;
+          if (trackRef.current) delete trackRef.current.dataset.hovering;
+        }}
+        onKeyDown={event => {
+          if (controllerRef.current?.handleKeyDown(event)) {
+            event.preventDefault();
+          }
+        }}
+        onInput={event => {
+          controllerRef.current?.handleInput(Number(event.currentTarget.value));
+        }} aria-label="歌曲进度" />}
+      {durationMs > 0 && <span ref={bubbleRef} className="seek-bubble" aria-hidden="true">{formatPlaybackTime(seekDraft ?? hoverMsRef.current ?? displayedPosition)}</span>}
     </div>
     <Button variant="unstyled" className="player-time total" onClick={() => setShowRemaining(value => !value)}
       title={showRemaining ? '点击显示总时长' : '点击显示剩余时长'} aria-label={showRemaining ? `剩余时长 ${times.remaining}` : `总时长 ${times.total}`}>

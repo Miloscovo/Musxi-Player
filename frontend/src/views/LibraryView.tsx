@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { AccountDialog } from '../components/AccountDialog';
 import PlaylistHeroHeader from '../components/library/PlaylistHeroHeader';
@@ -11,6 +11,7 @@ import { useExtensionCatalog } from '../composables/useExtensionCatalog';
 import type { useFullscreenAppOverlay } from '../composables/useFullscreenAppOverlay';
 import type { useLibrary } from '../composables/useLibrary';
 import type { ShortcutsController } from '../composables/useShortcuts';
+import { createUpdateFocusRouteTracker } from '../composables/updateFocusRequest';
 import type { WallpaperController } from '../composables/useWallpaper';
 import { useAppShellContext } from '../contexts/AppShellContext';
 import { isDemoMode } from '../demo/context.ts';
@@ -123,6 +124,14 @@ export default function LibraryView(props: {
   const [menuId, setMenuId] = useState('');
   const [accountPlatform, setAccountPlatform] = useState<MusicPlatform | null>(null);
   const jumpToFullscreenAppShortcuts = useRef(false);
+  const updateFocusTrackerRef = useRef(createUpdateFocusRouteTracker());
+  const consumeUpdateFocus = useCallback((requestId: number) => {
+    updateFocusTrackerRef.current.consume(requestId);
+  }, []);
+  const isUpdatesRoute = route.kind === 'settings' && route.section === 'updates';
+  useLayoutEffect(() => {
+    updateFocusTrackerRef.current.syncRoute(isUpdatesRoute, showUpdates);
+  }, [isUpdatesRoute, showUpdates]);
   const content = useRef<HTMLDivElement>(null);
   const pageScroll = useRef<HTMLDivElement>(null);
   const busy = pending || !!state?.busy;
@@ -161,6 +170,7 @@ export default function LibraryView(props: {
   useEffect(() => {
     if (showUpdates) {
       navigate(() => {
+        resetScroll();
         lastSettingsSection.current = 'updates';
         setRoute({ kind: 'settings', section: 'updates' });
       });
@@ -171,6 +181,8 @@ export default function LibraryView(props: {
     const blurSearch = (event: PointerEvent) => {
       const box = content.current?.querySelector('.collection-search');
       const focused = document.activeElement;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-slot="select-content"]')) return;
       if (box && focused instanceof HTMLElement && box.contains(focused) && event.target instanceof Node && !box.contains(event.target)) {
         focused.blur();
       }
@@ -202,7 +214,10 @@ export default function LibraryView(props: {
   const songsLoading = view !== 'recent' && !error && (!state || (view === 'library' && (busy || state.playlistLoading)) || (view === 'search' && search.pending));
   const showPlaylistError = playlistReadFailed && (playlistOpenRejected || waitingForPlaylist || !state?.trackCount);
   const emptyTracksLabel = showPlaylistError ? '歌单加载失败' : ((view === 'library' || view === 'recent') && !!playlistFilter)
-    ? ((view === 'library' && hasMoreTracks(page, state) && !error) ? '正在搜索歌单…' : playlistReadFailed ? '已加载歌曲中无匹配结果' : '未找到匹配的歌曲') : '暂无歌曲';
+    ? ((view === 'library' && hasMoreTracks(page, state) && !error) ? '正在搜索歌单…' : playlistReadFailed ? '已加载歌曲中无匹配结果' : '未找到匹配的歌曲')
+    : view === 'search'
+      ? (search.status === 'failed' ? '搜索失败，请重试' : search.status === 'cancelled' ? '搜索已取消' : (search.status === 'completed' && search.query) ? `未找到“${search.query}”相关歌曲` : '暂无歌曲')
+      : '暂无歌曲';
   const trackSkeletonCount = view === 'library'
     ? Math.min(skeletonPageRows, readTrackLoadingCount(localStorage, state, requestedPlaylist || state?.playlistId || ''))
     : skeletonPageRows;
@@ -228,19 +243,10 @@ export default function LibraryView(props: {
   const pageTargets = () => content.current ? Array.from(content.current.children).filter(el => !el.matches('header,nav')) : [];
 
   function navigate(update: () => void) {
-    const request = ++navigationRequest.current;
+    ++navigationRequest.current;
     transition.current?.cancel();
-    const commit = () => {
-      if (request !== navigationRequest.current) return;
-      update();
-      setNavigationRevision(value => value + 1);
-    };
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      commit();
-      return;
-    }
-    transition.current = animate(pageTargets(), { opacity: [1, 0] }, { duration: 0.09, ease: 'easeOut' });
-    void transition.current.then(commit);
+    update();
+    setNavigationRevision(value => value + 1);
   }
 
   useEffect(() => () => {
@@ -253,7 +259,7 @@ export default function LibraryView(props: {
     previousNavigation.current = navigationKey;
     transition.current?.cancel();
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    transition.current = animate(pageTargets(), { opacity: [0, 1] }, { duration: 0.09, ease: 'easeOut' });
+    transition.current = animate(pageTargets(), { opacity: [0, 1] }, { duration: 0.11, ease: 'easeOut' });
     return () => transition.current?.cancel();
   }, [navigationKey, navigationRevision]);
 
@@ -264,7 +270,7 @@ export default function LibraryView(props: {
   }, [route, navigationRevision]);
 
   function open(id: string, section: LibrarySection) {
-    // Keep the outgoing page paired with its playlist until the fade finishes.
+    // Switch immediately and open the requested playlist.
     navigate(() => {
       const request = navigationRequest.current;
       resetScroll();
@@ -448,6 +454,8 @@ export default function LibraryView(props: {
             transparency={transparency}
             onTransparency={onTransparency}
             updates={updates}
+            showUpdates={updateFocusTrackerRef.current.pendingRequest(showUpdates)}
+            onConsumeShowUpdates={consumeUpdateFocus}
             shortcuts={shortcuts}
             overlay={overlay}
             coverUrl={state?.now?.cover}
@@ -603,6 +611,9 @@ export default function LibraryView(props: {
             state={state}
             accountStatus={accountStatus}
             liquidGlass={liquidGlass}
+            updates={updates}
+            hideUpdateDot={!!ctx?.compact || !!ctx?.lyricsOpen}
+            onOpenUpdates={ctx?.onOpenUpdates}
             onOpenAccountManager={() => {
               setAccountPlatform(null);
               setAccount(true);
