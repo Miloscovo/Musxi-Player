@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionIcon } from '../components/ExtensionIcon';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
 import { Switch } from '../components/ui/switch';
 import { isDemoMode } from '../demo/context';
@@ -173,7 +174,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
           <h2>{item.name}</h2><span>{item.id} · {item.version}</span>
           <span>{sourceText(source ?? item)}</span>
           <span>声明权限：{item.permissions.length ? item.permissions.join('、') : '无'}</span>
-          {source && <span role="status">{musicStates[source.state]}
+          {source && <span className="extension-status-pill" data-state={source.state} role="status">{musicStates[source.state]}
             {source.reason?.code === 'extension_worker_circuit_open' && ' · 连续运行失败'}</span>}
         </div>
         <div className="local-extension-actions">
@@ -244,7 +245,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
           {approval.authHost && <><dt>凭据发送目标</dt><dd>{approval.authHost}</dd></>}
         </dl>}
         {confirmation.kind === 'remove' && <label className="local-extension-keep-data">
-          <input type="checkbox" checked={keepData} onChange={event => setKeepData(event.target.checked)} />保留扩展数据
+          <Checkbox checked={keepData} onChange={event => setKeepData(event.target.checked)} />保留扩展数据
         </label>}
         <div className="close-dialog-actions">
           <Button variant="secondary" disabled={busy} onClick={dismiss}>取消</Button>

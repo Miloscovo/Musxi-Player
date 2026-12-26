@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../composables/useLibrary';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import PlayerControl from './PlayerControl';
 import QueueListContent from './queue/QueueListContent';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -24,6 +25,7 @@ export default function QueuePanel({
   popoverSide = 'top',
 }: QueuePanelProps) {
   const [open, setOpen] = useState(false);
+  const [lowPowerMode] = useLowPowerMode();
 
   const triggerIcon = (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -40,6 +42,7 @@ export default function QueuePanel({
         aria-label="播放列表"
         aria-expanded={!!drawerOpen}
         aria-controls={drawerOpen ? 'queue-drawer-panel' : undefined}
+        data-active={drawerOpen || undefined}
         title="播放列表"
         onClick={onToggleDrawer}
       >
@@ -78,8 +81,9 @@ export default function QueuePanel({
               exit={{ opacity: 0 }}
               transition={{
                 duration:
-                  typeof window !== 'undefined' &&
-                  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                  lowPowerMode ||
+                  (typeof window !== 'undefined' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches)
                     ? 0
                     : 0.15,
               }}

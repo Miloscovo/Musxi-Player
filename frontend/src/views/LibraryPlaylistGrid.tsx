@@ -3,6 +3,7 @@ import { musicPlatformName, type LibraryState, type Track } from '../native/libr
 import { canOpenPlaylist } from '../lib/playlistLoadingCounts';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
 
 export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, busy, signedOut, playlistsLoading,
   skeletonCount, open, signIn }: {
@@ -36,11 +37,21 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
         return <Button variant="unstyled" key={list.id} className="playlist" disabled={busy || !canOpen}
           title={canOpen ? undefined : '账号验证或歌单同步完成后可打开'} onClick={() => open(list.id)}>
           <CoverImage url={list.cover} animateLoading/>
-          <div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
+          <div className="playlist-info"><strong title={list.name}>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
         </Button>;
       })}
     </div>
-    {signedOut ? <div className="library-section-empty"><p>登录后查看你的音乐库。</p><Button onClick={signIn}>扫码登录</Button></div>
-      : state?.connected && !created && !visiblePlaylists.length && <p className="library-section-empty">暂无收藏歌单。</p>}
+    {signedOut ? (
+      <EmptyState
+        className="library-section-empty tw:my-5 tw:items-start tw:px-5 tw:py-4 tw:text-left"
+        title="登录后查看你的音乐库。"
+        action={<Button onClick={signIn}>扫码登录</Button>}
+      />
+    ) : state?.connected && !created && !visiblePlaylists.length && (
+      <EmptyState
+        className="library-section-empty tw:my-5 tw:items-start tw:px-5 tw:py-4 tw:text-left"
+        title="暂无收藏歌单。"
+      />
+    )}
   </>;
 }

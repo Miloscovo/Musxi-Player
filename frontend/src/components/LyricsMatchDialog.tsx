@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Select } from './ui/select';
 import { native } from '../native/client';
 import { platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import type { MatchState } from '../native/lyricsMatch';
 import { activeLyricLine } from '../composables/lyrics';
 import { useLyricsTranslation } from '../composables/lyricsTranslation';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import { translationHint } from '../composables/translationStatus';
 
 const durationText=(ms: number)=>`${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}`;
@@ -19,6 +22,7 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
   const list=useRef<HTMLOListElement>(null);const scrollAt=useRef(0);const [selected,setSelected]=useState('');
   const preview=state?.preview;const lines=preview?.lines || [];const active=preview?.kind==='synced'?activeLyricLine(lines,positionMs):-1;
   const [showTranslation,setShowTranslation]=useLyricsTranslation();
+  const [lowPowerMode]=useLowPowerMode();
   const translated=preview?.kind==='synced' && lines.some(line=>line.translation);const dual=translated && showTranslation;
   const hint=translationHint(preview || null);
   async function perform(action:string,params:Record<string,unknown>={}) {
@@ -43,8 +47,9 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
   },[id]);
   useLayoutEffect(()=>{
     const row=list.current?.children[Math.max(0,active)] as HTMLElement | undefined;
-    if(list.current && row && Date.now()-scrollAt.current>3000)list.current.scrollTo({top:row.offsetTop-list.current.clientHeight/2+row.clientHeight/2,behavior:'smooth'});
-  },[active,lines,dual]);
+    const instant=lowPowerMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(list.current && row && Date.now()-scrollAt.current>3000)list.current.scrollTo({top:row.offsetTop-list.current.clientHeight/2+row.clientHeight/2,behavior:instant?'auto':'smooth'});
+  },[active,lines,dual,lowPowerMode]);
   const offsetMs=Math.round(Number(offset)*1000);const validOffset=offset.trim()!=='' && Number.isFinite(offsetMs) && Math.abs(offsetMs)<=600000;
   function search(nextPage:number){if(busy || !keywords.trim() || !state)return;setPage(nextPage);setSelected('');void perform('search',{platform,keywords:keywords.trim(),page:nextPage});}
   function adjust(ms:number){void perform('adjust',{offsetMs:ms});}
@@ -52,9 +57,10 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
     <div className="lyrics-match-heading"><DialogTitle>为本地歌曲选择歌词</DialogTitle><Button variant="secondary" size="sm" onClick={onClose}>关闭</Button></div>
     <DialogDescription>先预览，再确认使用。指定歌词会替代当前自动选择，原歌词文件保持不变。</DialogDescription>
     <form className="lyrics-match-search" onSubmit={e=>{e.preventDefault();search(1);}}>
-      <label>平台<select value={platform} disabled={busy} onChange={e=>{setPlatform(e.target.value as MusicPlatform);setState(v=>v?{...v,candidates:[],hasMore:false}:v);setPage(1);}}>
-        {(['netease','qq','kugou'] as const).map(p=><option key={p} value={p}>{platformNames[p]}</option>)}</select></label>
-      <label className="lyrics-match-query">歌名 / 歌手<input maxLength={120} value={keywords} onChange={e=>setKeywords(e.target.value)} placeholder="输入歌名或歌手"/></label>
+      <label>平台<Select aria-label="歌词搜索平台" className="tw:min-w-[120px]" value={platform} disabled={busy}
+        options={(['netease', 'qq', 'kugou'] as const).map(p => ({ value: p, label: platformNames[p] }))}
+        onValueChange={next => { setPlatform(next as MusicPlatform); setState(v => v ? { ...v, candidates: [], hasMore: false } : v); setPage(1); }} /></label>
+      <label className="lyrics-match-query">歌名 / 歌手<Input maxLength={120} value={keywords} onChange={e=>setKeywords(e.target.value)} placeholder="输入歌名或歌手"/></label>
       <Button disabled={busy || !keywords.trim() || !state} type="submit">搜索</Button>
     </form>
     <div className="lyrics-match-body">
@@ -82,7 +88,7 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
     </div>
     <div className="lyrics-match-offset"><span>时间校正</span><Button variant="secondary" size="sm" disabled={busy || preview?.kind!=='synced'} onClick={()=>adjust((preview?.offsetMs || 0)-500)}>提前 0.5 秒</Button>
       <Button variant="secondary" size="sm" disabled={busy || preview?.kind!=='synced'} onClick={()=>adjust((preview?.offsetMs || 0)+500)}>延后 0.5 秒</Button>
-      <label>秒<input type="number" min={-600} max={600} step={0.5} value={offset} disabled={busy || preview?.kind!=='synced'} onChange={e=>setOffset(e.target.value)}/></label>
+      <label>秒<Input type="number" min={-600} max={600} step={0.5} value={offset} disabled={busy || preview?.kind!=='synced'} onChange={e=>setOffset(e.target.value)}/></label>
       <Button variant="secondary" size="sm" disabled={busy || !preview || !validOffset} onClick={()=>adjust(offsetMs)}>应用到预览</Button>
       <Button variant="ghost" size="sm" disabled={busy || !preview} onClick={()=>adjust(0)}>重置时间</Button>
     </div>

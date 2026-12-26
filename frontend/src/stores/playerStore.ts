@@ -354,7 +354,10 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
     refresh,
     pause: () => execute(options => transport.pause(options)),
     resume: () => execute(options => transport.resume(options)),
-    seek: (nextPositionMs: number) => execute(options => transport.seek(nextPositionMs, options)),
+    seek: (nextPositionMs: number) => execute(options => {
+      const normalized = Number.isFinite(nextPositionMs) ? Math.max(0, Math.round(nextPositionMs)) : 0;
+      return transport.seek(normalized, options);
+    }),
     setVolume: (volumePercent: number) => execute(options => transport.setVolume(volumePercent, options)),
   };
 }
@@ -414,6 +417,38 @@ export function usePlayerPosition(
     [enabled, store],
   );
   const getSnapshot = useCallback(() => store.getPositionMs(), [store]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return store.acquire();
+  }, [enabled, store]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function usePlayerPositionSelector<T>(
+  selector: (positionMs: number) => T,
+  enabled = true,
+  store: PlayerStore = playerStore,
+): T {
+  const selectorRef = useRef(selector);
+  selectorRef.current = selector;
+
+  const cacheRef = useRef<{ hasValue: boolean; value: T }>({ hasValue: false, value: undefined as T });
+
+  const subscribe = useCallback(
+    (listener: () => void) => (enabled ? store.subscribeClock(listener) : () => {}),
+    [enabled, store],
+  );
+
+  const getSnapshot = useCallback(() => {
+    const next = selectorRef.current(store.getPositionMs());
+    if (cacheRef.current.hasValue && shallowEqual(cacheRef.current.value, next)) {
+      return cacheRef.current.value;
+    }
+    cacheRef.current = { hasValue: true, value: next };
+    return next;
+  }, [store]);
 
   useEffect(() => {
     if (!enabled) return;

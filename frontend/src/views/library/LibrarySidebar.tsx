@@ -1,11 +1,12 @@
-import { Fragment, useState } from 'react';
-import { PlatformIcon } from '../../components/AccountDialog';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ExtensionIcon } from '../../components/ExtensionIcon';
 import LiquidGlassSurface from '../../components/LiquidGlassSurface';
+import UpdateNotice from '../../components/UpdateNotice';
 import { Button } from '../../components/ui/button';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { Sidebar, SidebarRail } from '../../components/ui/sidebar';
+import type { AppUpdates } from '../../composables/useAppUpdates';
 import {
-  platformNames,
   safeImage,
   type BuiltinMusicPlatform as MusicPlatform,
   type LibraryState,
@@ -21,8 +22,12 @@ import {
 export interface LibrarySidebarProps {
   groups: SidebarGroupSection[];
   state: LibraryState | null;
+  accountStatus?: string;
   liquidGlass?: boolean;
-  onAccountClick: (platform: MusicPlatform, connected: boolean) => void;
+  updates?: AppUpdates;
+  hideUpdateDot?: boolean;
+  onOpenUpdates?: () => void;
+  onOpenAccountManager: () => void;
   onSelectPrimary: (id: SidebarPrimaryId) => void;
   onSelectChild: (item: SidebarChildItem) => void;
 }
@@ -133,13 +138,39 @@ export default function LibrarySidebar({
   groups,
   state,
   liquidGlass,
-  onAccountClick,
+  updates,
+  hideUpdateDot = false,
+  onOpenUpdates,
+  onOpenAccountManager,
+  accountStatus,
   onSelectPrimary,
   onSelectChild,
 }: LibrarySidebarProps) {
   const [sublistOpen, setSublistOpen] = useState<boolean>(() =>
     readSidebarSublistOpen(getLocalStorage(), true),
   );
+  const [updatePopoverOpen, setUpdatePopoverOpen] = useState(false);
+  const updateAvailable = !hideUpdateDot && !!updates?.notify && !!updates.state?.latest;
+  const lastReleaseId = useRef<string>('');
+  const settingsNavRef = useRef<HTMLButtonElement>(null);
+  const restoreSettingsFocusRef = useRef(false);
+  useEffect(() => {
+    const releaseId = updates?.state?.latest?.releaseId ?? '';
+    if (!updateAvailable) {
+      setUpdatePopoverOpen(false);
+      lastReleaseId.current = '';
+      if (restoreSettingsFocusRef.current) {
+        restoreSettingsFocusRef.current = false;
+        const frame = requestAnimationFrame(() => settingsNavRef.current?.focus({ preventScroll: true }));
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
+    if (lastReleaseId.current && lastReleaseId.current !== releaseId) {
+      setUpdatePopoverOpen(false);
+    }
+    lastReleaseId.current = releaseId;
+  }, [updateAvailable, updates?.state?.latest?.releaseId]);
 
   const toggleSublist = () => {
     const next = !sublistOpen;
@@ -147,40 +178,28 @@ export default function LibrarySidebar({
     writeSidebarSublistOpen(getLocalStorage(), next);
   };
 
+  const accountDescriptionId = useId();
+  const accountStates = SIDEBAR_PLATFORMS.map(platform => {
+    const entry = state?.accounts?.find(a => a.platform === platform);
+    const connected = entry?.connected ?? (platform === 'kugou' && !!state?.connected);
+    const avatar = connected
+      ? safeImage(entry?.avatar || (platform === 'kugou' ? state?.avatar || '' : ''))
+      : '';
+    return { platform, connected, avatar, user: entry?.user || '' };
+  });
+  const connectedAccounts = accountStates.filter(item => item.connected);
+  const primaryAccount = connectedAccounts[0] ?? null;
+  const pillAvatar = primaryAccount?.avatar || '';
+  const pillTitle = primaryAccount?.user || (connectedAccounts.length ? '已登录账号' : '登录音乐平台');
+  const pillSubtitle = accountStatus || (connectedAccounts.length
+    ? `${connectedAccounts.length} 个平台已连接`
+    : '网易云 · QQ · 酷狗');
+
   return (
     <>
       <Sidebar asChild>
         <aside className="sidebar" aria-label="主导航">
           {liquidGlass && <LiquidGlassSurface />}
-          <div className="sidebar-accounts">
-            {SIDEBAR_PLATFORMS.map(platform => {
-              const entry = state?.accounts?.find(a => a.platform === platform);
-              const connected = entry?.connected ?? (platform === 'kugou' && !!state?.connected);
-              const avatar = connected
-                ? safeImage(entry?.avatar || (platform === 'kugou' ? state?.avatar || '' : ''))
-                : '';
-              const label = platform === 'qq' ? 'QQ音乐' : platformNames[platform];
-              return (
-                <div className="sidebar-account" key={platform}>
-                  <PlatformIcon platform={platform} />
-                  <strong>{label}</strong>
-                  <Button
-                    variant="unstyled"
-                    className="platform-avatar"
-                    aria-label={`${label}账号管理`}
-                    title={connected ? entry?.user || '已登录' : '未登录'}
-                    onClick={() => onAccountClick(platform, connected)}
-                  >
-                    {avatar ? (
-                      <img src={avatar} alt={`${label}用户头像`} />
-                    ) : (
-                      <span aria-hidden="true" />
-                    )}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
           {groups.map(group => (
             <Fragment key={group.id}>
               {group.pushToBottom && <div className="sidebar-spacer" aria-hidden="true" />}
@@ -190,20 +209,73 @@ export default function LibrarySidebar({
               {group.items.map(item => (
                 <Fragment key={item.id}>
                   {/* Level-1 nav buttons remain direct children of .sidebar for smoke.ts compatibility. */}
-                  <Button
-                    variant="unstyled"
-                    data-sidebar-item={item.id}
-                    data-level="1"
-                    className={[item.className, item.active ? 'selected' : '']
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-label={item.ariaLabel}
-                    aria-pressed={item.ariaPressed}
-                    aria-current={item.active ? 'page' : undefined}
-                    onClick={() => onSelectPrimary(item.id)}
-                  >
-                    <PrimaryIcon id={item.id} /> {item.label}
-                  </Button>
+                  {item.id === 'settings' && updateAvailable && updates ? (
+                    <Popover open={updatePopoverOpen} onOpenChange={setUpdatePopoverOpen}>
+                      <PopoverAnchor asChild>
+                        <div className="sidebar-settings-row">
+                          <Button
+                            ref={settingsNavRef}
+                            variant="unstyled"
+                            data-sidebar-item={item.id}
+                            data-level="1"
+                            className={[item.className, item.active ? 'selected' : '']
+                              .filter(Boolean)
+                              .join(' ')}
+                            aria-label={item.ariaLabel}
+                            aria-pressed={item.ariaPressed}
+                            aria-current={item.active ? 'page' : undefined}
+                            onClick={() => onSelectPrimary(item.id)}
+                          >
+                            <PrimaryIcon id={item.id} />
+                            <span className="sidebar-item-label">{item.label}</span>
+                          </Button>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="unstyled"
+                              type="button"
+                              className="sidebar-update-dot"
+                              aria-label={`发现新版本 ${updates.state?.latest?.version ?? ''}，点击查看`}
+                              title={`发现新版本 ${updates.state?.latest?.version ?? ''}`}
+                            >
+                              <span aria-hidden="true" />
+                            </Button>
+                          </PopoverTrigger>
+                        </div>
+                      </PopoverAnchor>
+                      <PopoverContent
+                        side="right"
+                        align="end"
+                        sideOffset={10}
+                        className="update-notice-popover"
+                      >
+                        <UpdateNotice
+                          updates={updates}
+                          onDetails={() => onOpenUpdates?.()}
+                          onClosePopover={() => setUpdatePopoverOpen(false)}
+                          onDismiss={() => {
+                            restoreSettingsFocusRef.current = true;
+                            setUpdatePopoverOpen(false);
+                          }}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                  ) : (
+                    <Button
+                      ref={item.id === 'settings' ? settingsNavRef : undefined}
+                      variant="unstyled"
+                      data-sidebar-item={item.id}
+                      data-level="1"
+                      className={[item.className, item.active ? 'selected' : '']
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-label={item.ariaLabel}
+                      aria-pressed={item.ariaPressed}
+                      aria-current={item.active ? 'page' : undefined}
+                      onClick={() => onSelectPrimary(item.id)}
+                    >
+                      <PrimaryIcon id={item.id} /> {item.label}
+                    </Button>
+                  )}
                   {item.collapsibleChildren && (
                     <div
                       className="sidebar-sublist-wrap"
@@ -261,6 +333,36 @@ export default function LibrarySidebar({
               ))}
             </Fragment>
           ))}
+          <div className="sidebar-account-footer">
+            <Button
+              variant="unstyled"
+              className="sidebar-account-pill"
+              aria-label="账号管理"
+              aria-describedby={accountDescriptionId}
+              title="管理音乐平台账号"
+              onClick={onOpenAccountManager}
+            >
+              <span className="sidebar-account-avatar" aria-hidden="true">
+                {pillAvatar ? (
+                  <img src={pillAvatar} alt="" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="8.5" r="3.5" />
+                    <path d="M5 19.5c1.4-3.3 4-5 7-5s5.6 1.7 7 5" />
+                  </svg>
+                )}
+              </span>
+              <span className="sidebar-account-meta" id={accountDescriptionId}>
+                <strong>{pillTitle}</strong>
+                <small>{pillSubtitle}</small>
+              </span>
+              <span className="sidebar-account-dots" aria-hidden="true">
+                {accountStates.map(item => (
+                  <i key={item.platform} data-connected={item.connected ? 'true' : undefined} />
+                ))}
+              </span>
+            </Button>
+          </div>
         </aside>
       </Sidebar>
       <SidebarRail />

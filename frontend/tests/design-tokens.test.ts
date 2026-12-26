@@ -112,4 +112,100 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.doesNotMatch(styleCss, /zoom\s*:\s*\.?82/);
   assert.match(styleCss, /main\.app-shell\[data-player-layout="topbar"\]\s+\.floating-notice-layer\s*\{\s*bottom:\s*16px/);
   assert.match(styleCss, /@container\s+library-content\s*\(max-width:\s*780px\)/);
+
+  const appTsx = readFileSync(path.join(srcDir, 'App.tsx'), 'utf8');
+  const lyricsViewTsx = readFileSync(path.join(srcDir, 'views/LyricsView.tsx'), 'utf8');
+  assert.doesNotMatch(appTsx, /clipLyricsPlayer|onPlayerCover|\.style\.clipPath/);
+  assert.doesNotMatch(lyricsViewTsx, /onUpdate\s*=/);
+  assert.match(appTsx, /'--lyrics-cover-height': playerCollapsed \? .*playerHeight.* : undefined/);
+  assert.match(appTsx, /'--preview-space': .*previewSpace/);
+  assert.match(appTsx, /'--notice-height': .*noticeHeight/);
+  assert.doesNotMatch(appTsx, /style\.setProperty\('--(?:preview-space|notice-height)'/);
+  assert.match(styleCss, /@property --lyrics-cover-height\s*\{[^}]*inherits:\s*true/);
+  assert.match(styleCss, /transition:\s*--lyrics-cover-height\s/);
+  assert.match(styleCss, /\.player\[data-lyrics-mode\]\s*\{[^}]*clip-path:\s*inset\(var\(--lyrics-cover-height\)/);
+  assert.match(styleCss, /\.lyrics-page\s*\{[^}]*bottom:\s*calc\(-1 \* var\(--lyrics-cover-height\)/);
+
+  for (const deadSelector of [
+    /\.brand\b/,
+    /\.hero\b/,
+    /\.art\b/,
+    /\.now-playing\b/,
+    /\.modal-backdrop\b/,
+    /\.pagination\b/,
+    /\.search-form\b/,
+    /\.track-id\b/,
+    /\.note\b/,
+    /\.eyebrow\b/,
+    /\.extension-card\s*\{/,
+    /\.connection\b/,
+  ]) {
+    assert.doesNotMatch(styleCss, deadSelector, `dead legacy selector ${deadSelector} should stay removed`);
+  }
+  assert.match(styleCss, /\.settings-card\s*\{/);
+  assert.match(styleCss, /\.ui-skeleton\s*\{/);
+  assert.match(styleCss, /\.lyrics-preview\s*\{[^}]*width:\s*min\(560px,\s*100%\)/);
+  assert.match(styleCss, /\.playlist-hero\s*\{/);
+  assert.match(styleCss, /\.queue-source-badge\[data-borrowed="true"\]/);
+  assert.match(styleCss, /\.playback-platform\[data-borrowed-source="true"\]/);
+  assert.match(styleCss, /\.lyrics-aurora-background\s*\{/);
+  assert.match(styleCss, /\.lyrics-aurora-blob\s*\{/);
+  assert.match(styleCss, /\.lyrics-page:is\(\[data-cover-background\],\[data-aurora-background\]\)\s*\{[^}]*--accent-soft:/);
+  assert.match(styleCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.lyrics-aurora-blob\s*\{\s*animation:\s*none/);
+  assert.match(styleCss, /\.player-surface\s*\{[^}]*border-radius:\s*18px/);
+  assert.match(styleCss, /\.play-controls\s+\.play-button\s*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
+  assert.match(styleCss, /\.playlist-hero-primary[^{]*\{[^}]*background:\s*var\(--accent-fill\)/);
+  assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*transform:\s*scale\(1\)/);
+  assert.match(liquidGlassCss, /\.liquid-glass-warp\s*\{\s*display:\s*none/);
+  assert.match(styleCss, /\.sidebar-update-dot\s*\{/);
+  assert.match(styleCss, /--scrollbar-thumb/);
+  assert.doesNotMatch(styleCss, /\.app-ambient-blob:where\(\.blob-1\)[^{]*\{[^}]*animation:/);
+  assert.match(styleCss, /\.app-ambient-layer\s*\{/);
+  assert.match(styleCss, /\.sidebar-account-pill\s*\{/);
+  assert.match(styleCss, /\.queue-song-cover\s*\{/);
+  assert.match(styleCss, /\.song\.track-row\.active\s*\{/);
+  assert.match(styleCss, /\.lyrics-toggle\s*>\s*svg\s*\{/);
+  assert.match(styleCss, /@keyframes\s+track-loading\s*\{/);
+  assert.doesNotMatch(styleCss, /62%,\s*transparent/);
+
+  assert.doesNotMatch(styleCss, /aurora-drift-/);
+  assert.doesNotMatch(styleCss, /vinyl-flow/);
+  assert.match(styleCss, /\.queue-pages input\s*\{[^}]*appearance:\s*textfield/);
+  assert.match(styleCss, /\.queue-pages input::-webkit-inner-spin-button/);
+  assert.match(styleCss, /button\{border:0;background:transparent;color:inherit;cursor:pointer\}/);
+  assert.doesNotMatch(styleCss, /\.play-button\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.doesNotMatch(styleCss, /\.lyrics-inline-play\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.lyrics-toggle\s*>\s*svg\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px/);
+  assert.match(styleCss, /main\.app-shell\[data-player-layout="floating"\]:not\(\.compact-player\):has\(\.lyrics-page\)\s*>\s*\.player:not\(\[data-lyrics-collapsed\]\)\s*\{\s*background:\s*var\(--surface\)\s*\}/);
+  assert.match(styleCss, /main\.app-shell\[data-player-layout="floating"\]:not\(\.compact-player\):has\(\.lyrics-page\)\s+\.app-body\[data-queue-overlay\]\s+\.queue-panel\.queue-drawer\s*\{[^}]*top:\s*44px;[^}]*right:\s*14px;[^}]*border-radius:\s*14px/);
+  assert.match(styleCss, /\.lyrics-cover-background::after\s*\{[^}]*#080d1a 100%/);
+  assert.match(styleCss, /\.lyrics-aurora-background::after\s*\{[^}]*#080d1a 100%/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
+});
+
+test('Wave 5 low-power CSS contracts disable blur, decorative layers, and continuous animations without breaking smoke selector order', () => {
+  const tokensCss = readFileSync(path.join(srcDir, 'styles/tokens.css'), 'utf8');
+  const liquidGlassCss = readFileSync(path.join(srcDir, 'liquid-glass.css'), 'utf8');
+  const shadcnCss = readFileSync(path.join(srcDir, 'shadcn.css'), 'utf8');
+  const overlayCss = readFileSync(path.join(srcDir, 'fullscreen-app-overlay.css'), 'utf8');
+  const styleCss = readFileSync(path.join(srcDir, 'style.css'), 'utf8');
+  const appearanceSettingsTsx = readFileSync(path.join(srcDir, 'components/AppearanceSettings.tsx'), 'utf8');
+
+  assert.match(tokensCss, /:root\[data-low-power="true"\]\s*\{[^}]*--dur-fast:\s*0ms/);
+  assert.match(liquidGlassCss, /:root\[data-low-power="true"\]\s+\.liquid-glass-surface\s*\{\s*display:\s*none/);
+  assert.match(liquidGlassCss, /:root\[data-low-power="true"\]\s+\.liquid-glass-blur\s*\{[^}]*backdrop-filter:\s*none/);
+  assert.match(shadcnCss, /:root\[data-low-power="true"\]\s+\[data-slot="progress-indicator"\]\[data-state="indeterminate"\]\s*\{[^}]*animation:\s*none/);
+  assert.match(overlayCss, /:root\[data-low-power="true"\][^{]*\.dl-capsule\s*\{[^}]*backdrop-filter:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\],:root\[data-low-power="true"\]\s+\*\s*\{\s*scroll-behavior:\s*auto/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\(\.app-ambient-layer,\.lyrics-aurora-background,\.lyrics-cover-background\)\s*\{\s*display:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\([^\n]*\.player-surface[^\n]*\)/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+\.library-shell\[data-theme\]\s+:is\(\.welcome,\.collection-search\)\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\([^)]*\.vinyl-disc[^)]*\.queue-cover-eq i[^)]*\.ui-skeleton[^)]*\)\s*\{\s*animation:\s*none/);
+
+  // smoke.ts grabs the first .appearance-switch as the transparency toggle.
+  const transparencyIdx = appearanceSettingsTsx.indexOf('id="transparency-label"');
+  const lowPowerIdx = appearanceSettingsTsx.indexOf('id="low-power-mode-label"');
+  assert.ok(transparencyIdx >= 0 && lowPowerIdx > transparencyIdx, 'low-power switch must stay after transparency switch');
 });

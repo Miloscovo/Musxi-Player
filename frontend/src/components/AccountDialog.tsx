@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { platformNames, safeImage, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
@@ -14,6 +14,7 @@ export function PlatformIcon({ platform }: {platform:MusicPlatform}) {
 }
 export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=null}:{open:boolean;onOpenChange:(open:boolean)=>void;library:ReturnType<typeof useLibrary>;initialPlatform?:MusicPlatform|null}) {
   const [platform,setPlatform]=useState<MusicPlatform | null>(initialPlatform);
+  const previousFocus = useRef<HTMLElement | null>(null);
   const [pairingView,setPairingView]=useState(false);
   const [confirmLogout,setConfirmLogout]=useState(false);
   const [nowMs,setNowMs]=useState(()=>Date.now());
@@ -51,7 +52,17 @@ export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=nul
     : platform
       ? connected ? '账号已登录，其他平台账号可同时保持登录。' : `使用${platform==='qq' ? '手机 QQ' : platformNames[platform]+'手机应用'}扫描二维码并确认登录。`
       : '选择平台扫码登录，已登录账号的歌单将合并显示。';
-  return <Dialog open={open} onOpenChange={next=>next ? onOpenChange(true) : close()}><DialogContent className="account-dialog">
+  return <Dialog open={open} onOpenChange={next=>next ? onOpenChange(true) : close()}><DialogContent className="account-dialog"
+    onOpenAutoFocus={() => {
+      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }}
+    onCloseAutoFocus={event => {
+      const trigger = previousFocus.current;
+      if (trigger && trigger !== document.body && trigger.isConnected && !trigger.closest('[inert]')) {
+        event.preventDefault();
+        trigger.focus({ preventScroll: true });
+      }
+    }}>
     <div className="account-dialog-heading"><DialogTitle>{title}</DialogTitle><Button variant="secondary" size="sm" aria-label="关闭账号窗口" onClick={close}>关闭</Button></div>
     <DialogDescription>{description}</DialogDescription>
     {pairingView ? <>
@@ -77,7 +88,7 @@ export function AccountDialog({open,onOpenChange,library:lib,initialPlatform=nul
       <div className="account-platforms">{platforms.map(p=>{
         const a=lib.state?.accounts?.find(a=>a.platform===p);
         const signedIn=a?.connected ?? (p==='kugou' && lib.state?.connected);
-        return <Button key={p} variant="ghost" className="account-platform-button" disabled={busy} onClick={()=>{setPlatform(p);setPairingView(false);setConfirmLogout(false);if(!signedIn)void lib.login(p);}}><PlatformIcon platform={p}/><strong>{platformNames[p]}</strong><small>{signedIn ? a?.user || '已登录' : '扫码登录'}</small></Button>;
+        return <Button key={p} variant="ghost" className="account-platform-button tw:h-auto tw:flex-col tw:gap-2.5 tw:rounded-[var(--radius-md)] tw:border tw:border-[var(--border-subtle)] tw:bg-[var(--surface-input)] tw:px-2 tw:py-4 tw:text-[var(--ink-primary)] tw:hover:border-[var(--border-modal)] tw:hover:bg-[var(--hover-surface)]" disabled={busy} onClick={()=>{setPlatform(p);setPairingView(false);setConfirmLogout(false);if(!signedIn)void lib.login(p);}}><PlatformIcon platform={p}/><strong>{platformNames[p]}</strong><small>{signedIn ? a?.user || '已登录' : '扫码登录'}</small></Button>;
       })}</div>
       {pairing && <div className="account-pair-entry">
         <Button variant="secondary" className="account-pair-entry-btn" disabled={lib.pending} onClick={()=>startLanPairing('multi')}>

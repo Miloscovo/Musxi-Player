@@ -276,3 +276,26 @@ test('reference counting, 404 retry backoff, and destroy leave no leaked timers'
   assert.equal(metaAfterDestroy, 0);
   assert.equal(clockAfterDestroy, 0);
 });
+
+test('seek normalizes fractional and negative positions to unsigned integers before calling transport', async () => {
+  const seekArgs: number[] = [];
+  const mock = createMockTransport(makeState({ positionMs: 1000 }));
+  const originalSeek = mock.transport.seek;
+  mock.transport.seek = (positionMs, options) => {
+    seekArgs.push(positionMs);
+    return originalSeek(positionMs, options);
+  };
+
+  const store = createPlayerStore(mock.transport);
+  const release = store.acquire();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  await store.seek(26929.375);
+  await store.seek(-10);
+  await store.seek(Number.NaN);
+
+  assert.deepEqual(seekArgs, [26929, 0, 0]);
+  release();
+  store.destroy();
+});

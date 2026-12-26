@@ -1,15 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { animate } from 'motion/mini';
 import { AccountDialog } from '../components/AccountDialog';
+import PlaylistHeroHeader from '../components/library/PlaylistHeroHeader';
 import PageHeader from '../components/shell/PageHeader';
 import { SidebarProvider } from '../components/ui/sidebar';
 import type { Appearance } from '../composables/appearance';
 import type { AppUpdates } from '../composables/useAppUpdates';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import { useExtensionCatalog } from '../composables/useExtensionCatalog';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import type { useFullscreenAppOverlay } from '../composables/useFullscreenAppOverlay';
 import type { useLibrary } from '../composables/useLibrary';
 import type { ShortcutsController } from '../composables/useShortcuts';
+import { createUpdateFocusRouteTracker } from '../composables/updateFocusRequest';
 import type { WallpaperController } from '../composables/useWallpaper';
 import { useAppShellContext } from '../contexts/AppShellContext';
 import { isDemoMode } from '../demo/context.ts';
@@ -19,7 +22,7 @@ import {
   rememberPlaylistLoadingCounts,
   rememberTrackLoadingCount,
 } from '../lib/playlistLoadingCounts';
-import { isBuiltinMusicPlatform, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
+import { isBuiltinMusicPlatform, musicPlatformName, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
 import type { PlayerState } from '../native/types';
 import type { Theme } from '../native/window';
 import { hasMoreTracks } from '../stores/pagination';
@@ -79,6 +82,9 @@ export default function LibraryView(props: {
   const onPlayerTransparent = props.onPlayerTransparent ?? ctx?.onPlayerTransparent;
   const liquidGlass = props.liquidGlass ?? ctx?.liquidGlass;
   const onLiquidGlass = props.onLiquidGlass ?? ctx?.onLiquidGlass;
+  const [lowPowerMode] = useLowPowerMode();
+  const lowPowerModeRef = useRef(lowPowerMode);
+  lowPowerModeRef.current = lowPowerMode;
   const dynamicWallpaper = props.dynamicWallpaper ?? ctx?.dynamicWallpaper;
   if (!lib || !shortcuts || !overlay || !dynamicWallpaper) {
     throw new Error('LibraryView requires AppShellProvider or explicit library/shortcuts/overlay/dynamicWallpaper props');
@@ -122,6 +128,14 @@ export default function LibraryView(props: {
   const [menuId, setMenuId] = useState('');
   const [accountPlatform, setAccountPlatform] = useState<MusicPlatform | null>(null);
   const jumpToFullscreenAppShortcuts = useRef(false);
+  const updateFocusTrackerRef = useRef(createUpdateFocusRouteTracker());
+  const consumeUpdateFocus = useCallback((requestId: number) => {
+    updateFocusTrackerRef.current.consume(requestId);
+  }, []);
+  const isUpdatesRoute = route.kind === 'settings' && route.section === 'updates';
+  useLayoutEffect(() => {
+    updateFocusTrackerRef.current.syncRoute(isUpdatesRoute, showUpdates);
+  }, [isUpdatesRoute, showUpdates]);
   const content = useRef<HTMLDivElement>(null);
   const pageScroll = useRef<HTMLDivElement>(null);
   const busy = pending || !!state?.busy;
@@ -130,6 +144,7 @@ export default function LibraryView(props: {
   const {
     rows,
     playlistFilter,
+    flushPlaylistFilter,
     waitingForPlaylist,
     songScroll,
     songList,
@@ -137,6 +152,7 @@ export default function LibraryView(props: {
     listOffset,
     skeletonPageRows,
     scrollbarVisible,
+    scrollPlaylist,
     checkLoadMore,
     resetScroll,
   } = useTrackListVm({
@@ -158,6 +174,7 @@ export default function LibraryView(props: {
   useEffect(() => {
     if (showUpdates) {
       navigate(() => {
+        resetScroll();
         lastSettingsSection.current = 'updates';
         setRoute({ kind: 'settings', section: 'updates' });
       });
@@ -168,6 +185,8 @@ export default function LibraryView(props: {
     const blurSearch = (event: PointerEvent) => {
       const box = content.current?.querySelector('.collection-search');
       const focused = document.activeElement;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-slot="select-content"]')) return;
       if (box && focused instanceof HTMLElement && box.contains(focused) && event.target instanceof Node && !box.contains(event.target)) {
         focused.blur();
       }
@@ -199,12 +218,18 @@ export default function LibraryView(props: {
   const songsLoading = view !== 'recent' && !error && (!state || (view === 'library' && (busy || state.playlistLoading)) || (view === 'search' && search.pending));
   const showPlaylistError = playlistReadFailed && (playlistOpenRejected || waitingForPlaylist || !state?.trackCount);
   const emptyTracksLabel = showPlaylistError ? '歌单加载失败' : ((view === 'library' || view === 'recent') && !!playlistFilter)
-    ? ((view === 'library' && hasMoreTracks(page, state) && !error) ? '正在搜索歌单…' : playlistReadFailed ? '已加载歌曲中无匹配结果' : '未找到匹配的歌曲') : '暂无歌曲';
+    ? ((view === 'library' && hasMoreTracks(page, state) && !error) ? '正在搜索歌单…' : playlistReadFailed ? '已加载歌曲中无匹配结果' : '未找到匹配的歌曲')
+    : view === 'search'
+      ? (search.status === 'failed' ? '搜索失败，请重试' : search.status === 'cancelled' ? '搜索已取消' : (search.status === 'completed' && search.query) ? `未找到“${search.query}”相关歌曲` : '暂无歌曲')
+      : '暂无歌曲';
   const trackSkeletonCount = view === 'library'
     ? Math.min(skeletonPageRows, readTrackLoadingCount(localStorage, state, requestedPlaylist || state?.playlistId || ''))
     : skeletonPageRows;
   const starting = !!state && !state.connected && !state.accounts?.length &&
     (state.status === '登录后，把收藏带到这里。' || state.status === '正在连接本机接口…');
+  const accountError = (!state && error) || state?.accounts?.some(item => item.error);
+  const readingAccounts = !state || state.status === '正在连接本机接口…' || state.accounts?.some(item => item.verifying);
+  const accountStatus = accountError ? '账号状态异常，点击查看' : readingAccounts ? '正在读取账号…' : undefined;
   const playlistsLoading = !error && (!state || (!state.playlists.length && (state.playlistsRefreshing ?? (busy || starting))));
   const skeletonCount = playlistsLoading
     ? (visiblePlaylists.length ? visiblePlaylists.length + Number(librarySection === 'created') : readPlaylistLoadingCount(localStorage, starting ? null : state, librarySection))
@@ -222,19 +247,10 @@ export default function LibraryView(props: {
   const pageTargets = () => content.current ? Array.from(content.current.children).filter(el => !el.matches('header,nav')) : [];
 
   function navigate(update: () => void) {
-    const request = ++navigationRequest.current;
+    ++navigationRequest.current;
     transition.current?.cancel();
-    const commit = () => {
-      if (request !== navigationRequest.current) return;
-      update();
-      setNavigationRevision(value => value + 1);
-    };
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      commit();
-      return;
-    }
-    transition.current = animate(pageTargets(), { opacity: [1, 0] }, { duration: 0.09, ease: 'easeOut' });
-    void transition.current.then(commit);
+    update();
+    setNavigationRevision(value => value + 1);
   }
 
   useEffect(() => () => {
@@ -246,8 +262,8 @@ export default function LibraryView(props: {
     if (previousNavigation.current === navigationKey && !navigationRevision) return;
     previousNavigation.current = navigationKey;
     transition.current?.cancel();
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    transition.current = animate(pageTargets(), { opacity: [0, 1] }, { duration: 0.09, ease: 'easeOut' });
+    if (lowPowerModeRef.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    transition.current = animate(pageTargets(), { opacity: [0, 1] }, { duration: 0.11, ease: 'easeOut' });
     return () => transition.current?.cancel();
   }, [navigationKey, navigationRevision]);
 
@@ -258,7 +274,7 @@ export default function LibraryView(props: {
   }, [route, navigationRevision]);
 
   function open(id: string, section: LibrarySection) {
-    // Keep the outgoing page paired with its playlist until the fade finishes.
+    // Switch immediately and open the requested playlist.
     navigate(() => {
       const request = navigationRequest.current;
       resetScroll();
@@ -394,6 +410,35 @@ export default function LibraryView(props: {
     onScroll: checkLoadMore, playback, onResume, menuId, onMenu: menu, onCloseMenu: closeMenu, songsLoading, trackSkeletonCount, showPlaylistError, emptyTracksLabel,
   };
 
+  const isPlaylistDetailRoute = route.kind === 'library-playlist' || route.kind === 'discovery-detail';
+  const isDiscoverySearchMode = headerSpec.searchMode === 'discovery';
+  const searchValue = isDiscoverySearchMode ? query : playlistQuery;
+  const playPlaylistDisabled = busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete ||
+    !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform && !state?.playlistId.startsWith('ext:')) ||
+    (!!discoveryDetail && state?.playlistId !== discoveryDetail.id);
+  const handlePlayPlaylist = () => {
+    if (guestPlatform) signIn(guestPlatform);
+    else if (state) void lib.playPlaylist(state.playlistId);
+  };
+  const handleRescanLocal = () => {
+    if (state) {
+      setRescanning(true);
+      void lib.rescanLocal(state.playlistId);
+    }
+  };
+  const handlePlaylistSearchChange = (value: string) => {
+    resetScroll();
+    setPlaylistQuery(value);
+  };
+  const handlePlaylistSearchClear = () => {
+    resetScroll();
+    setPlaylistQuery('');
+  };
+  const handlePlaylistSearchSubmit = () => {
+    resetScroll();
+    flushPlaylistFilter();
+  };
+
   const renderWorkspace = (): ReactNode => {
     switch (route.kind) {
       case 'extensions':
@@ -413,6 +458,8 @@ export default function LibraryView(props: {
             transparency={transparency}
             onTransparency={onTransparency}
             updates={updates}
+            showUpdates={updateFocusTrackerRef.current.pendingRequest(showUpdates)}
+            onConsumeShowUpdates={consumeUpdateFocus}
             shortcuts={shortcuts}
             overlay={overlay}
             coverUrl={state?.now?.cover}
@@ -489,26 +536,75 @@ export default function LibraryView(props: {
         );
       case 'discovery-detail':
       case 'library-playlist':
-      case 'recent':
+      case 'recent': {
+        const activePlaylistId = requestedPlaylist || state?.playlistId || '';
+        const playlistMeta = route.kind === 'discovery-detail'
+          ? discoveryDetail
+          : route.kind === 'library-playlist'
+            ? (state?.playlists.find(list => list.id === activePlaylistId)
+              ?? state?.localPlaylists?.find(list => list.id === activePlaylistId)
+              ?? null)
+            : null;
+        const isFavoriteHeart = route.kind === 'library-playlist' && activePlaylistId === 'musxi:cloud-favorites';
+        const isLocalIntegrated = route.kind === 'library-playlist' && activePlaylistId === 'musxi:local';
+        const heroTitle = isLocalIntegrated
+          ? '本地歌曲整合'
+          : route.kind === 'discovery-detail'
+            ? (discoveryDetail?.name || playlistTitle || '推荐歌单')
+            : (playlistMeta?.name || playlistTitle || (isFavoriteHeart ? '云端收藏整合' : '歌单'));
+        const heroCover = playlistMeta?.cover || '';
+        const heroEyebrow = route.kind === 'discovery-detail'
+          ? '推荐歌单'
+          : isFavoriteHeart
+            ? '云端收藏'
+            : (isLocal || isLocalIntegrated)
+              ? '本地目录'
+              : '歌单详情';
+        const heroTrackCount = state?.playlistId === activePlaylistId && typeof state?.trackCount === 'number'
+          ? state.trackCount
+          : (typeof playlistMeta?.count === 'number' ? playlistMeta.count : undefined);
+        const heroSubtitle = playlistMeta?.platform
+          ? musicPlatformName(playlistMeta.platform, playlistMeta.platformLabel)
+          : undefined;
         return (
-          <TrackListContainer
-            {...trackListProps}
-            view={route.kind === 'recent' ? 'recent' : 'library'}
-            ariaLabel={route.kind === 'recent' ? '最近播放' : discoveryDetail?.name || playlistTitle}
-            isLocal={isLocal}
-            discoveryDetail={discoveryDetail}
-            onRetryDiscovery={list => void openDiscovery(list)}
-            signIn={guestPlatform ? () => signIn(guestPlatform) : undefined}
-          />
+          <>
+            {(route.kind === 'library-playlist' || route.kind === 'discovery-detail') && (
+              <PlaylistHeroHeader
+                title={heroTitle}
+                titleTabIndex={headerSpec.titleTabIndex}
+                cover={heroCover}
+                eyebrow={heroEyebrow}
+                trackCount={heroTrackCount}
+                subtitle={heroSubtitle}
+                isFavoriteHeart={isFavoriteHeart}
+                showPlayPlaylist={headerSpec.showPlayPlaylist}
+                onPlayPlaylist={handlePlayPlaylist}
+                playPlaylistDisabled={playPlaylistDisabled}
+                showRescanLocal={headerSpec.showRescanLocal}
+                onRescanLocal={handleRescanLocal}
+                rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}
+                rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
+                searchValue={playlistQuery}
+                onSearchChange={handlePlaylistSearchChange}
+                onSearchSubmit={handlePlaylistSearchSubmit}
+                onSearchClear={handlePlaylistSearchClear}
+                searchDisabled={busy || !playlistQuery.trim()}
+              />
+            )}
+            <TrackListContainer
+              {...trackListProps}
+              view={route.kind === 'recent' ? 'recent' : 'library'}
+              ariaLabel={route.kind === 'recent' ? '最近播放' : discoveryDetail?.name || playlistTitle}
+              isLocal={isLocal}
+              discoveryDetail={discoveryDetail}
+              onRetryDiscovery={list => void openDiscovery(list)}
+              signIn={guestPlatform ? () => signIn(guestPlatform) : undefined}
+            />
+          </>
         );
+      }
     }
   };
-
-  const isDiscoverySearchMode = headerSpec.searchMode === 'discovery';
-  const searchValue = isDiscoverySearchMode ? query : playlistQuery;
-  const playPlaylistDisabled = busy || playlistReadFailed || state?.playlistLoading || state?.playlistIncomplete ||
-    !state?.trackCount || (!isLocal && !state?.connected && !guestPlatform && !state?.playlistId.startsWith('ext:')) ||
-    (!!discoveryDetail && state?.playlistId !== discoveryDetail.id);
 
   return (
     <PageSession playback={playback}>
@@ -517,36 +613,33 @@ export default function LibraryView(props: {
           <LibrarySidebar
             groups={sidebarGroups}
             state={state}
-            liquidGlass={liquidGlass}
-            onAccountClick={(platform, connected) => {
-              setAccountPlatform(platform);
+            accountStatus={accountStatus}
+            liquidGlass={liquidGlass && !lowPowerMode}
+            updates={updates}
+            hideUpdateDot={!!ctx?.compact || !!ctx?.lyricsOpen}
+            onOpenUpdates={ctx?.onOpenUpdates}
+            onOpenAccountManager={() => {
+              setAccountPlatform(null);
               setAccount(true);
-              if (!connected) void lib.login(platform);
             }}
             onSelectPrimary={handleSelectSidebarPrimary}
             onSelectChild={handleSelectSidebarChild}
           />
           <div
             ref={content}
+            data-scroll-playlist={scrollPlaylist || undefined}
             className={`library-content${fixedPageHeader ? ' fixed-page-header' : ''}${scrollbarVisible ? ' scrollbar-visible' : ''}`}
             onScroll={checkLoadMore}
           >
             <PageHeader
               spec={headerSpec}
+              compactNavOnly={isPlaylistDetailRoute}
               onBack={handleHeaderBack}
               onClearRecent={() => void lib.recentClear()}
               clearRecentDisabled={pending || !state?.recent?.length}
-              onPlayPlaylist={() => {
-                if (guestPlatform) signIn(guestPlatform);
-                else if (state) void lib.playPlaylist(state.playlistId);
-              }}
+              onPlayPlaylist={handlePlayPlaylist}
               playPlaylistDisabled={playPlaylistDisabled}
-              onRescanLocal={() => {
-                if (state) {
-                  setRescanning(true);
-                  void lib.rescanLocal(state.playlistId);
-                }
-              }}
+              onRescanLocal={handleRescanLocal}
               rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}
               rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
               extensionHeaderActionsRef={setExtensionHeaderActions}
@@ -560,7 +653,10 @@ export default function LibraryView(props: {
                   setPlaylistQuery(value);
                 }
               }}
-              onSearchSubmit={() => void searchSongs()}
+              onSearchSubmit={() => {
+                if (isDiscoverySearchMode) void searchSongs();
+                else handlePlaylistSearchSubmit();
+              }}
               onSearchClear={() => {
                 if (isDiscoverySearchMode) clearDiscoverySearch();
                 else {

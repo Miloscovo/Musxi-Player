@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLyricLine, lyricsSource, reuseLyrics } from '../src/composables/lyrics.ts';
+import { activeLyricLine, lyricsSource, observeLyricDragRegions, reuseLyrics } from '../src/composables/lyrics.ts';
 import type { Lyrics } from '../src/native/library.ts';
 
 test('repeated lyrics keep rows stable while translation, matching and timing changes arrive', () => {
@@ -23,6 +23,59 @@ test('repeated lyrics keep rows stable while translation, matching and timing ch
     { ...copy, lines: [{ ...copy.lines[0], timeMs: 500 }, copy.lines[1]] },
     { ...copy, lines: [{ ...copy.lines[0], translation: '译文' }, copy.lines[1]] },
   ]) assert.equal(reuseLyrics(previous, next), next);
+});
+
+test('oversized lyrics use the viewport for hit testing only while visible and taller than it', t => {
+  const row = (clientHeight: number) => {
+    const classes = new Set<string>();
+    const classList = {
+      toggle: (name: string, on: boolean) => on ? classes.add(name) : classes.delete(name),
+      remove: (name: string) => classes.delete(name),
+    };
+    return { clientHeight, classList, classes };
+  };
+  const tall = row(480), short = row(60);
+  const viewport = { ...row(300), children: [tall, short] };
+  let resize!: () => void;
+  let intersect!: (entries: { target: typeof tall; isIntersecting: boolean; intersectionRatio: number }[]) => void;
+  const observed = new Set<unknown>();
+  const previous = { ResizeObserver: globalThis.ResizeObserver, IntersectionObserver: globalThis.IntersectionObserver };
+  t.after(() => { Object.assign(globalThis, previous); });
+  Object.assign(globalThis, {
+    ResizeObserver: class {
+      constructor(callback: typeof resize) { resize = callback; }
+      observe(target: unknown) { observed.add(target); }
+      unobserve(target: unknown) { observed.delete(target); }
+      disconnect() { observed.clear(); }
+    },
+    IntersectionObserver: class {
+      constructor(callback: typeof intersect) { intersect = callback; }
+      observe() {}
+      takeRecords() { return []; }
+      disconnect() {}
+    },
+  });
+  const cleanup = observeLyricDragRegions(viewport as unknown as HTMLOListElement);
+  intersect([
+    { target: tall, isIntersecting: true, intersectionRatio: 0.4 },
+    { target: short, isIntersecting: true, intersectionRatio: 1 },
+  ]);
+  assert.ok(viewport.classes.has('lyric-oversized'));
+  assert.ok(!tall.classes.has('lyric-interactive'));
+  assert.ok(short.classes.has('lyric-interactive'));
+  assert.ok(observed.has(tall));
+  viewport.clientHeight = tall.clientHeight;
+  resize();
+  assert.ok(!viewport.classes.has('lyric-oversized'));
+  tall.clientHeight++;
+  resize();
+  assert.ok(viewport.classes.has('lyric-oversized'));
+  intersect([{ target: tall, isIntersecting: false, intersectionRatio: 0 }]);
+  assert.ok(!observed.has(tall));
+  assert.ok(!viewport.classes.has('lyric-oversized'));
+  cleanup();
+  assert.equal(short.classes.size, 0);
+  assert.equal(observed.size, 0);
 });
 
 test('active lyric line follows playback position', () => {

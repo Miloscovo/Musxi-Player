@@ -6,12 +6,16 @@ import QueueDrawer from './components/shell/QueueDrawer';
 import WallpaperStage, { WallpaperPreviewBar } from './components/shell/WallpaperStage';
 import WindowTitleBar from './components/shell/WindowTitleBar';
 import { resolveEffectivePlayerLayout } from './composables/playerLayout';
+import { sampleAuroraPalette, type AuroraPalette } from './composables/ambientAurora';
+import { useAmbientBackground } from './composables/useAmbientBackground';
 import { useAppUpdates } from './composables/useAppUpdates';
 import { useCoverImage } from './composables/useCoverImage';
 import { useDesktopLyrics } from './composables/useDesktopLyrics';
 import { useDynamicWallpaper } from './composables/useDynamicWallpaper';
 import { useFullscreenAppOverlay } from './composables/useFullscreenAppOverlay';
 import { useLibrary } from './composables/useLibrary';
+import { applyLowPowerToDocument } from './composables/lowPowerMode';
+import { useLowPowerMode } from './composables/useLowPowerMode';
 import { usePlayerLayout } from './composables/usePlayerLayout';
 import { useShortcuts } from './composables/useShortcuts';
 import { matchingTrack } from './composables/useTrackMetadata';
@@ -72,22 +76,46 @@ export default function App() {
   const effectivePlayerLayout = resolveEffectivePlayerLayout(playerLayoutPreference, { compact, lyricsOpen });
   const drawerOpen = queueOpen && !compact;
   const blockBackground = drawerOpen && queueOverlay;
-  const dynamicWallpaper = useDynamicWallpaper(compact);
+  const [lowPowerMode] = useLowPowerMode();
+  useLayoutEffect(() => {
+    applyLowPowerToDocument(document, lowPowerMode);
+  }, [lowPowerMode]);
+  const dynamicWallpaper = useDynamicWallpaper(compact, lowPowerMode);
   const playerCollapsed = lyricsOpen && !compact && lyricsPlayerCollapsed;
   const railLabel = lyricsOpen && !compact ? '收起播放栏' : (compact ? '展开主界面' : '收起主界面');
   useEffect(() => { if ((lyricsOpen || compact) && shortcuts.recording) void shortcuts.cancel(); }, [lyricsOpen, compact, shortcuts.recording, shortcuts.cancel]);
   const playerElement = useRef<HTMLElement>(null);
-  const clipLyricsPlayer = useCallback((covered: number) => {
-    const player = playerElement.current;
-    if (player) player.style.clipPath = covered > 0 && player.hasAttribute('data-lyrics-mode') ? `inset(${covered}px 0 0)` : '';
-  }, []);
-  useLayoutEffect(() => { if (!lyricsOpen || compact) clipLyricsPlayer(0); }, [lyricsOpen, compact, clipLyricsPlayer]);
   const playerRail = useRef<HTMLButtonElement>(null);
   const expandLyricsPlayer = useCallback(() => {
     setLyricsPlayerCollapsed(false);
-    requestAnimationFrame(() => playerRail.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      if (playerElement.current?.matches('[data-lyrics-mode]:not([data-lyrics-collapsed])') &&
+          !document.querySelector('.queue-drawer:not([inert])')) {
+        const focusTarget = playerRail.current ?? playerElement.current?.querySelector<HTMLButtonElement>('.lyrics-dock-collapse');
+        focusTarget?.focus({ preventScroll: true });
+      }
+    });
   }, []);
-  const [playerHeight, setPlayerHeight] = useState(110);
+  const [playerHeight, setPlayerHeight] = useState(102);
+  const noticeLayer = useRef<HTMLDivElement>(null);
+  const [previewSpace, setPreviewSpace] = useState(0);
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  const previewOpen = shell.preview || !!dynamicWallpaper.preview;
+  useLayoutEffect(() => {
+    const layer = noticeLayer.current;
+    const root = layer?.parentElement;
+    if (!layer || !root) return;
+    const preview = root.querySelector<HTMLElement>('.player-floating-actions');
+    const measure = () => {
+      setPreviewSpace(preview && effectivePlayerLayout === 'floating' ? preview.offsetHeight + 12 : 0);
+      setNoticeHeight(layer.offsetHeight);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(layer);
+    if (preview) observer.observe(preview);
+    measure();
+    return () => observer.disconnect();
+  }, [effectivePlayerLayout, previewOpen]);
   useLayoutEffect(() => {
     const player = playerElement.current;
     if (!player) return;
@@ -98,13 +126,13 @@ export default function App() {
     return () => observer.disconnect();
   }, []);
   async function setCompact(value: boolean) {
-    if (compactLockRef.current || compactBusy || wallpaper.busy || dynamicWallpaper.busy) return;
+    if (compactLockRef.current || compactBusy || wallpaper.busy || dynamicWallpaper.busy) return false;
     compactLockRef.current = true;
     compactTargetRef.current = value;
     setCompactTransition(value);
     try {
       if (value) { setQueueOpen(false); wallpaper.cancel(); dynamicWallpaper.cancel(); }
-      await shell.setCompact(value, Math.max(Math.ceil(playerElement.current?.getBoundingClientRect().height ?? 102), 102) + 16);
+      return await shell.setCompact(value, Math.max(Math.ceil(playerElement.current?.getBoundingClientRect().height ?? 102), 102) + 16);
     } finally {
       compactTargetRef.current = null;
       compactLockRef.current = false;
@@ -112,7 +140,14 @@ export default function App() {
     }
   }
   const closeLyrics = useCallback(() => setLyricsOpen(false), []);
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  async function toggleLyrics() {
+    if (compactBusy || compactLockRef.current) return;
+    if (compact && !(await setCompact(false))) return;
+    if (!transparentLyrics) setLyricsCovered(false);
+    if (!lyricsOpen) setLyricsPlayerCollapsed(true);
+    setLyricsOpen(!lyricsOpen);
+  }
+  const reducedMotion = lowPowerMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [actionNotice, setActionNotice] = useState({ text: '', token: '0' });
   const showActionNotice = (text: string) => setActionNotice(previous => ({ text, token: String(Number(previous.token) + 1) }));
 
@@ -143,6 +178,7 @@ export default function App() {
 
   const handleMute = useCallback(() => { void shortcuts.execute('mute'); }, [shortcuts.execute]);
   const handleResume = useCallback(() => { void playerStore.resume(); }, []);
+  const handleOpenUpdates = useCallback(() => { setShowUpdates(n => n + 1); }, []);
   const shellCtx = useMemo(() => ({
     theme: shell.theme,
     appearance: shell.appearance,
@@ -150,6 +186,9 @@ export default function App() {
     transparency: shell.transparency,
     onTransparency: shell.setTransparency,
     updates,
+    onOpenUpdates: handleOpenUpdates,
+    compact,
+    lyricsOpen,
     shortcuts,
     overlay,
     wallpaper,
@@ -168,6 +207,9 @@ export default function App() {
     shell.transparency,
     shell.setTransparency,
     updates,
+    handleOpenUpdates,
+    compact,
+    lyricsOpen,
     shortcuts,
     overlay,
     wallpaper,
@@ -181,17 +223,55 @@ export default function App() {
     library,
   ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
-  const dynamicShowing = dynamicWallpaper.showing && !compact;
+  const dynamicShowing = !lowPowerMode && dynamicWallpaper.showing && !compact;
+  const effectiveLiquidGlass = !lowPowerMode && shell.liquidGlass;
+  const [ambientBackground] = useAmbientBackground();
+  const showAmbientAurora = !lowPowerMode && ambientBackground && !showWallpaper && !dynamicShowing && !compact;
+  const [ambientPalette, setAmbientPalette] = useState<AuroraPalette | null>(null);
+  useEffect(() => {
+    if (!showAmbientAurora || !smallCover) {
+      setAmbientPalette(null);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active) setAmbientPalette(sampleAuroraPalette(img));
+    };
+    img.onerror = () => {
+      if (active) setAmbientPalette(null);
+    };
+    img.src = smallCover;
+    return () => {
+      active = false;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [showAmbientAurora, smallCover]);
   const handleToggleQueue = useCallback(() => {
     if (compactTargetRef.current === true) return;
     if (compact && (compactTargetRef.current !== false || wallpaper.busy || dynamicWallpaper.busy)) return;
     setQueueOpen(open => !open);
   }, [compact, wallpaper.busy, dynamicWallpaper.busy]);
   const handleCloseQueue = useCallback(() => { setQueueOpen(false); }, []);
-  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}`} data-player-layout={effectivePlayerLayout} onContextMenu={event => {
-    if ((event.target as Element).closest('button')) event.preventDefault();
-  }}>
-    <WallpaperStage showWallpaper={showWallpaper} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
+  const handleLyricsTogglePlay = useCallback(() => {
+    if (wantsPlay) void playerStore.pause();
+    else void playerStore.resume();
+  }, [wantsPlay]);
+  const handleLyricsPrev = useCallback(() => { void library.skip(-1); }, [library]);
+  const handleLyricsNext = useCallback(() => { void library.skip(1); }, [library]);
+  return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}${showAmbientAurora ? ' has-ambient-aurora' : ''}`} data-player-layout={effectivePlayerLayout}
+    style={{
+      '--preview-space': `${previewSpace}px`,
+      '--notice-height': `${noticeHeight}px`,
+      '--lyrics-cover-height': playerCollapsed ? `${playerHeight}px` : undefined,
+    } as CSSProperties}
+    onContextMenu={event => {
+      if ((event.target as Element).closest('button')) event.preventDefault();
+    }}>
+    <WallpaperStage showWallpaper={showWallpaper} showAmbientAurora={showAmbientAurora} ambientPalette={ambientPalette}
+      ambientPlaying={!lowPowerMode && !!state?.playing && dynamicWallpaper.visible && !lyricsCovered}
+      wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} lowPowerMode={lowPowerMode} />
     <WindowTitleBar shell={shell} compact={compact} />
     <AppShellProvider value={shellCtx}>
       <div className="app-body" hidden={compact} data-queue-overlay={queueOverlay || undefined}>
@@ -201,26 +281,30 @@ export default function App() {
           <LibraryView playback={state} onResume={handleResume} showUpdates={showUpdates} />
         </motion.div>
         <AnimatePresence onExitComplete={() => { if (!lyricsOpen) setLyricsCovered(false); }}>
-          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" blocked={blockBackground} trackId={trackId} now={currentTrack} fallbackCover={smallCover}
-            playing={!!state?.playing} canSeek={connected && !!state?.opened && !!state.durationMs} onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
-            bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} onPlayerCover={clipLyricsPlayer} />}
+          {lyricsOpen && (!transparentLyrics || lyricsCovered) && <LyricsView key="lyrics" blocked={blockBackground} pageVisible={dynamicWallpaper.visible} trackId={trackId} now={currentTrack} fallbackCover={smallCover}
+            playing={!!state?.playing && dynamicWallpaper.visible} wantsPlay={wantsPlay}
+            canSeek={connected && !!state?.opened && !!state.durationMs} durationMs={state?.durationMs ?? 0}
+            canControl={connected && !!state?.opened} onTogglePlay={handleLyricsTogglePlay} onPrev={handleLyricsPrev} onNext={handleLyricsNext}
+            onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
+            bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} />}
         </AnimatePresence>
-        <QueueDrawer open={drawerOpen} onClose={handleCloseQueue} library={library} liquidGlass={shell.liquidGlass} />
+        <QueueDrawer open={drawerOpen} overlay={queueOverlay} onClose={handleCloseQueue} library={library} liquidGlass={effectiveLiquidGlass} />
       </div>
     </AppShellProvider>
-    <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
+    <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={effectiveLiquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
       playerLayout={effectivePlayerLayout} queueOpen={drawerOpen} onToggleQueue={handleToggleQueue}
       onToggleRail={() => { if (lyricsOpen && !compact) setLyricsPlayerCollapsed(value => !value); else void setCompact(!compact); }}
-      onToggleLyrics={() => { if (!transparentLyrics) setLyricsCovered(false); setLyricsOpen(open => !open); }}>
+      onToggleLyrics={toggleLyrics}>
       <WallpaperPreviewBar shellPreview={shell.preview} wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} />
     </PlayerDock>
     <div
+      ref={noticeLayer}
       className="floating-notice-layer"
       style={{ '--dock-height': `${effectivePlayerLayout === 'topbar' ? 0 : playerHeight}px` } as CSSProperties}
     >
-      <FloatingNoticeStack compact={compact} lyricsOpen={lyricsOpen} updates={updates} onUpdateDetails={() => setShowUpdates(n => n + 1)} messages={messages} />
+      <FloatingNoticeStack messages={messages} />
     </div>
   </main>;
 }

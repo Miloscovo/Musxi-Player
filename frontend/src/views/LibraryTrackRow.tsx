@@ -1,4 +1,4 @@
-import type { RefCallback } from 'react';
+import { useEffect, useRef, useState, type RefCallback } from 'react';
 import { isExternalMusicPlatform, type Track } from '../native/library';
 import { formatPlatformName, isLocalTrackId } from '../native/adapter/platformRegistry';
 import type { PlayerState } from '../native/types';
@@ -39,6 +39,13 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
   const current = isCurrentSong(song, playback, state?.now);
   const playing = current && !!playback?.playing;
   const cannotPlay = pending || (!songIsLocal && !external && !state?.connected && !signIn);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenuRef = useRef(closeMenu);
+  closeMenuRef.current = closeMenu;
+  useEffect(() => {
+    const id = song.id;
+    return () => { closeMenuRef.current(id); };
+  }, [song.id]);
   const playSong = () => {
     if (cannotPlay) return;
     if (signIn && !external) { signIn(); return; }
@@ -46,11 +53,12 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
     else void lib.play(playSource, song.id);
   };
   return <ContextMenu modal={false} onOpenChange={opened => {
+    setMenuOpen(opened);
     if (opened && !songIsLocal && (!signIn || external)) void menu(song.id);
     else closeMenu(song.id);
   }}>
     <ContextMenuTrigger asChild>
-      <div ref={measureElement} data-index={index} aria-rowindex={index + 2} className={`song track-row${current ? ' active' : ''}`} role="row"
+      <div ref={measureElement} data-index={index} aria-rowindex={index + 2} data-menu-open={menuOpen ? 'true' : undefined} className={`song track-row${current ? ' active' : ''}`} role="row"
         style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${offset}px)` }}
         tabIndex={0}
         onKeyDown={event => {
@@ -74,7 +82,7 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
         </span>
         <CoverImage url={song.cover} size={300} animateLoading/>
         <strong className="track-name" role="cell">
-          <span className="track-title">{song.name}</span>
+          <span className="track-title" title={song.name}>{song.name}</span>
           {view === 'recent' && (songIsLocal || !song.platforms?.length) && <span className="song-platforms">
             <small className={`song-platform-tag ${isExternalMusicPlatform(song.platform) ? '' : song.platform || 'local'}`}>
               {songIsLocal ? '本地' : formatPlatformName(song.platform || 'kugou', song.platformLabel, true)}
@@ -87,15 +95,29 @@ export default function LibraryTrackRow({ song, index, offset, measureElement, v
               {formatPlatformName(platform, song.platformLabel, true)}
             </small>)}</span> : view === 'search' && song.platform && <small className="song-platform">{formatPlatformName(song.platform, song.platformLabel)}</small>}
         </strong>
-        <span className="track-artist" role="cell">{song.artist}</span>
-        <span className="track-album" role="cell">{song.album || '—'}</span>
+        <span className="track-artist" role="cell" title={song.artist}>{song.artist}</span>
+        <span className="track-album" role="cell" title={song.album || undefined}>{song.album || '—'}</span>
         <span className="track-duration" role="cell">{time(song.duration)}</span>
         <div className="song-actions">
           <PlayerControl variant="unstyled" className="song-play" disabled={cannotPlay} aria-label={`播放 ${song.name}`} onClick={playSong}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
           </PlayerControl>
           <Button variant="unstyled" className="song-menu" disabled={busy || !!signIn} aria-label="歌曲操作"
-            onClick={() => { if (!songIsLocal) void menu(song.id); }}>•••</Button>
+            onClick={event => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+                bubbles: true,
+                cancelable: true,
+                clientX: rect.left,
+                clientY: rect.bottom + 4,
+              }));
+            }}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.75" fill="currentColor"/>
+              <circle cx="12" cy="12" r="1.75" fill="currentColor"/>
+              <circle cx="19" cy="12" r="1.75" fill="currentColor"/>
+            </svg>
+          </Button>
         </div>
       </div>
     </ContextMenuTrigger>

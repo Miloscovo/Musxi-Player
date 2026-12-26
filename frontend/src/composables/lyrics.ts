@@ -18,13 +18,35 @@ export function lyricsSource(id: string) { return id.startsWith('local:') ? 'loc
 
 // CEF does not clip no-drag rectangles to their scroll container.
 export function observeLyricDragRegions(container: HTMLOListElement) {
+  const visible = new Set<Element>();
+  const updateOversized = () => {
+    // A line taller than the viewport can never reach intersectionRatio 1.
+    // Limit its no-drag area to the viewport, even while scrolling.
+    const height = container.clientHeight;
+    container.classList.toggle('lyric-oversized', Array.from(visible).some(row => row.clientHeight > height));
+  };
+  const resize = new ResizeObserver(updateOversized);
+  resize.observe(container);
   const observer = new IntersectionObserver(entries => {
-    for (const entry of entries)
-      entry.target.classList.toggle('lyric-interactive', entry.isIntersecting && entry.intersectionRatio === 1);
-  }, { root: container, threshold: 1 });
+    for (const entry of entries) {
+      const row = entry.target;
+      row.classList.toggle('lyric-interactive', entry.isIntersecting && entry.intersectionRatio === 1);
+      if (entry.isIntersecting) {
+        visible.add(row);
+        resize.observe(row);
+      } else {
+        visible.delete(row);
+        resize.unobserve(row);
+      }
+    }
+    updateOversized();
+  }, { root: container, threshold: [0, 1] });
   for (const row of Array.from(container.children)) observer.observe(row);
   return () => {
+    observer.takeRecords();
     observer.disconnect();
+    resize.disconnect();
+    container.classList.remove('lyric-oversized');
     for (const row of Array.from(container.children)) row.classList.remove('lyric-interactive');
   };
 }
