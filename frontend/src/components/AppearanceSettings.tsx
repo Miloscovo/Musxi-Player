@@ -6,6 +6,7 @@ import { Switch } from './ui/switch';
 import WallpaperSettings from './WallpaperSettings';
 import type { WallpaperController } from '../composables/useWallpaper';
 import { useAmbientBackground } from '../composables/useAmbientBackground';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
 import { usePlayerLayout } from '../composables/usePlayerLayout';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
@@ -31,6 +32,7 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
   dynamicWallpaperEnabled?:boolean;onDynamicWallpaper?:()=>void;
 }) {
   const [ambientBackground, setAmbientBackground] = useAmbientBackground();
+  const [lowPowerMode, setLowPowerMode] = useLowPowerMode();
   const [lyricsBackground, setLyricsBackground] = useLyricsBackground();
   const [playerStyle, setPlayerStyle] = usePlayerStyle();
   const [playerLayout, setPlayerLayout] = usePlayerLayout();
@@ -122,5 +124,22 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
         <p>{dynamicWallpaperEnabled ? '动态壁纸扩展已启用，关闭后恢复原有背景' : '在扩展中启用 Wallpaper 动态壁纸'}</p></div>
         <Button variant="secondary" onClick={onDynamicWallpaper}>前往扩展 →</Button></div>}
     </SettingsCard>}
+    <SettingsCard title="性能与低功耗">
+      <div className="appearance-setting-row">
+        <div>
+          <h3 id="low-power-mode-label">低功耗 / 性能模式</h3>
+          <p id="low-power-mode-description">临时关闭液态玻璃模糊、氛围流光、封面模糊底图及常驻与过渡动画（并暂停动态壁纸），降低 CEF 渲染开销。不会修改原有外观与壁纸设置，关闭后原样恢复。</p>
+        </div>
+        <Switch className="appearance-switch" checked={lowPowerMode}
+          disabled={wallpaper?.busy}
+          aria-labelledby="low-power-mode-label" aria-describedby="low-power-mode-description"
+          onCheckedChange={setLowPowerMode}/>
+      </div>
+      {lowPowerMode && <p className="wallpaper-hint" role="status">
+        {dynamicWallpaperEnabled
+          ? '已开启低功耗模式：高耗能装饰层与动态壁纸已临时停用，关闭开关后将自动恢复原有配置。'
+          : '已开启低功耗模式：高耗能装饰层与动效已临时停用，关闭开关后将原样恢复。'}
+      </p>}
+    </SettingsCard>
   </section>;
 }

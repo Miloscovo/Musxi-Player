@@ -8,6 +8,7 @@ import type { Appearance } from '../composables/appearance';
 import type { AppUpdates } from '../composables/useAppUpdates';
 import type { DynamicWallpaperController } from '../composables/useDynamicWallpaper';
 import { useExtensionCatalog } from '../composables/useExtensionCatalog';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import type { useFullscreenAppOverlay } from '../composables/useFullscreenAppOverlay';
 import type { useLibrary } from '../composables/useLibrary';
 import type { ShortcutsController } from '../composables/useShortcuts';
@@ -81,6 +82,9 @@ export default function LibraryView(props: {
   const onPlayerTransparent = props.onPlayerTransparent ?? ctx?.onPlayerTransparent;
   const liquidGlass = props.liquidGlass ?? ctx?.liquidGlass;
   const onLiquidGlass = props.onLiquidGlass ?? ctx?.onLiquidGlass;
+  const [lowPowerMode] = useLowPowerMode();
+  const lowPowerModeRef = useRef(lowPowerMode);
+  lowPowerModeRef.current = lowPowerMode;
   const dynamicWallpaper = props.dynamicWallpaper ?? ctx?.dynamicWallpaper;
   if (!lib || !shortcuts || !overlay || !dynamicWallpaper) {
     throw new Error('LibraryView requires AppShellProvider or explicit library/shortcuts/overlay/dynamicWallpaper props');
@@ -258,7 +262,7 @@ export default function LibraryView(props: {
     if (previousNavigation.current === navigationKey && !navigationRevision) return;
     previousNavigation.current = navigationKey;
     transition.current?.cancel();
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (lowPowerModeRef.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     transition.current = animate(pageTargets(), { opacity: [0, 1] }, { duration: 0.11, ease: 'easeOut' });
     return () => transition.current?.cancel();
   }, [navigationKey, navigationRevision]);
@@ -610,7 +614,7 @@ export default function LibraryView(props: {
             groups={sidebarGroups}
             state={state}
             accountStatus={accountStatus}
-            liquidGlass={liquidGlass}
+            liquidGlass={liquidGlass && !lowPowerMode}
             updates={updates}
             hideUpdateDot={!!ctx?.compact || !!ctx?.lyricsOpen}
             onOpenUpdates={ctx?.onOpenUpdates}

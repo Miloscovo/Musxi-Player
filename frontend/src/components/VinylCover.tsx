@@ -1,8 +1,8 @@
-import { useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { memo, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import CoverImage from './CoverImage';
 import { sampleCoverColor } from '../composables/vinylColor';
 
-export default function VinylCover({ url, playing, onColor, fallbackImage = '' }: { url: string; playing: boolean; onColor?: (url: string, color: string, image: string, element?: HTMLImageElement) => void; fallbackImage?: string }) {
+const VinylCover = memo(function VinylCover({ url, playing, onColor, fallbackImage = '' }: { url: string; playing: boolean; onColor?: (url: string, color: string, image: string, element?: HTMLImageElement) => void; fallbackImage?: string }) {
   const [sample, setSample] = useState({ url: '', color: '' });
   function sampleCover(event: SyntheticEvent<HTMLImageElement | HTMLDivElement>) {
     const image = event.target;
@@ -15,4 +15,6 @@ export default function VinylCover({ url, playing, onColor, fallbackImage = '' }
     style={color ? { '--vinyl-color': color } as CSSProperties : undefined}>
     <div className="vinyl-disc"><CoverImage url={url} fallbackImage={fallbackImage} animateLoading /></div>
   </div>;
-}
+});
+
+export default VinylCover;

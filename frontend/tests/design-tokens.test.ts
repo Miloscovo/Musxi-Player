@@ -169,10 +169,37 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /@keyframes\s+track-loading\s*\{/);
   assert.doesNotMatch(styleCss, /62%,\s*transparent/);
 
+  assert.doesNotMatch(styleCss, /aurora-drift-/);
+  assert.doesNotMatch(styleCss, /vinyl-flow/);
   assert.match(styleCss, /\.queue-pages input\s*\{[^}]*appearance:\s*textfield/);
   assert.match(styleCss, /\.queue-pages input::-webkit-inner-spin-button/);
   assert.match(styleCss, /button\{border:0;background:transparent;color:inherit;cursor:pointer\}/);
   assert.doesNotMatch(styleCss, /\.play-button\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
   assert.doesNotMatch(styleCss, /\.lyrics-inline-play\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
   assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.lyrics-toggle\s*>\s*svg\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px/);
+});
+
+test('Wave 5 low-power CSS contracts disable blur, decorative layers, and continuous animations without breaking smoke selector order', () => {
+  const tokensCss = readFileSync(path.join(srcDir, 'styles/tokens.css'), 'utf8');
+  const liquidGlassCss = readFileSync(path.join(srcDir, 'liquid-glass.css'), 'utf8');
+  const shadcnCss = readFileSync(path.join(srcDir, 'shadcn.css'), 'utf8');
+  const overlayCss = readFileSync(path.join(srcDir, 'fullscreen-app-overlay.css'), 'utf8');
+  const styleCss = readFileSync(path.join(srcDir, 'style.css'), 'utf8');
+  const appearanceSettingsTsx = readFileSync(path.join(srcDir, 'components/AppearanceSettings.tsx'), 'utf8');
+
+  assert.match(tokensCss, /:root\[data-low-power="true"\]\s*\{[^}]*--dur-fast:\s*0ms/);
+  assert.match(liquidGlassCss, /:root\[data-low-power="true"\]\s+\.liquid-glass-surface\s*\{\s*display:\s*none/);
+  assert.match(liquidGlassCss, /:root\[data-low-power="true"\]\s+\.liquid-glass-blur\s*\{[^}]*backdrop-filter:\s*none/);
+  assert.match(shadcnCss, /:root\[data-low-power="true"\]\s+\[data-slot="progress-indicator"\]\[data-state="indeterminate"\]\s*\{[^}]*animation:\s*none/);
+  assert.match(overlayCss, /:root\[data-low-power="true"\][^{]*\.dl-capsule\s*\{[^}]*backdrop-filter:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\],:root\[data-low-power="true"\]\s+\*\s*\{\s*scroll-behavior:\s*auto/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\(\.app-ambient-layer,\.lyrics-aurora-background,\.lyrics-cover-background\)\s*\{\s*display:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\([^\n]*\.player-surface[^\n]*\)/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+\.library-shell\[data-theme\]\s+:is\(\.welcome,\.collection-search\)\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none/);
+  assert.match(styleCss, /:root\[data-low-power="true"\]\s+:is\([^)]*\.vinyl-disc[^)]*\.queue-cover-eq i[^)]*\.ui-skeleton[^)]*\)\s*\{\s*animation:\s*none/);
+
+  // smoke.ts grabs the first .appearance-switch as the transparency toggle.
+  const transparencyIdx = appearanceSettingsTsx.indexOf('id="transparency-label"');
+  const lowPowerIdx = appearanceSettingsTsx.indexOf('id="low-power-mode-label"');
+  assert.ok(transparencyIdx >= 0 && lowPowerIdx > transparencyIdx, 'low-power switch must stay after transparency switch');
 });

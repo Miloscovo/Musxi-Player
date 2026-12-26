@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { animate, motion, useIsPresent } from 'motion/react';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
@@ -7,6 +7,7 @@ import {
   resolveEffectiveLyricsLayout,
 } from '../composables/lyricsLayout';
 import { useLyricsLayout } from '../composables/useLyricsLayout';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import { playbackTimes } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 import { sampleAuroraPalette, type AuroraPalette } from '../composables/ambientAurora';
@@ -21,9 +22,115 @@ import { useLyricsTranslation } from '../composables/lyricsTranslation';
 import { translationHint } from '../composables/translationStatus';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import type { LibraryState } from '../native/library';
-import { usePlayerPosition } from '../stores/playerStore';
+import { usePlayerPosition, usePlayerPositionSelector } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
+
+function createBlurredCoverDataUrl(image: HTMLImageElement): string {
+  if (typeof document === 'undefined' || !image.naturalWidth || !image.naturalHeight) return '';
+  try {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.filter = 'blur(8px) saturate(1.36) brightness(0.78)';
+    ctx.drawImage(image, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.75);
+  } catch {
+    return '';
+  }
+}
+
+const LyricsInlineSeek = memo(function LyricsInlineSeek({
+  trackId,
+  externalPositionMs,
+  canSeek,
+  durationMs,
+  onSeek,
+}: {
+  trackId: string;
+  externalPositionMs?: number;
+  canSeek: boolean;
+  durationMs: number;
+  onSeek: (positionMs: number) => void;
+}) {
+  const storePositionMs = usePlayerPosition(externalPositionMs === undefined);
+  const currentPositionMs = externalPositionMs ?? storePositionMs;
+  const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
+  const inlineSeekInput = useRef<HTMLInputElement>(null);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+  useLayoutEffect(() => {
+    setInlineSeekDraft(null);
+  }, [trackId, canSeek, durationMs]);
+  useEffect(() => {
+    const input = inlineSeekInput.current;
+    if (!input) return;
+    const handleCommit = () => {
+      onSeekRef.current(Number(input.value));
+      setInlineSeekDraft(null);
+    };
+    input.addEventListener('change', handleCommit);
+    return () => input.removeEventListener('change', handleCommit);
+  }, []);
+
+  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
+  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
+  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
+
+  return (
+    <div className="lyrics-inline-seek">
+      <span aria-label="已播放">{inlineTimes.elapsed}</span>
+      <input
+        ref={inlineSeekInput}
+        className="lyrics-inline-range"
+        type="range"
+        min={0}
+        max={Math.max(0, durationMs - 1)}
+        value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
+        disabled={!canSeek}
+        aria-label="歌曲进度"
+        style={{ '--progress': `${progressPercent}%` } as CSSProperties}
+        onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
+        onPointerCancel={() => setInlineSeekDraft(null)}
+        onBlur={() => setInlineSeekDraft(null)}
+        onChange={() => {}}
+      />
+      <span aria-label="总时长">{inlineTimes.total}</span>
+    </div>
+  );
+});
+
+function LyricsMatchModal({
+  id,
+  externalPositionMs,
+  canSeek,
+  onSeek,
+  onClose,
+  onSaved,
+}: {
+  id: string;
+  externalPositionMs?: number;
+  canSeek: boolean;
+  onSeek: (positionMs: number) => void;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const storePositionMs = usePlayerPosition(externalPositionMs === undefined);
+  const positionMs = externalPositionMs ?? storePositionMs;
+  return (
+    <LyricsMatchDialog
+      id={id}
+      positionMs={positionMs}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
+  );
+}
 
 export default function LyricsView({
   blocked = false,
@@ -67,9 +174,10 @@ export default function LyricsView({
   onExpandPlayer: () => void;
 }) {
   const present = useIsPresent();
-  const storePositionMs = usePlayerPosition(positionMs === undefined);
-  const currentPositionMs = positionMs ?? storePositionMs;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [lowPowerMode] = useLowPowerMode();
+  const lowPowerModeRef = useRef(lowPowerMode);
+  lowPowerModeRef.current = lowPowerMode;
+  const reduced = lowPowerMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   useLayoutEffect(() => { if (present && reduced) onEntered(); }, [present, reduced, onEntered]);
   const { lyrics, loading, failed, retry, retryTranslation, translation, settleManual } = useLyrics(trackId, true);
   const hint = translationHint(lyrics, translation);
@@ -116,20 +224,81 @@ export default function LyricsView({
     url: string;
     color: string;
     image: string;
+    blurredImage: string;
     aurora: AuroraPalette | null;
-  }>({ url: '', color: '', image: '', aurora: null });
+  }>({ url: '', color: '', image: '', blurredImage: '', aurora: null });
+  const coverElementRef = useRef<{ url: string; image: string; element: HTMLImageElement } | null>(null);
+  const handleCoverColor = useCallback(
+    (url: string, color: string, image: string, element?: HTMLImageElement) => {
+      if (element) coverElementRef.current = { url, image, element };
+      const suppressHeavy = lowPowerModeRef.current;
+      setCoverColor({
+        url,
+        color,
+        image,
+        blurredImage: !suppressHeavy && element ? createBlurredCoverDataUrl(element) : '',
+        aurora: !suppressHeavy && element ? sampleAuroraPalette(element) : null,
+      });
+    },
+    [],
+  );
   function sampleCover(event: SyntheticEvent<HTMLDivElement>) {
     if (event.target instanceof HTMLImageElement) {
+      const url = now?.cover || '';
+      const image = event.target.currentSrc;
+      coverElementRef.current = { url, image, element: event.target };
       setCoverColor({
-        url: now?.cover || '',
+        url,
         color: sampleCoverColor(event.target),
-        image: event.target.currentSrc,
-        aurora: sampleAuroraPalette(event.target),
+        image,
+        blurredImage: lowPowerMode ? '' : createBlurredCoverDataUrl(event.target),
+        aurora: lowPowerMode ? null : sampleAuroraPalette(event.target),
       });
     }
   }
-  const backgroundImage = background === 'cover' && now?.cover && coverColor.url === now.cover ? coverColor.image : '';
+  useEffect(() => () => {
+    coverElementRef.current = null;
+  }, []);
+  useEffect(() => {
+    if (!now?.cover) {
+      coverElementRef.current = null;
+      return;
+    }
+    if (lowPowerMode) return;
+    const cached = coverElementRef.current;
+    const currentUrl = now.cover;
+    if (!cached || cached.url !== currentUrl) return;
+    if (
+      !cached.element.isConnected ||
+      !cached.element.complete ||
+      cached.element.naturalWidth <= 0 ||
+      cached.element.currentSrc !== cached.image
+    ) {
+      return;
+    }
+    const needBlur = background === 'cover' && !coverColor.blurredImage;
+    const needAurora = background === 'aurora' && !coverColor.aurora;
+    if (!needBlur && !needAurora) return;
+    setCoverColor(previous => {
+      if (previous.url !== currentUrl) return previous;
+      const nextBlurred = needBlur ? createBlurredCoverDataUrl(cached.element) : previous.blurredImage;
+      const nextAurora = needAurora ? sampleAuroraPalette(cached.element) : previous.aurora;
+      if (nextBlurred === previous.blurredImage && nextAurora === previous.aurora) {
+        return previous;
+      }
+      return {
+        ...previous,
+        blurredImage: nextBlurred,
+        aurora: nextAurora,
+      };
+    });
+  }, [lowPowerMode, background, now?.cover, coverColor.blurredImage, coverColor.aurora]);
+  const coverMatch = !!now?.cover && coverColor.url === now.cover;
+  const backgroundImage = !lowPowerMode && background === 'cover' && coverMatch ? (coverColor.blurredImage || coverColor.image) : '';
+  const hasPreblurred = !lowPowerMode && background === 'cover' && coverMatch && !!coverColor.blurredImage;
+  const coverDarkSurface = background === 'cover' && (coverMatch || (lowPowerMode && !!now?.cover));
   const auroraActive = background === 'aurora';
+  const renderAuroraLayer = !lowPowerMode && auroraActive;
   const [docVisible, setDocVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
   );
@@ -138,10 +307,23 @@ export default function LyricsView({
     document.addEventListener('visibilitychange', syncVisibility);
     return () => document.removeEventListener('visibilitychange', syncVisibility);
   }, []);
+  const [hasFocus, setHasFocus] = useState(() =>
+    typeof document === 'undefined' ? true : document.hasFocus(),
+  );
+  useEffect(() => {
+    const onFocus = () => setHasFocus(true);
+    const onBlur = () => setHasFocus(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
   const isVisible = pageVisible && docVisible;
   const wasVisibleRef = useRef(isVisible);
-  const animateStage = playing && present && isVisible;
-  const activeAurora = auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
+  const animateStage = !lowPowerMode && playing && present && isVisible && hasFocus;
+  const activeAurora = !lowPowerMode && auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
   useEffect(() => { setMatching(false); }, [trackId]);
   const sectionRef = useRef<HTMLElement>(null);
   const restoreFocusRef = useRef(false);
@@ -182,7 +364,11 @@ export default function LyricsView({
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
   const lines = lyrics?.lines || [];
-  const active = synced ? activeLyricLine(lines, currentPositionMs) : -1;
+  const storeActive = usePlayerPositionSelector(
+    pos => (synced ? activeLyricLine(lines, pos) : -1),
+    positionMs === undefined && synced,
+  );
+  const active = positionMs !== undefined ? (synced ? activeLyricLine(lines, positionMs) : -1) : storeActive;
   const translated = synced && lines.some(line => line.translation);
   const dual = translated && showTranslation;
   useEffect(() => { closeButton.current?.focus({ focusVisible: false } as FocusOptions); }, []);
@@ -216,7 +402,7 @@ export default function LyricsView({
     const start = container.scrollTop;
     let target = centeredTop();
     if (!recentlyScrolled()) {
-      if (reduced || justShown) container.scrollTop = target;
+      if (reduced || justShown || !hasFocus) container.scrollTop = target;
       else scrollAnimation.current = animate(0, 1, {
         ...lyricScrollTransition,
         onUpdate: progress => { container.scrollTop = start + (target - start) * progress; },
@@ -235,35 +421,13 @@ export default function LyricsView({
       resize.disconnect();
       scrollAnimation.current?.stop(); scrollAnimation.current = null;
     };
-  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced, isVisible]);
+  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced, isVisible, hasFocus]);
   const markScrolled = () => { userScroll.current = Date.now(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
   const message = !trackId ? '尚未播放歌曲' : loading ? '正在加载歌词…' : failed ? '歌词加载失败，请检查网络后重试' :
     !lines.length ? (lyrics?.platform && lyrics.platform !== 'local' ? '这首歌在平台上暂无歌词' : '暂无歌词') : '';
   useLayoutEffect(() => {
     if (list.current) return observeLyricDragRegions(list.current);
   }, [lines, message]);
-  const [inlineSeekDraft, setInlineSeekDraft] = useState<number | null>(null);
-  const inlineSeekInput = useRef<HTMLInputElement>(null);
-  const onSeekRef = useRef(onSeek);
-  onSeekRef.current = onSeek;
-  const showInlineSeek = bottomOffset > 0 && effectiveLayout === 'split' && !!onTogglePlay && durationMs > 0;
-  useLayoutEffect(() => {
-    setInlineSeekDraft(null);
-  }, [trackId, canSeek, showInlineSeek]);
-  useEffect(() => {
-    const input = inlineSeekInput.current;
-    if (!input || !showInlineSeek) return;
-    const handleCommit = () => {
-      onSeekRef.current(Number(input.value));
-      setInlineSeekDraft(null);
-    };
-    input.addEventListener('change', handleCommit);
-    return () => input.removeEventListener('change', handleCommit);
-  }, [showInlineSeek]);
-
-  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
-  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
-  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
 
   return (
     <motion.section
@@ -279,7 +443,7 @@ export default function LyricsView({
       data-alignment={display.alignment}
       data-player-style={playerStyle}
       data-lyrics-layout={effectiveLayout}
-      data-cover-background={backgroundImage ? 'true' : undefined}
+      data-cover-background={coverDarkSurface ? 'true' : undefined}
       data-aurora-background={auroraActive ? 'true' : undefined}
       style={{
         '--lyrics-font-size': `${display.fontSize}px`,
@@ -294,8 +458,16 @@ export default function LyricsView({
           : {}),
       } as CSSProperties}
     >
-      {backgroundImage && <div className="lyrics-cover-background" aria-hidden="true"><img src={backgroundImage} alt="" /></div>}
-      {auroraActive && (
+      {backgroundImage && (
+        <div className="lyrics-cover-background" aria-hidden="true">
+          <img
+            src={backgroundImage}
+            className={hasPreblurred ? 'lyrics-cover-preblurred' : undefined}
+            alt=""
+          />
+        </div>
+      )}
+      {renderAuroraLayer && (
         <div className="lyrics-aurora-background" data-playing={animateStage ? 'true' : 'false'} aria-hidden="true">
           <span className="lyrics-aurora-blob blob-1" />
           <span className="lyrics-aurora-blob blob-2" />
@@ -326,13 +498,7 @@ export default function LyricsView({
             url={now?.cover || ''}
             playing={animateStage}
             fallbackImage={fallbackCover}
-            onColor={(url, color, image, element) =>
-              setCoverColor({
-                url,
-                color,
-                image,
-                aurora: element ? sampleAuroraPalette(element) : null,
-              })}
+            onColor={handleCoverColor}
           />
         ) : (
           <div className="lyrics-square-cover" hidden={playerStyle === 'none'} onLoadCapture={sampleCover}>
@@ -381,25 +547,13 @@ export default function LyricsView({
         {bottomOffset > 0 && effectiveLayout === 'split' && onTogglePlay && (
           <div className="lyrics-inline-controls">
             {durationMs > 0 && (
-              <div className="lyrics-inline-seek">
-                <span aria-label="已播放">{inlineTimes.elapsed}</span>
-                <input
-                  ref={inlineSeekInput}
-                  className="lyrics-inline-range"
-                  type="range"
-                  min={0}
-                  max={Math.max(0, durationMs - 1)}
-                  value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
-                  disabled={!canSeek}
-                  aria-label="歌曲进度"
-                  style={{ '--progress': `${progressPercent}%` } as CSSProperties}
-                  onInput={event => setInlineSeekDraft(Number(event.currentTarget.value))}
-                  onPointerCancel={() => setInlineSeekDraft(null)}
-                  onBlur={() => setInlineSeekDraft(null)}
-                  onChange={() => {}}
-                />
-                <span aria-label="总时长">{inlineTimes.total}</span>
-              </div>
+              <LyricsInlineSeek
+                trackId={trackId}
+                externalPositionMs={positionMs}
+                canSeek={canSeek}
+                durationMs={durationMs}
+                onSeek={onSeek}
+              />
             )}
             <div className="lyrics-inline-buttons">
               <Button variant="unstyled" className="lyrics-inline-icon" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
@@ -409,7 +563,7 @@ export default function LyricsView({
                 {wantsPlay ? (
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1.2" /><rect x="13.5" y="5" width="3.5" height="14" rx="1.2" /></svg>
                 ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 5.5v13L19.6 12z" /></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L19 12z" /></svg>
                 )}
               </Button>
               <Button variant="unstyled" className="lyrics-inline-icon" aria-label="下一首" disabled={!onNext} onClick={onNext}>
@@ -449,7 +603,7 @@ export default function LyricsView({
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
         </Button>
       )}
-      {matching && <LyricsMatchDialog key={trackId} id={trackId} positionMs={currentPositionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
+      {matching && <LyricsMatchModal key={trackId} id={trackId} externalPositionMs={positionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
     </motion.section>
   );
 }

@@ -3,7 +3,7 @@ import { native } from '../native/client';
 import type { DynamicWallpaperState, WallpaperProject, WallpaperSession, WallpaperPlayback, WallpaperScanReport } from '../native/dynamicWallpaper';
 import { wallpaperExtensionId, type ExtensionSnapshot } from '../native/extensions';
 export interface RunningWallpaper extends WallpaperSession { project: WallpaperProject; ready: boolean; warning: boolean }
-export function useDynamicWallpaper(compact = false) {
+export function useDynamicWallpaper(compact = false, lowPowerMode = false) {
   const [settings, setSettings] = useState<DynamicWallpaperState>({ enabled: false, selected: '', directories: [], fps: 60, quality: 'standard' });
   const [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [items, setItems] = useState<WallpaperProject[]>([]);
@@ -17,6 +17,7 @@ export function useDynamicWallpaper(compact = false) {
   const [downloading, setDownloading] = useState(false);
   const active = useRef(true), generation = useRef(0), locked = useRef(false);
   const sleeping = useRef(false);
+  const booted = useRef(false);
   const values = useRef({ current, preview, settings }); values.current = { current, preview, settings };
   const failure = (e: unknown) => { if (active.current) setError(e instanceof Error ? e.message : '动态壁纸操作失败，请重试'); };
   const release = (value: WallpaperSession | null) => { if (value) void native.dynamicWallpaper.release(value.url).catch(() => {}); };
@@ -50,10 +51,27 @@ export function useDynamicWallpaper(compact = false) {
     }
   }
   useEffect(() => {
-    if (!loaded || !settings.enabled) return;
+    if (!loaded || !settings.enabled) {
+      booted.current = false;
+      return;
+    }
+    if (lowPowerMode) {
+      booted.current = true;
+      sleeping.current = true;
+      generation.current++;
+      release(values.current.current);
+      release(values.current.preview);
+      if (values.current.preview) setManager(true);
+      setCurrent(null);
+      setPreview(null);
+      setSuspended(true);
+      return;
+    }
+    if (booted.current) return;
+    booted.current = true;
     setBusy(true); locked.current = true;
     void scan(true).catch(failure).finally(() => { if (active.current) setBusy(false); locked.current = false; });
-  }, [loaded, settings.enabled]);
+  }, [loaded, settings.enabled, lowPowerMode]);
   async function operation(action: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true; setBusy(true); setError('');
@@ -62,7 +80,7 @@ export function useDynamicWallpaper(compact = false) {
   }
   function cancel() { generation.current++; release(values.current.preview); setPreview(null); }
   useEffect(() => {
-    if (!loaded || !settings.enabled || visible && !compact) return;
+    if (!loaded || !settings.enabled || lowPowerMode || visible && !compact) return;
     const timer = setTimeout(() => {
       sleeping.current=true;
       generation.current++;release(values.current.current);release(values.current.preview);
@@ -70,13 +88,13 @@ export function useDynamicWallpaper(compact = false) {
       setCurrent(null);setPreview(null);setSuspended(true);
     }, 60000);
     return () => clearTimeout(timer);
-  }, [loaded, settings.enabled, visible, compact]);
+  }, [loaded, settings.enabled, lowPowerMode, visible, compact]);
   useEffect(() => {
-    if(!suspended || !visible || compact || busy || !settings.enabled)return;
+    if(!suspended || !visible || compact || lowPowerMode || busy || !settings.enabled)return;
     sleeping.current=false;
     setSuspended(false);
     void operation(() => scan(true));
-  }, [suspended, visible, compact, busy, settings.enabled]);
+  }, [suspended, visible, compact, lowPowerMode, busy, settings.enabled]);
   function status(url: string, status: string, reason?: string) {
     const value = values.current.preview?.url === url ? values.current.preview : values.current.current?.url === url ? values.current.current : null;
     if (!value) return;

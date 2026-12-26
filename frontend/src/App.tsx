@@ -14,6 +14,8 @@ import { useDesktopLyrics } from './composables/useDesktopLyrics';
 import { useDynamicWallpaper } from './composables/useDynamicWallpaper';
 import { useFullscreenAppOverlay } from './composables/useFullscreenAppOverlay';
 import { useLibrary } from './composables/useLibrary';
+import { applyLowPowerToDocument } from './composables/lowPowerMode';
+import { useLowPowerMode } from './composables/useLowPowerMode';
 import { usePlayerLayout } from './composables/usePlayerLayout';
 import { useShortcuts } from './composables/useShortcuts';
 import { matchingTrack } from './composables/useTrackMetadata';
@@ -74,7 +76,11 @@ export default function App() {
   const effectivePlayerLayout = resolveEffectivePlayerLayout(playerLayoutPreference, { compact, lyricsOpen });
   const drawerOpen = queueOpen && !compact;
   const blockBackground = drawerOpen && queueOverlay;
-  const dynamicWallpaper = useDynamicWallpaper(compact);
+  const [lowPowerMode] = useLowPowerMode();
+  useLayoutEffect(() => {
+    applyLowPowerToDocument(document, lowPowerMode);
+  }, [lowPowerMode]);
+  const dynamicWallpaper = useDynamicWallpaper(compact, lowPowerMode);
   const playerCollapsed = lyricsOpen && !compact && lyricsPlayerCollapsed;
   const railLabel = lyricsOpen && !compact ? '收起播放栏' : (compact ? '展开主界面' : '收起主界面');
   useEffect(() => { if ((lyricsOpen || compact) && shortcuts.recording) void shortcuts.cancel(); }, [lyricsOpen, compact, shortcuts.recording, shortcuts.cancel]);
@@ -141,7 +147,7 @@ export default function App() {
     if (!lyricsOpen) setLyricsPlayerCollapsed(true);
     setLyricsOpen(!lyricsOpen);
   }
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = lowPowerMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [actionNotice, setActionNotice] = useState({ text: '', token: '0' });
   const showActionNotice = (text: string) => setActionNotice(previous => ({ text, token: String(Number(previous.token) + 1) }));
 
@@ -217,9 +223,10 @@ export default function App() {
     library,
   ]);
   const showWallpaper = !!wallpaper.image && (!compact || shell.playerTransparent);
-  const dynamicShowing = dynamicWallpaper.showing && !compact;
+  const dynamicShowing = !lowPowerMode && dynamicWallpaper.showing && !compact;
+  const effectiveLiquidGlass = !lowPowerMode && shell.liquidGlass;
   const [ambientBackground] = useAmbientBackground();
-  const showAmbientAurora = ambientBackground && !showWallpaper && !dynamicShowing && !compact;
+  const showAmbientAurora = !lowPowerMode && ambientBackground && !showWallpaper && !dynamicShowing && !compact;
   const [ambientPalette, setAmbientPalette] = useState<AuroraPalette | null>(null);
   useEffect(() => {
     if (!showAmbientAurora || !smallCover) {
@@ -263,8 +270,8 @@ export default function App() {
       if ((event.target as Element).closest('button')) event.preventDefault();
     }}>
     <WallpaperStage showWallpaper={showWallpaper} showAmbientAurora={showAmbientAurora} ambientPalette={ambientPalette}
-      ambientPlaying={!!state?.playing && dynamicWallpaper.visible && !lyricsCovered}
-      wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} />
+      ambientPlaying={!lowPowerMode && !!state?.playing && dynamicWallpaper.visible && !lyricsCovered}
+      wallpaper={wallpaper} dynamicWallpaper={dynamicWallpaper} compact={compact} lowPowerMode={lowPowerMode} />
     <WindowTitleBar shell={shell} compact={compact} />
     <AppShellProvider value={shellCtx}>
       <div className="app-body" hidden={compact} data-queue-overlay={queueOverlay || undefined}>
@@ -281,10 +288,10 @@ export default function App() {
             onSeek={positionMs => void playerStore.seek(positionMs)} onClose={closeLyrics} onEntered={lyricsEntered}
             bottomOffset={playerCollapsed ? playerHeight : 0} onExpandPlayer={expandLyricsPlayer} />}
         </AnimatePresence>
-        <QueueDrawer open={drawerOpen} overlay={queueOverlay} onClose={handleCloseQueue} library={library} liquidGlass={shell.liquidGlass} />
+        <QueueDrawer open={drawerOpen} overlay={queueOverlay} onClose={handleCloseQueue} library={library} liquidGlass={effectiveLiquidGlass} />
       </div>
     </AppShellProvider>
-    <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={shell.liquidGlass} compact={compact} compactBusy={compactBusy}
+    <PlayerDock playerElement={playerElement} playerRail={playerRail} shellEnabled={shell.state.enabled} liquidGlass={effectiveLiquidGlass} compact={compact} compactBusy={compactBusy}
       lyricsOpen={lyricsOpen} playerCollapsed={playerCollapsed} railLabel={railLabel} loading={loading} connected={connected} state={state} trackId={trackId} currentTrack={currentTrack}
       wantsPlay={wantsPlay} status={status} library={library} desktop={desktop} onSetCompact={setCompact} onNotice={showActionNotice} onMute={handleMute}
       playerLayout={effectivePlayerLayout} queueOpen={drawerOpen} onToggleQueue={handleToggleQueue}
