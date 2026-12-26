@@ -38,6 +38,13 @@ Json lyricsReply(const std::string& source,const std::string& id,const std::stri
     for(const auto& line:value.lines) {
         Json row={{"timeMs",line.timeMs},{"text",line.text}};
         if(!line.translation.empty()) {row["translation"]=line.translation;translated=true;}
+        if(!line.words.empty()) {
+            Json words=Json::array();
+            for(const auto& w:line.words) {
+                words.push_back({{"textStart",w.textStart},{"textEnd",w.textEnd},{"startTimeMs",w.startTimeMs},{"endTimeMs",w.endTimeMs}});
+            }
+            row["words"]=std::move(words);
+        }
         lines.push_back(std::move(row));
     }
     // "unknown" is never shown to the user as "no translation"; callers refine it.
@@ -136,6 +143,46 @@ void cancelLyrics() {
     if(!translationTrackId.empty())cancelTranslation();
 }
 Json refreshTranslation(const Json& refresh);
+// Stable diagnostic token for translation retry gating (excludes transient timestamps & raw word tracks).
+std::string translationBasisToken(const Json& reply,const Json& context) {
+    Json lines=Json::array();
+    if(reply.contains("lines") && reply.at("lines").is_array()) {
+        for(const auto& row:reply.at("lines")) {
+            lines.push_back({{"timeMs",row.value("timeMs",std::int64_t{0})},{"text",row.value("text",std::string{})}});
+        }
+    }
+    auto stableSelection=context.value("translationSelection",Json(nullptr));
+    if(stableSelection.is_object()) {
+        for(const auto* field:{"translationCheckedAt","wordFormat","wordText","translation","translationState"})
+            stableSelection.erase(field);
+    }
+    const auto basisText=lines.dump()+context.value("identity",Json(nullptr)).dump()+stableSelection.dump();
+    return std::to_string(std::hash<std::string>{}(basisText))+":"+std::to_string(basisText.size());
+}
+// Verifies a candidate word track aligns directly against the given original (unclamped, 100ms window, >=1 timed word).
+bool compatibleWordTrack(std::string_view originalText,std::string_view wordFormat,std::string_view wordText) {
+    using namespace musxi::lyrics;
+    if(wordFormat.empty() || wordText.empty())return false;
+    const auto base=parseUnclamped(originalText);
+    if(base.kind!=Kind::Synced)return false;
+    std::optional<Lyrics> src;
+    if(wordFormat=="krc") {
+        auto parsed=parseUnclamped(wordText);
+        if(parsed.kind==Kind::Synced)src=std::move(parsed);
+    } else if(wordFormat=="qrc") {
+        src=parseQrcUnclamped(wordText);
+    } else if(wordFormat=="yrc") {
+        auto yrc=parseYrcUnclamped(wordText);
+        if(yrc.valid)src=std::move(yrc.lyrics);
+    }
+    if(!src || src->kind!=Kind::Synced || src->lines.size()!=base.lines.size())return false;
+    bool hasWords=false;
+    for(std::size_t i=0;i<base.lines.size();++i) {
+        if(base.lines[i].text!=src->lines[i].text || std::abs(base.lines[i].timeMs-src->lines[i].timeMs)>100)return false;
+        if(!src->lines[i].words.empty())hasWords=true;
+    }
+    return hasWords;
+}
 void translationTick() {
     if(!translationFuture.valid() || translationFuture.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
     Json result;
@@ -145,7 +192,16 @@ void translationTick() {
     const bool current=!translationCancelled.load() && !translationTrackId.empty() && translationTrackId==lyricsTrackId &&
         lyricsResult.is_object() && result.is_object() && result.value("id","")==translationTrackId;
     if(current && translationGeneration==lyricsGeneration && result.value("status","")=="ready") {
-        result["source"]=lyricsResult.at("source");lyricsResult=std::move(result);lyricsResultUntil=GetTickCount64()+60000;
+        result["source"]=lyricsResult.at("source");
+        if(result.contains("translationFileIdentity")) {
+            lyricsRefresh["identity"]=result.at("translationFileIdentity");result.erase("translationFileIdentity");
+        }
+        for(const auto* field:{"translationSelection","translationOriginal","translationSavedAt"})if(result.contains(field)) {
+            lyricsRefresh[field]=result.at(field);result.erase(field);
+        }
+        lyricsResult=std::move(result);lyricsResultUntil=GetTickCount64()+60000;
+        const auto context=lyricsRefresh.is_object()?lyricsRefresh:Json::object();
+        translationBasis=translationBasisToken(lyricsResult,context);
     } else if(current && translationGeneration==lyricsGeneration) {
         const bool supported=lyricsResult.value("translationRetryable",false);
         translationLookup(lyricsResult,"failed",lookupReason(result),supported);
@@ -174,10 +230,8 @@ void startTranslation() {
     // never on every Application tick while displaying a settled lyric page.
     if(lyricsResult.value("translationRefresh",false) && translationFuture.valid()) {translationLookup(lyricsResult,"pending");return;}
     const auto context=lyricsRefresh.is_object()?lyricsRefresh:Json::object();
-    const auto basisText=lyricsResult.value("lines",Json::array()).dump()+context.value("identity",Json(nullptr)).dump()+
-        context.value("translationSelection",Json(nullptr)).dump();
-    // Diagnostic reuse only; never used to authorize a save or establish version identity.
-    const auto basis=std::to_string(std::hash<std::string>{}(basisText))+":"+std::to_string(basisText.size());
+    // Diagnostic reuse only; excludes transient timestamps & raw word tracks.
+    const auto basis=translationBasisToken(lyricsResult,context);
     if(!lyricsResult.value("translationRefresh",false)) {
         const auto remembered=translationOutcomes.find(id);
         if(remembered!=translationOutcomes.end() && remembered->second.first==basis &&
@@ -252,9 +306,22 @@ void attachTranslation(musxi::lyrics::CacheEntry& entry,const Json& data) {
     using namespace musxi::lyrics;
     try {
     if(data.contains("krc")) {
-        auto extracted=extractKrc(data.at("krc").get<std::string>());
+        auto rawKrc=data.at("krc").get<std::string>();
+        auto extracted=extractKrc(rawKrc);
         if(!retimeKrc(extracted,entry.text)) {entry.translationReason="version_mismatch";return;}
-        entry.translationState=extracted.state;entry.translation=extracted.translation;entry.translationReason=extracted.reason;return;
+        entry.translationState=extracted.state;entry.translation=extracted.translation;entry.translationReason=extracted.reason;
+        if(rawKrc.size()<=MaxOnlineLyricsBytes && normalizeText(rawKrc) && rawKrc.find('\0')==std::string::npos &&
+            compatibleWordTrack(entry.text,"krc",rawKrc)) {
+            entry.wordFormat="krc";entry.wordText=std::move(rawKrc);
+        }
+        return;
+    }
+    if(data.contains("qrc") && data.at("qrc").is_string()) {
+        auto rawQrc=data.at("qrc").get<std::string>();
+        if(rawQrc.size()<=MaxOnlineLyricsBytes && normalizeText(rawQrc) && rawQrc.find('\0')==std::string::npos &&
+            compatibleWordTrack(entry.text,"qrc",rawQrc)) {
+            entry.wordFormat="qrc";entry.wordText=std::move(rawQrc);
+        }
     }
     const auto state=data.value("translationState",std::string{"unknown"});
     if(state=="none") {entry.translationState=Translation::None;entry.translationReason="not_provided";return;}
@@ -279,11 +346,51 @@ musxi::lyrics::CacheEntry lyricsEntry(const Json& data,const std::optional<musxi
     const auto outcome=data.at("outcome").get<std::string>();
     CacheEntry entry;
     if(outcome=="none") {entry.none=true;return entry;}
-    if(outcome!="found" || (data.at("format")!="lrc" && data.at("format")!="krc"))throw std::runtime_error("lyrics outcome");
+    if(outcome!="found" || (data.at("format")!="lrc" && data.at("format")!="krc" && data.at("format")!="yrc"))throw std::runtime_error("lyrics outcome");
     entry.text=data.at("text").get<std::string>();
-    if(data.at("format")=="krc") {
-        const auto extracted=extractKrc(entry.text);
+    if(data.contains("timingRevision") && data.at("timingRevision").is_number_integer()) {
+        const auto rev=data.at("timingRevision").get<int>();
+        if(rev>=0 && rev<=10)entry.timingRevision=rev;
+    }
+    if(data.at("format")=="yrc") {
+        auto rawYrc=entry.text;
+        const auto normalizedYrc=rawYrc.size()<=MaxOnlineLyricsBytes && normalizeText(rawYrc) && rawYrc.find('\0')==std::string::npos;
+        const auto yrc=normalizedYrc?parseYrc(rawYrc):YrcResult{};
+        if(yrc.valid) {
+            entry.text=yrc.originalLrc;
+            entry.wordFormat="yrc";entry.wordText=std::move(rawYrc);entry.timingRevision=1;
+            attachTranslation(entry,data);
+            // If ytlrc was absent or unusable, try yrcFallbackTranslation (lyric_new tlyric) then fallbackTranslation against canonical YRC.
+            if(entry.translationState!=Translation::Available) {
+                for(const auto* candidateField:{"yrcFallbackTranslation","fallbackTranslation"}) {
+                    if(!data.contains(candidateField) || !data.at(candidateField).is_string())continue;
+                    auto fbText=data.at(candidateField).get<std::string>();
+                    if(fbText.size()<=MaxOnlineLyricsBytes && normalizeText(fbText) && fbText.find('\0')==std::string::npos &&
+                        judgeTranslation(entry.text,fbText)==Translation::Available) {
+                        entry.translationState=Translation::Available;
+                        entry.translation=std::move(fbText);
+                        entry.translationReason.clear();
+                        break;
+                    }
+                }
+            }
+        } else if(data.contains("fallbackText") && data.at("fallbackText").is_string()) {
+            entry.text=data.at("fallbackText").get<std::string>();
+            entry.timingRevision=1;
+            Json fb={{"translationState",data.value("fallbackTranslationState",std::string{"unknown"})}};
+            if(data.contains("fallbackTranslation"))fb["translation"]=data.at("fallbackTranslation");
+            attachTranslation(entry,fb);
+        } else {
+            throw std::runtime_error("invalid yrc");
+        }
+    } else if(data.at("format")=="krc") {
+        auto rawKrc=entry.text;
+        const auto extracted=extractKrc(rawKrc);
         entry.text=extracted.original;entry.translation=extracted.translation;entry.translationState=extracted.state;entry.translationReason=extracted.reason;
+        if(!extracted.original.empty() && rawKrc.size()<=MaxOnlineLyricsBytes && normalizeText(rawKrc) && rawKrc.find('\0')==std::string::npos &&
+            compatibleWordTrack(extracted.original,"krc",rawKrc)) {
+            entry.wordFormat="krc";entry.wordText=std::move(rawKrc);
+        }
     }
     if(entry.text.size()>MaxOnlineLyricsBytes || !normalizeText(entry.text) || entry.text.find('\0')!=std::string::npos ||
         parse(entry.text).kind==Kind::None)throw std::runtime_error("lyrics data");
@@ -291,6 +398,9 @@ musxi::lyrics::CacheEntry lyricsEntry(const Json& data,const std::optional<musxi
     // A transient translation failure keeps a translation already verified for the same original.
     if(entry.translationState!=Translation::Available && cached && cached->text==entry.text &&
         cached->translationState==Translation::Available) {entry.translationState=cached->translationState;entry.translation=cached->translation;}
+    if(entry.wordFormat.empty() && cached && cached->text==entry.text && !cached->wordFormat.empty()) {
+        entry.wordFormat=cached->wordFormat;entry.wordText=cached->wordText;
+    }
     return entry;
 }
 Json readOnlineLyrics(const Json& request,const fs::path& directory,const std::string& key,bool serviceReady,bool forceTranslation=false) {
@@ -299,7 +409,7 @@ Json readOnlineLyrics(const Json& request,const fs::path& directory,const std::s
     const auto platform=request.at("platform").get<std::string>();
     const auto cached=readCache(directory,key,lyricsNow());
     const auto reply=[&](const CacheEntry& value,const char* origin) {
-        auto result=lyricsReply(source,id,platform,origin,parse(value.text,value.translation).lyrics);
+        auto result=lyricsReply(source,id,platform,origin,parseWithWords(value.text,value.translation,value.wordFormat,value.wordText));
         result["translation"]=translationReply(translationName(value.translationState),result);
         result["translationOriginal"]=value.text;result["translationSavedAt"]=value.savedAt;
         return result;
@@ -308,7 +418,9 @@ Json readOnlineLyrics(const Json& request,const fs::path& directory,const std::s
     // translation worker, so upgrading from v0.4 never delays the lyrics page.
     if(cached && (cached->fresh || (forceTranslation && !cached->none))) {
         auto result=reply(*cached,"cache");
-        if(result["kind"]=="synced" && (forceTranslation || !cached->translationFresh))result["translationRefresh"]=true;
+        const bool needWords=(request.value("includeWords",false) || platform=="kugou") &&
+            cached->timingRevision==0 && cached->wordFormat.empty();
+        if(result["kind"]=="synced" && (forceTranslation || !cached->translationFresh || needWords))result["translationRefresh"]=true;
         return result;
     }
     std::string fetchFailure="internal_error";
@@ -320,6 +432,7 @@ Json readOnlineLyrics(const Json& request,const fs::path& directory,const std::s
         }
         fetchFailure="invalid_data";
         auto entry=lyricsEntry(response.at("data"),cached);
+        if(!entry.none && entry.timingRevision==0 && request.value("includeWords",false))entry.timingRevision=1;
         if(lyricsCancelled.load())throw std::runtime_error("lyrics cancelled");
         const auto acquired=lyricsNow();entry.savedAt=acquired;entry.translationCheckedAt=acquired;
         writeCache(directory,key,entry,acquired);
@@ -376,6 +489,7 @@ Json refreshTranslation(const Json& refresh) {
                 {"profileDir",cloud::dataDir().u8string()},{"session",lyricsSession(cloud::readSession(),platform)}};
         }
         if(request.at("platform")=="kugou")request["translationOnly"]=true;
+        else request["includeWords"]=true;
         if(translationCancelled.load() || !translationBridge.running())return failed("internal_error");
         const auto response=translationBridge.call(request,15000);
         if(translationCancelled.load())return failed("internal_error");
@@ -391,7 +505,17 @@ Json refreshTranslation(const Json& refresh) {
             if(!retimeKrc(extracted,original))return failed("version_mismatch");
             fetched.translation=std::move(extracted.translation);
         }
-        if(fetched.translationState==Translation::Unknown)return failed(fetched.translationReason.empty()?"invalid_data":fetched.translationReason);
+        // Verify candidate word track directly against the final retained original (prevents 1000->1090->1180ms drift & broken KRC overwrite).
+        if(!fetched.wordFormat.empty() && !compatibleWordTrack(original,fetched.wordFormat,fetched.wordText)) {
+            fetched.wordFormat.clear();
+            fetched.wordText.clear();
+        }
+        const bool translationFailed=fetched.translationState==Translation::Unknown;
+        const std::string translationFailReason=fetched.translationReason.empty()?"invalid_data":fetched.translationReason;
+        const bool wordChanged=!fetched.wordFormat.empty() &&
+            (online ? (fetched.wordFormat!=cached->wordFormat || fetched.wordText!=cached->wordText)
+                    : (fetched.wordFormat!=selection.value("wordFormat",std::string{}) || fetched.wordText!=selection.value("wordText",std::string{})));
+        if(translationFailed && !wordChanged)return failed(translationFailReason);
         if(fetched.translationState==Translation::Available && judgeTranslation(original,fetched.translation)!=Translation::Available)
             return failed("version_mismatch");
         if(translationCancelled.load())return failed("internal_error");
@@ -402,8 +526,12 @@ Json refreshTranslation(const Json& refresh) {
             if(fetched.translationState==Translation::Available || updated.translationState!=Translation::Available) {
                 updated.translationState=fetched.translationState;updated.translation=fetched.translation;
             }
+            if(!fetched.wordFormat.empty()) {updated.wordFormat=fetched.wordFormat;updated.wordText=fetched.wordText;}
+            if(fetched.timingRevision>updated.timingRevision)updated.timingRevision=fetched.timingRevision;
+            if(updated.timingRevision==0 && (fetched.translationState!=Translation::Unknown || !fetched.wordFormat.empty()))
+                updated.timingRevision=1;
             if(!updateCacheTranslation(directory,key,*cached,updated,checked))return failed("internal_error");
-            result=lyricsReply(source,id,request.at("platform").get<std::string>(),"cache",parse(updated.text,updated.translation).lyrics);
+            result=lyricsReply(source,id,request.at("platform").get<std::string>(),"cache",parseWithWords(updated.text,updated.translation,updated.wordFormat,updated.wordText));
             result["translation"]=translationReply(translationName(updated.translationState),result);
             result["translationOriginal"]=updated.text;result["translationSavedAt"]=updated.savedAt;
         } else {
@@ -411,13 +539,15 @@ Json refreshTranslation(const Json& refresh) {
             if(fetched.translationState==Translation::Available || selection.value("translationState","unknown")!="available") {
                 updated["translationState"]=translationName(fetched.translationState);updated["translation"]=fetched.translation;
             }
+            if(!fetched.wordFormat.empty()) {updated["wordFormat"]=fetched.wordFormat;updated["wordText"]=fetched.wordText;}
             updated["translationCheckedAt"]=checked;
             if(!updateMatch(directory,identity,selection,updated))return failed("version_mismatch");
             result=lyricsReply(source,id,"local","matched",matchLyrics(updated));result["offsetMs"]=updated.at("offsetMs");
             result["translation"]=translationReply(updated.at("translationState").get<std::string>(),result);
             result["translationFileIdentity"]=identity;result["translationSelection"]=updated;
         }
-        translationLookup(result,"succeeded",fetched.translationState==Translation::None?"not_provided":"");
+        if(translationFailed)translationLookup(result,"failed",translationFailReason);
+        else translationLookup(result,"succeeded",fetched.translationState==Translation::None?"not_provided":"");
         return result;
     }catch(...) {return failed("invalid_data");}
 }
@@ -476,7 +606,7 @@ Json requestLyrics(const std::string& source,const std::string& id,bool retryTra
         const auto session=lyricsSession(cloud::readSession(),platform);
         const auto profile=cloud::dataDir();
         const Json request={{"op","lyrics"},{"source",source},{"id",id},{"platform",platform},{"track",playbackTrack(*track)},
-            {"profileDir",profile.u8string()},{"session",session}};
+            {"profileDir",profile.u8string()},{"session",session},{"includeWords",platform!="kugou"}};
         lyricsRefresh={{"id",id},{"source",source},{"request",request},{"directory",(profile/L"lyrics-cache").u8string()},{"key",key}};
         std::wstring error;const bool ready=lyricsBridge.start(error,lyricsService);
         lyricsBridgeIdleAt=0;

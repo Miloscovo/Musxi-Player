@@ -40,6 +40,7 @@ export default function QueuePanel({
         aria-label="播放列表"
         aria-expanded={!!drawerOpen}
         aria-controls={drawerOpen ? 'queue-drawer-panel' : undefined}
+        data-active={drawerOpen || undefined}
         title="播放列表"
         onClick={onToggleDrawer}
       >

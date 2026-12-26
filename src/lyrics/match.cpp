@@ -1,5 +1,6 @@
 #include "match.hpp"
 #include "cache.hpp"
+#include "word_formats.hpp"
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -21,7 +22,7 @@ fs::path matchPath(const fs::path& directory,const MatchJson& identity) {
     std::ostringstream name;name<<std::hex<<std::setw(16)<<std::setfill('0')<<hash<<".json";
     return directory/name.str();
 }
-void validate(const MatchJson& selection) {
+void validateBase(const MatchJson& selection) {
     const auto text=selection.at("text").get<std::string>();auto normalized=text;
     const auto offset=selection.at("offsetMs").get<std::int64_t>();
     const auto& track=selection.at("track");
@@ -30,6 +31,9 @@ void validate(const MatchJson& selection) {
         text.size()>MaxOnlineLyricsBytes || text.find('\0')!=std::string::npos || !normalizeText(normalized) || normalized!=text ||
         offset < -MaxMatchOffset || offset > MaxMatchOffset || parse(text).kind==Kind::None)
         throw std::runtime_error("Invalid lyrics selection");
+}
+void validateTranslation(const MatchJson& selection) {
+    const auto text=selection.at("text").get<std::string>();
     // Version-1 snapshots have no translation fields; that means "not asked yet".
     const auto state=selection.value("translationState",std::string{"unknown"});
     const auto translation=selection.value("translation",std::string{});
@@ -38,6 +42,21 @@ void validate(const MatchJson& selection) {
         if(translation.size()>MaxOnlineLyricsBytes || translation.find('\0')!=std::string::npos || !normalizeText(copy) || copy!=translation ||
             judgeTranslation(text,translation)!=Translation::Available)throw std::runtime_error("Invalid lyrics translation");
     } else if((state!="unknown" && state!="none") || !translation.empty())throw std::runtime_error("Invalid lyrics translation");
+}
+void validateWords(const MatchJson& selection) {
+    const auto wordFormat=selection.value("wordFormat",std::string{});
+    const auto wordText=selection.value("wordText",std::string{});
+    if(!wordFormat.empty()) {
+        auto copy=wordText;
+        if((wordFormat!="krc" && wordFormat!="qrc" && wordFormat!="yrc") || wordText.empty() ||
+            wordText.size()>MaxOnlineLyricsBytes || wordText.find('\0')!=std::string::npos || !normalizeText(copy) || copy!=wordText)
+            throw std::runtime_error("Invalid word lyrics");
+    } else if(!wordText.empty())throw std::runtime_error("Invalid word lyrics");
+}
+void validate(const MatchJson& selection) {
+    validateBase(selection);
+    validateTranslation(selection);
+    validateWords(selection);
 }
 }
 MatchJson fileIdentity(const fs::path& audio) {
@@ -56,9 +75,12 @@ std::optional<MatchJson> readMatch(const fs::path& directory,const MatchJson& id
         std::ifstream stream(path,std::ios::binary);const auto record=MatchJson::parse(stream);
         if((record.at("version")!=1 && record.at("version")!=2) || record.at("identity")!=identity)return {};
         auto selection=record.at("selection");
-        try {validate(selection);} catch(...) {
-            // Translation damage must not discard the user's usable original.
-            selection.erase("translationState");selection.erase("translation");validate(selection);
+        validateBase(selection);
+        try {validateTranslation(selection);} catch(...) {
+            selection.erase("translationState");selection.erase("translation");
+        }
+        try {validateWords(selection);} catch(...) {
+            selection.erase("wordFormat");selection.erase("wordText");
         }
         return selection;
     }catch(...){return {};}
@@ -106,7 +128,11 @@ Lyrics matchLyrics(const MatchJson& selection) {
     validate(selection);
     // Positive user offset means later, independent of the LRC header's convention;
     // it moves original and translation together after alignment.
-    return parse(selection.at("text").get<std::string>(),selection.value("translation",std::string{}),
-        selection.at("offsetMs").get<std::int64_t>()).lyrics;
+    return parseWithWords(
+        selection.at("text").get<std::string>(),
+        selection.value("translation",std::string{}),
+        selection.value("wordFormat",std::string{}),
+        selection.value("wordText",std::string{}),
+        selection.at("offsetMs").get<std::int64_t>());
 }
 }

@@ -45,6 +45,16 @@ int main() {
         require(damagedKrc.text=="[00:01]Original" && damagedKrc.translationState==musxi::lyrics::Translation::Unknown,"damaged KRC lost original");
         damagedKrc=lyricsEntry({{"outcome","found"},{"format","lrc"},{"text","[00:01]Original"},{"krc","[1000,1000]Different"}},std::nullopt);
         require(damagedKrc.translationState==musxi::lyrics::Translation::Unknown,"different KRC original cached as no translation");
+        // P1-03: Valid YRC with missing/damaged ytlrc adopts aligned fallbackTranslation (tlyric).
+        auto yrcFallbackTrans=lyricsEntry({
+            {"outcome","found"},{"format","yrc"},
+            {"text","[1000,1000](1000,500,0)Hel(1500,500,0)lo\n[2000,1000](2000,500,0)Wor(2500,500,0)ld"},
+            {"translationState","none"},
+            {"fallbackTranslationState","available"},
+            {"fallbackTranslation","[00:01.000]你好\n[00:02.000]世界"},
+        },std::nullopt);
+        require(yrcFallbackTrans.wordFormat=="yrc" && yrcFallbackTrans.translationState==musxi::lyrics::Translation::Available &&
+            yrcFallbackTrans.translation=="[00:01.000]你好\n[00:02.000]世界","YRC did not adopt aligned fallbackTranslation");
         // A translation cannot survive actual playback changes or a later generation.
         lyricsCancelled=false;lyricsTrackId="netease:123";lyricsPlaybackId=audioTrackId;
         lyricsResult=lyricsReply("queue",lyricsTrackId,"netease","cache",musxi::lyrics::parse("[00:01]Shown"));
@@ -328,6 +338,49 @@ int main() {
         require(plain["translationLookup"]["reason"]=="not_synced","plain original incorrectly refreshable");
         fs::remove_all(root);musxi::lyrics::removeCache(profileCache,"netease:789");musxi::lyrics::removeCache(profileCache,kugouKey);
 #endif
+        // R2 P1-02 + Section V #1: Actually run translationTick() on a resolved future writing new words + failed translation,
+        // confirming translationTick() recomputes & persists the stable post-refresh basis so startTranslation() stays gated.
+        cancelLyrics();lyricsCancelled=false;translationAttempted.clear();translationOutcomes.clear();
+        lyricsResult=lyricsReply("queue","local:check","local","matched",musxi::lyrics::parse("[00:01]A"));
+        lyricsResult["translationRefresh"]=true;
+        lyricsResult["translationSelection"]={{"platform","qq"},{"track",{{"id","qq:1"}}},{"translationCheckedAt",100}};
+        lyricsRefresh={{"translationSelection",lyricsResult["translationSelection"]}};
+        const auto basisBefore=translationBasisToken(lyricsResult,lyricsRefresh);
+        lyricsTrackId="local:check";translationTrackId="local:check";translationGeneration=lyricsGeneration;translationCancelled=false;
+        translationBasis="stale-pre-refresh-basis";
+        translationAttempted.insert("local:check");
+        std::promise<Json> refreshedPromise;translationFuture=refreshedPromise.get_future();
+        auto updatedReply=lyricsReply("queue","local:check","local","matched",
+            musxi::lyrics::parseWithWords("[00:01]A","","qrc","[1000,500]A(1000,500)"));
+        updatedReply["translationLookup"]={{"status","failed"},{"reason","invalid_data"},{"canRefresh",true}};
+        updatedReply["translationSelection"]={{"platform","qq"},{"track",{{"id","qq:1"}}},{"wordFormat","qrc"},{"wordText","[1000,500]A(1000,500)"},{"translationCheckedAt",200}};
+        refreshedPromise.set_value(std::move(updatedReply));
+        translationTick();
+        require(translationBasis==basisBefore && translationOutcomes.count("local:check") &&
+            translationOutcomes["local:check"].first==basisBefore,"translationTick did not store stable post-refresh basis");
+        lyricsResult["translationRefresh"]=true;
+        startTranslation();
+        require(translationAttempted.count("local:check") && lyricsResult["translationLookup"]["status"]=="failed",
+            "word track update reset translationAttempted or hid failure");
+        // R3 P2-01: Invalid YRC falling back to legacy fallbackText uses legacy-paired fallbackTranslation, not yrcFallbackTranslation.
+        auto legacyPair=lyricsEntry({
+            {"outcome","found"},{"format","yrc"},{"text","bad"},
+            {"yrcFallbackTranslation","[00:04.00]newT"},
+            {"fallbackText","[00:01.00]A"},
+            {"fallbackTranslationState","available"},
+            {"fallbackTranslation","[00:01.00]oldT"},
+        },std::nullopt);
+        require(legacyPair.wordFormat.empty() && legacyPair.text=="[00:01.00]A" &&
+            legacyPair.translationState==musxi::lyrics::Translation::Available &&
+            legacyPair.translation=="[00:01.00]oldT","YRC fallback did not use legacy-paired translation");
+        // R2 P1-03 + Section V #2: Full three-way 1000 -> 1090 -> 1180ms non-transitivity check + exact 100ms/101ms bounds + broken KRC rejection.
+        require(musxi::lyrics::sameOriginal("[00:01.000]A","[00:01.090]A"),"90ms original delta rejected");
+        require(compatibleWordTrack("[00:01.090]A","qrc","[1180,500]A(1180,500)"),"90ms QRC delta rejected");
+        require(compatibleWordTrack("[00:01.000]A","qrc","[1100,500]A(1100,500)"),"exact 100ms QRC delta rejected");
+        require(!compatibleWordTrack("[00:01.000]A","qrc","[1101,500]A(1101,500)"),"101ms QRC delta accepted");
+        require(!compatibleWordTrack("[00:01.000]A","qrc","[1180,500]A(1180,500)"),"180ms drifted QRC accepted");
+        require(!compatibleWordTrack("[00:01.000]A","krc","[1000,500]A"),"wordless/broken KRC accepted");
+        cancelLyrics();
         stopLyrics();fs::remove_all(directory);std::cout<<"Online lyrics lifecycle passed\n";return 0;
     }catch(const std::exception& e){stopLyrics();fs::remove_all(directory);std::cerr<<e.what()<<'\n';return 1;}
 }

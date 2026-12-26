@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionIcon } from '../components/ExtensionIcon';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
 import { Switch } from '../components/ui/switch';
 import { isDemoMode } from '../demo/context';
@@ -244,7 +245,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
           {approval.authHost && <><dt>凭据发送目标</dt><dd>{approval.authHost}</dd></>}
         </dl>}
         {confirmation.kind === 'remove' && <label className="local-extension-keep-data">
-          <input type="checkbox" checked={keepData} onChange={event => setKeepData(event.target.checked)} />保留扩展数据
+          <Checkbox checked={keepData} onChange={event => setKeepData(event.target.checked)} />保留扩展数据
         </label>}
         <div className="close-dialog-actions">
           <Button variant="secondary" disabled={busy} onClick={dismiss}>取消</Button>

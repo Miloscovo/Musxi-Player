@@ -4,6 +4,7 @@ import type { DefaultAudioQuality, PlaybackSettings as Settings } from '../nativ
 import { formatUserError } from '../lib/formatUserError';
 import { Button } from './ui/button';
 import { Select, type SelectOption } from './ui/select';
+import { SettingsCard } from './ui/settings-card';
 import { StatusBanner } from './ui/status-banner';
 import { Switch } from './ui/switch';
 
@@ -66,36 +67,40 @@ export default function PlaybackSettings() {
     {error && <StatusBanner variant="danger" className="playback-settings-error" title={error}
       action={!settings ? <Button variant="secondary" disabled={busy} onClick={() => void update(() => native.library.getPlaybackSettings(), '读取播放设置失败')}>重试</Button> : undefined} />}
     {settings ? <>
-      <div className="playback-setting">
-        <label id="default-audio-quality-label" htmlFor="default-audio-quality">默认音质</label>
-        <Select id="default-audio-quality" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="default-audio-quality-label" value={settings.defaultQuality} disabled={busy}
-          options={AUDIO_QUALITY_OPTIONS}
-          onValueChange={nextValue => {
-            const defaultQuality = nextValue as DefaultAudioQuality;
-            void update(() => native.library.setPlaybackSettings({ defaultQuality, outputDevice: settings.outputDevice }));
-          }} />
-        <p>用于新播放的在线歌曲，不可用时降级；本地歌曲使用原始音质。</p>
-      </div>
-      <div className="playback-setting">
-        <label id="audio-output-device-label" htmlFor="audio-output-device">音频输出设备</label>
-        <Select id="audio-output-device" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="audio-output-device-label"
-          value={settings.outputDevice || DEFAULT_OUTPUT_DEVICE_VALUE} disabled={busy}
-          options={outputDeviceOptions}
-          onValueChange={nextValue => {
-            const outputDevice = nextValue === DEFAULT_OUTPUT_DEVICE_VALUE ? '' : nextValue;
-            void update(() => native.library.setPlaybackSettings({ defaultQuality: settings.defaultQuality, outputDevice }));
-          }} />
-      </div>
-      {settings.exclusiveMode !== undefined && <div className="playback-setting appearance-setting-row">
-        <h3 id="exclusive-mode-label">WASAPI 独占模式</h3>
-        <Switch className="appearance-switch" checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
-          onCheckedChange={next => void update(() => native.library.setExclusiveMode(next))} />
-      </div>}
-      {settings.replayGain !== undefined && <div className="playback-setting appearance-setting-row">
-        <h3 id="replay-gain-label">响度均衡</h3>
-        <Switch className="appearance-switch" checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
-          onCheckedChange={next => void update(() => native.library.setReplayGain(next))} />
-      </div>}
+      <SettingsCard title="音频输出">
+        <div className="playback-setting">
+          <label id="default-audio-quality-label" htmlFor="default-audio-quality">默认音质</label>
+          <Select id="default-audio-quality" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="default-audio-quality-label" value={settings.defaultQuality} disabled={busy}
+            options={AUDIO_QUALITY_OPTIONS}
+            onValueChange={nextValue => {
+              const defaultQuality = nextValue as DefaultAudioQuality;
+              void update(() => native.library.setPlaybackSettings({ defaultQuality, outputDevice: settings.outputDevice }));
+            }} />
+          <p>用于新播放的在线歌曲，不可用时降级；本地歌曲使用原始音质。</p>
+        </div>
+        <div className="playback-setting">
+          <label id="audio-output-device-label" htmlFor="audio-output-device">音频输出设备</label>
+          <Select id="audio-output-device" className="tw:w-full tw:max-w-[360px] tw:h-10" aria-labelledby="audio-output-device-label"
+            value={settings.outputDevice || DEFAULT_OUTPUT_DEVICE_VALUE} disabled={busy}
+            options={outputDeviceOptions}
+            onValueChange={nextValue => {
+              const outputDevice = nextValue === DEFAULT_OUTPUT_DEVICE_VALUE ? '' : nextValue;
+              void update(() => native.library.setPlaybackSettings({ defaultQuality: settings.defaultQuality, outputDevice }));
+            }} />
+        </div>
+      </SettingsCard>
+      {(settings.exclusiveMode !== undefined || settings.replayGain !== undefined) && <SettingsCard title="音频增强">
+        {settings.exclusiveMode !== undefined && <div className="playback-setting appearance-setting-row">
+          <h3 id="exclusive-mode-label">WASAPI 独占模式</h3>
+          <Switch className="appearance-switch" checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
+            onCheckedChange={next => void update(() => native.library.setExclusiveMode(next))} />
+        </div>}
+        {settings.replayGain !== undefined && <div className="playback-setting appearance-setting-row">
+          <h3 id="replay-gain-label">响度均衡</h3>
+          <Switch className="appearance-switch" checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
+            onCheckedChange={next => void update(() => native.library.setReplayGain(next))} />
+        </div>}
+      </SettingsCard>}
     </> : !error && <p className="playback-settings-loading">正在读取播放设置…</p>}
   </section>;
 }

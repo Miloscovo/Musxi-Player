@@ -74,4 +74,20 @@ html:has(.fullscreen-app-overlay),html:has(.fullscreen-app-overlay) body,html:ha
 .fullscreen-app-overlay .dl-play { background:var(--accent-fill); color:#fff }
 .fullscreen-app-overlay .dl-play:hover { background:color-mix(in srgb,var(--accent-fill) 88%,#fff) }
 .fullscreen-app-overlay:has(.dl-capsule) { padding-bottom:66px }
+.fullscreen-app-overlay .lyric-word {
+  --word-lit: var(--lyrics-color, var(--accent));
+  --word-dim: color-mix(in srgb, var(--lyrics-color, var(--accent)) 44%, transparent);
+  display: inline-block;
+  white-space: pre-wrap;
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--word-lit) calc(var(--wp, 0) * 114% - 14%), var(--word-dim) calc(var(--wp, 0) * 114%));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.fullscreen-app-overlay .lyric-word[data-state="done"] { --wp: 1 }
+@media (prefers-reduced-motion:reduce) {
+  .fullscreen-app-overlay .lyric-word { color:inherit; background-image:none; background-clip:border-box; -webkit-background-clip:border-box; -webkit-text-fill-color:currentColor }
+}
+:root[data-low-power="true"] .fullscreen-app-overlay .lyric-word { color:inherit; background-image:none; background-clip:border-box; -webkit-background-clip:border-box; -webkit-text-fill-color:currentColor }
 }
