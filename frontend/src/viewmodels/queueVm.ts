@@ -5,7 +5,7 @@ import {
   resolvePlaybackIdentity,
   type PlaybackIdentity,
 } from '../native/adapter/identity.ts';
-import { isLocalTrackId } from '../native/adapter/platformRegistry.ts';
+import { isExternalTrackId, isLocalTrackId } from '../native/adapter/platformRegistry.ts';
 import type { useLibrary } from '../composables/useLibrary.ts';
 import { usePlayerMeta } from '../stores/playerStore.ts';
 
@@ -153,7 +153,7 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
   );
 
   const canPlayRow = useCallback(
-    (track: Track) => !library.pending && (isLocalTrackId(track.id) || !!library.state?.connected),
+    (track: Track) => !library.pending && (isLocalTrackId(track.id) || isExternalTrackId(track.id) || !!library.state?.connected),
     [library.pending, library.state?.connected],
   );
 

@@ -354,7 +354,10 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
     refresh,
     pause: () => execute(options => transport.pause(options)),
     resume: () => execute(options => transport.resume(options)),
-    seek: (nextPositionMs: number) => execute(options => transport.seek(nextPositionMs, options)),
+    seek: (nextPositionMs: number) => execute(options => {
+      const normalized = Number.isFinite(nextPositionMs) ? Math.max(0, Math.round(nextPositionMs)) : 0;
+      return transport.seek(normalized, options);
+    }),
     setVolume: (volumePercent: number) => execute(options => transport.setVolume(volumePercent, options)),
   };
 }

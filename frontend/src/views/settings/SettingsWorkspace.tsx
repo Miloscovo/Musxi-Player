@@ -39,6 +39,8 @@ export interface SettingsWorkspaceProps {
   transparency?: number;
   onTransparency?: (value: number) => void;
   updates?: AppUpdates;
+  showUpdates?: number;
+  onConsumeShowUpdates?: (requestId: number) => void;
   shortcuts?: ShortcutsController;
   overlay?: ReturnType<typeof useFullscreenAppOverlay>;
   coverUrl?: string;
@@ -71,6 +73,7 @@ export default function SettingsWorkspace(props: SettingsWorkspaceProps) {
   const transparency = props.transparency ?? ctx?.transparency ?? 50;
   const onTransparency = props.onTransparency ?? ctx?.onTransparency;
   const updates = props.updates ?? ctx?.updates;
+  const showUpdates = props.showUpdates;
   const shortcuts = props.shortcuts ?? ctx?.shortcuts;
   const overlay = props.overlay ?? ctx?.overlay;
   const wallpaper = props.wallpaper ?? ctx?.wallpaper;
@@ -88,16 +91,16 @@ export default function SettingsWorkspace(props: SettingsWorkspaceProps) {
   const sections = showUpdatesSection ? [...BASE_SETTINGS_SECTIONS, UPDATES_SECTION] : BASE_SETTINGS_SECTIONS;
 
   const content = settingsSection === 'updates' && updates ? (
-    <UpdateSettings updates={updates}/>
+    <UpdateSettings updates={updates} focusRequest={showUpdates} onConsumeFocusRequest={props.onConsumeShowUpdates}/>
   ) : settingsSection === 'shortcuts' ? (
-    <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled}/>
+    <ShortcutSettings shortcuts={shortcuts} overlayEnabled={overlay.state.enabled} />
   ) : settingsSection === 'lyrics' ? (
     <>
-      <LyricsSettings coverUrl={coverUrl}/>
-      <FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={onJumpToOverlayShortcuts}/>
+      <LyricsSettings coverUrl={coverUrl} />
+      <FullscreenAppOverlaySettings overlay={overlay} onShortcutSettings={onJumpToOverlayShortcuts} />
     </>
   ) : settingsSection === 'playback' ? (
-    <PlaybackSettings/>
+    <PlaybackSettings />
   ) : (
     <AppearanceSettings
       appearance={appearance ?? {
@@ -105,9 +108,9 @@ export default function SettingsWorkspace(props: SettingsWorkspaceProps) {
         transparent: theme === 'glass' || theme === 'glass-light',
         tone: 'green',
       }}
-      onAppearance={onAppearance ?? (() => {})}
+      onAppearance={onAppearance ?? (() => { })}
       transparency={transparency}
-      onTransparency={onTransparency ?? (() => {})}
+      onTransparency={onTransparency ?? (() => { })}
       wallpaper={wallpaper}
       wallpaperEnabled={wallpaperEnabled}
       onWallpaperEnabled={onWallpaperEnabled}
@@ -121,24 +124,26 @@ export default function SettingsWorkspace(props: SettingsWorkspaceProps) {
   );
 
   return <>
-    <nav
-      className="library-sections settings-sections"
-      aria-label="设置分类"
-      style={{ '--settings-columns': 4 + Number(showUpdatesSection) } as CSSProperties}
-    >
-      {sections.map(section => (
-        <Button
-          key={section.id}
-          variant="unstyled"
-          className="library-section"
-          aria-pressed={settingsSection === section.id}
-          onClick={() => onSelectSection(section.id)}
-        >
-          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}/></svg>
-          {section.label}
-        </Button>
-      ))}
-    </nav>
+    <div className="settings-nav-wrap">
+      <nav
+        className="library-sections settings-sections"
+        aria-label="设置分类"
+        style={{ '--settings-columns': 4 + Number(showUpdatesSection) } as CSSProperties}
+      >
+        {sections.map(section => (
+          <Button
+            key={section.id}
+            variant="unstyled"
+            className="library-section"
+            aria-pressed={settingsSection === section.id}
+            onClick={() => onSelectSection(section.id)}
+          >
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon} /></svg>
+            {section.label}
+          </Button>
+        ))}
+      </nav>
+    </div>
     {renderPageBody(content)}
   </>;
 }

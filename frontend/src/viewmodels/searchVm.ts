@@ -35,6 +35,8 @@ export interface SearchVmOptions {
 
 export interface SearchVm {
   rows: Track[];
+  query: string;
+  status: 'idle' | 'pending' | 'completed' | 'failed' | 'cancelled';
   pending: boolean;
   clear: () => void;
   submit: (query: string, source: string) => Promise<void>;
@@ -78,6 +80,8 @@ export function useSearchVm({ library, view, showTracks }: SearchVmOptions): Sea
 
   return {
     rows: search.rows,
+    query: search.query,
+    status: search.status,
     pending: search.pending,
     clear,
     submit,

@@ -1,8 +1,19 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
 import type { useLibrary } from '../../composables/useLibrary';
+import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
+import CoverImage from '../CoverImage';
 import { Button } from '../ui/button';
+
+const COVER_ROOT_MARGIN = '120px 0px';
+
+function formatQueueDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
 
 export interface QueueListContentProps {
   library: ReturnType<typeof useLibrary>;
@@ -15,7 +26,8 @@ export default function QueueListContent({
   open,
   onClose,
 }: QueueListContentProps) {
-  const currentRow = useRef<HTMLLIElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
   const queue = useQueueVm({ library, open });
   const {
     count,
@@ -27,7 +39,6 @@ export default function QueueListContent({
     tracks,
     loadFailed,
     loading,
-    selectionKey,
     canClear,
     pending,
     isCurrentRow,
@@ -40,11 +51,42 @@ export default function QueueListContent({
     clearQueue,
   } = queue;
 
-  useEffect(() => {
-    if (open) currentRow.current?.scrollIntoView({ block: 'nearest' });
-  }, [open, selectionKey, tracks]);
+  // Polling can replace the tracks array without changing the selected row.
+  const currentRow = useCallback((row: HTMLLIElement | null) => {
+    if (open) row?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
 
   useEffect(() => () => resetPageSelection(), [resetPageSelection]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!open || !list || !tracks?.length || typeof IntersectionObserver === 'undefined') {
+      setVisibleCovers(previous => previous.size ? new Set() : previous);
+      return;
+    }
+
+    const keys = new Set<string>();
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const key = entry.target.getAttribute('data-queue-cover-key')!;
+          if (entry.isIntersecting) keys.add(key);
+          else keys.delete(key);
+        }
+        setVisibleCovers(new Set(keys));
+      },
+      { root: list, rootMargin: COVER_ROOT_MARGIN },
+    );
+
+    list.querySelectorAll('[data-queue-cover-key]').forEach(cover => observer.observe(cover));
+
+    return () => {
+      observer.takeRecords();
+      observer.disconnect();
+    };
+  }, [open, listKey, tracks]);
+
+  const hasIntersectionObserver = typeof IntersectionObserver !== 'undefined';
 
   return (
     <>
@@ -75,29 +117,61 @@ export default function QueueListContent({
           </Button>
         )}
       </div>
-      <ul key={listKey} className="queue-panel-list">
+      <ul key={listKey} ref={listRef} className="queue-panel-list">
         {tracks?.map((track, idx) => {
           const globalIndex = pageStart + idx;
+          const rowKey = queueRowKey(track, globalIndex);
           const current = isCurrentRow(track, globalIndex);
           const cannotPlay = !canPlayRow(track);
-          const seconds = Math.floor(track.duration / 1000);
+          const coverVisible = open && (!hasIntersectionObserver || visibleCovers.has(rowKey));
+          const sourceSlot = resolvePlaybackSourceSlot({
+            trackId: track.id,
+            originPlatform: track.platform,
+            actualPlatform: current ? library.state?.now.platform : track.platform,
+            actualLabel: current ? library.state?.now.platformLabel : track.platformLabel,
+            isCurrent: current,
+            entryId: track.entryId,
+          });
+          const showSourceBadge = sourceSlot.isBorrowed || sourceSlot.isExternal;
           return (
             <li
-              key={queueRowKey(track, globalIndex)}
+              key={rowKey}
               ref={current ? currentRow : undefined}
               className={`queue-row${current ? ' current' : ''}`}
+              data-queue-entry-id={sourceSlot.entryId}
+              data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
+              data-unavailable={cannotPlay ? 'true' : undefined}
             >
               <Button
                 variant="unstyled"
                 className="queue-song"
                 disabled={cannotPlay}
-                title={track.name}
+                title={sourceSlot.borrowedTooltip ? `${track.name}（${sourceSlot.borrowedTooltip}）` : track.name}
                 onClick={() => void playTrack(track.id)}
               >
-                <strong>{track.name}</strong>
-                <span>
-                  {Math.floor(seconds / 60)}分{seconds % 60}秒
+                <span className="queue-song-cover" data-queue-cover-key={rowKey}>
+                  {coverVisible ? (
+                    <CoverImage url={track.cover} size={300} animateLoading />
+                  ) : (
+                    <span className="cover placeholder" aria-hidden="true" />
+                  )}
                 </span>
+                <span className="queue-song-info">
+                  <strong>{track.name}</strong>
+                  <span className="queue-song-meta">
+                    <span className="queue-song-artist">{track.artist || '未知歌手'}</span>
+                    {showSourceBadge && (
+                      <span
+                        className="queue-source-badge"
+                        data-borrowed={sourceSlot.isBorrowed ? 'true' : undefined}
+                        title={sourceSlot.borrowedTooltip || sourceSlot.compactSourceLabel}
+                      >
+                        {sourceSlot.isBorrowed ? sourceSlot.borrowedCompactLabel : sourceSlot.compactSourceLabel}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span className="queue-song-duration">{formatQueueDuration(track.duration)}</span>
               </Button>
               <Button
                 variant="unstyled"

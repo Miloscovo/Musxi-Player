@@ -5,6 +5,7 @@ import { PageToolbar } from '../../views/PageSession';
 
 export interface PageHeaderProps {
   spec: PageHeaderSpec;
+  compactNavOnly?: boolean;
   onBack: () => void;
   onClearRecent: () => void;
   clearRecentDisabled: boolean;
@@ -26,6 +27,7 @@ export interface PageHeaderProps {
 
 export default function PageHeader({
   spec,
+  compactNavOnly = false,
   onBack,
   onClearRecent,
   clearRecentDisabled,
@@ -45,6 +47,35 @@ export default function PageHeader({
   onSearchSourceChange,
 }: PageHeaderProps) {
   if (!spec.visible) return null;
+
+  if (compactNavOnly) {
+    return (
+      <header className="playlist-header playlist-nav-bar">
+        <div className="page-heading">
+          {spec.backButton && (
+            <Button
+              variant="unstyled"
+              className="back-button"
+              aria-label={spec.backButton.ariaLabel}
+              onClick={onBack}
+            >
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="m15 5-7 7 7 7"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </Button>
+          )}
+          <span className="playlist-nav-label">返回</span>
+        </div>
+      </header>
+    );
+  }
 
   const isDiscoverySearch = spec.searchMode === 'discovery';
 
