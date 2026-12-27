@@ -34,7 +34,7 @@ export default function TrayMenu() {
         <ContextMenuItem disabled={!desktop.state.visible} onSelect={event => void act(event, () => native.desktopLyrics.setLocked(!desktop.state.locked))}>
           {desktop.state.locked ? '解锁歌词悬浮组件' : '锁定歌词悬浮组件'}</ContextMenuItem></>}
       <ContextMenuItem onSelect={event => void act(event, native.window.close)}>退出</ContextMenuItem>
-      {error && <div role="alert">{error}</div>}
+      {error && <div role="alert" className="tray-menu-error">{error}</div>}
     </ContextMenuContent>
   </ContextMenu>;
 }

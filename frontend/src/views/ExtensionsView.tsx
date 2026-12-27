@@ -102,7 +102,7 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
     </> : <div className="extension-card-grid">
       <div className="wallpaper-extension-card">
         <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>
-        <div><h2>Wallpaper 动态壁纸</h2><p>使用本机 Wallpaper Engine 场景与视频作为播放器背景</p></div>
+        <div><h2>Wallpaper 动态壁纸</h2><p>将本机 Wallpaper Engine 场景与视频设为背景</p></div>
         {!missing && toggle}
         <div className="wallpaper-extension-actions">
           {official && entry.installed && <>

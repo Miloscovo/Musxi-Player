@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
 import type { useLibrary } from '../../composables/useLibrary';
+import { usePlayerMeta } from '../../stores/playerStore';
 import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
 import CoverImage from '../CoverImage';
@@ -28,6 +29,7 @@ export default function QueueListContent({
 }: QueueListContentProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
+  const isPlaying = usePlayerMeta(meta => !!meta.state?.playing);
   const queue = useQueueVm({ library, open });
   const {
     count,
@@ -96,6 +98,7 @@ export default function QueueListContent({
           variant="unstyled"
           className="queue-action"
           aria-label="清空播放列表"
+          title="清空播放列表"
           disabled={!canClear}
           onClick={() => void clearQueue()}
         >
@@ -142,6 +145,36 @@ export default function QueueListContent({
               data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
               data-unavailable={cannotPlay ? 'true' : undefined}
             >
+              <span className="queue-song-cover" data-queue-cover-key={rowKey}>
+                {coverVisible ? (
+                  <CoverImage url={track.cover} size={300} animateLoading />
+                ) : (
+                  <span className="cover placeholder" aria-hidden="true" />
+                )}
+                {current && (
+                  <span className={`queue-cover-eq${isPlaying ? ' playing' : ''}`} aria-hidden="true">
+                    <i /><i /><i />
+                  </span>
+                )}
+                <Button
+                  variant="unstyled"
+                  className="queue-action queue-play"
+                  aria-label={`${current ? '重新播放' : '播放'} ${track.name}`}
+                  disabled={cannotPlay}
+                  onClick={() => void playTrack(track.id)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    {current ? (
+                      <>
+                        <rect x="7" y="5" width="3.5" height="14" rx="1.2" />
+                        <rect x="13.5" y="5" width="3.5" height="14" rx="1.2" />
+                      </>
+                    ) : (
+                      <path d="M8.5 5.5v13L19 12z" />
+                    )}
+                  </svg>
+                </Button>
+              </span>
               <Button
                 variant="unstyled"
                 className="queue-song"
@@ -149,13 +182,6 @@ export default function QueueListContent({
                 title={sourceSlot.borrowedTooltip ? `${track.name}（${sourceSlot.borrowedTooltip}）` : track.name}
                 onClick={() => void playTrack(track.id)}
               >
-                <span className="queue-song-cover" data-queue-cover-key={rowKey}>
-                  {coverVisible ? (
-                    <CoverImage url={track.cover} size={300} animateLoading />
-                  ) : (
-                    <span className="cover placeholder" aria-hidden="true" />
-                  )}
-                </span>
                 <span className="queue-song-info">
                   <strong>{track.name}</strong>
                   <span className="queue-song-meta">
@@ -171,37 +197,23 @@ export default function QueueListContent({
                     )}
                   </span>
                 </span>
-                <span className="queue-song-duration">{formatQueueDuration(track.duration)}</span>
               </Button>
-              <Button
-                variant="unstyled"
-                className="queue-action queue-play"
-                aria-label={`${current ? '重新播放' : '播放'} ${track.name}`}
-                disabled={cannotPlay}
-                onClick={() => void playTrack(track.id)}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  {current ? (
-                    <>
-                      <rect x="7" y="5" width="3.5" height="14" rx="1.2" />
-                      <rect x="13.5" y="5" width="3.5" height="14" rx="1.2" />
-                    </>
-                  ) : (
-                    <path d="m7 4 14 8-14 8z" />
-                  )}
-                </svg>
-              </Button>
-              <Button
-                variant="unstyled"
-                className="queue-action"
-                aria-label={`从播放列表移除 ${track.name}`}
-                disabled={pending}
-                onClick={() => void removeTrack(track.id)}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m6 6 12 12M18 6 6 18" />
-                </svg>
-              </Button>
+              <div className="queue-row-tail">
+                {track.duration > 0 && (
+                  <span className="queue-song-duration">{formatQueueDuration(track.duration)}</span>
+                )}
+                <Button
+                  variant="unstyled"
+                  className="queue-action queue-remove"
+                  aria-label={`从播放列表移除 ${track.name}`}
+                  disabled={pending}
+                  onClick={() => void removeTrack(track.id)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m6 6 12 12M18 6 6 18" />
+                  </svg>
+                </Button>
+              </div>
             </li>
           );
         })}
@@ -251,7 +263,17 @@ export default function QueueListContent({
           </Button>
         </form>
       )}
-      {!count && <p className="queue-empty">播放列表为空</p>}
+      {!count && (
+        <div className="queue-empty">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 18V6l11-2v12" />
+            <circle cx="6.5" cy="18" r="2.5" />
+            <circle cx="17.5" cy="16" r="2.5" />
+          </svg>
+          <strong>播放列表为空</strong>
+          <span>从歌单或搜索中点击歌曲即可加入队列</span>
+        </div>
+      )}
     </>
   );
 }

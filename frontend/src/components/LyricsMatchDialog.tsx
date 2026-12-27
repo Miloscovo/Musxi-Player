@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Select } from './ui/select';
 import { native } from '../native/client';
 import { platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../native/library';
 import type { MatchState } from '../native/lyricsMatch';
@@ -53,8 +54,9 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
     <div className="lyrics-match-heading"><DialogTitle>为本地歌曲选择歌词</DialogTitle><Button variant="secondary" size="sm" onClick={onClose}>关闭</Button></div>
     <DialogDescription>先预览，再确认使用。指定歌词会替代当前自动选择，原歌词文件保持不变。</DialogDescription>
     <form className="lyrics-match-search" onSubmit={e=>{e.preventDefault();search(1);}}>
-      <label>平台<select value={platform} disabled={busy} onChange={e=>{setPlatform(e.target.value as MusicPlatform);setState(v=>v?{...v,candidates:[],hasMore:false}:v);setPage(1);}}>
-        {(['netease','qq','kugou'] as const).map(p=><option key={p} value={p}>{platformNames[p]}</option>)}</select></label>
+      <label>平台<Select aria-label="歌词搜索平台" className="tw:min-w-[120px]" value={platform} disabled={busy}
+        options={(['netease', 'qq', 'kugou'] as const).map(p => ({ value: p, label: platformNames[p] }))}
+        onValueChange={next => { setPlatform(next as MusicPlatform); setState(v => v ? { ...v, candidates: [], hasMore: false } : v); setPage(1); }} /></label>
       <label className="lyrics-match-query">歌名 / 歌手<Input maxLength={120} value={keywords} onChange={e=>setKeywords(e.target.value)} placeholder="输入歌名或歌手"/></label>
       <Button disabled={busy || !keywords.trim() || !state} type="submit">搜索</Button>
     </form>

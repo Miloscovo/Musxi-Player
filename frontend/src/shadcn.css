@@ -37,8 +37,8 @@
 
 @layer components {
   @keyframes musxi-progress-indeterminate {
-    from { left: 0; }
-    to { left: 65%; }
+    from { transform: translateX(0%); }
+    to { transform: translateX(185.7%); }
   }
   [data-slot="progress-indicator"][data-state="indeterminate"] {
     position: absolute;
@@ -47,11 +47,13 @@
     width: 35%;
     height: 100%;
     animation: musxi-progress-indeterminate 1.4s ease-in-out infinite alternate;
+    will-change: transform;
   }
   @media (prefers-reduced-motion: reduce) {
     [data-slot="progress-indicator"][data-state="indeterminate"] {
       animation: none;
-      left: 32.5%;
+      transform: translateX(92.85%);
+      will-change: auto;
     }
   }
 }

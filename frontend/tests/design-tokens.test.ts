@@ -156,9 +156,23 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.play-controls\s+\.play-button\s*\{[^}]*background:\s*var\(--accent-fill\)/);
   assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.player-now-capsule\s*\{/);
   assert.match(styleCss, /\.playlist-hero-primary[^{]*\{[^}]*background:\s*var\(--accent-fill\)/);
-  assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*font-size:/);
+  assert.match(styleCss, /\.lyrics-lines\s+li\[aria-current=true\]\s+button\s*\{[^}]*transform:\s*scale\(1\)/);
+  assert.match(liquidGlassCss, /\.liquid-glass-warp\s*\{\s*display:\s*none/);
+  assert.match(styleCss, /\.sidebar-update-dot\s*\{/);
+  assert.match(styleCss, /--scrollbar-thumb/);
+  assert.doesNotMatch(styleCss, /\.app-ambient-blob:where\(\.blob-1\)[^{]*\{[^}]*animation:/);
   assert.match(styleCss, /\.app-ambient-layer\s*\{/);
   assert.match(styleCss, /\.sidebar-account-pill\s*\{/);
   assert.match(styleCss, /\.queue-song-cover\s*\{/);
   assert.match(styleCss, /\.song\.track-row\.active\s*\{/);
+  assert.match(styleCss, /\.lyrics-toggle\s*>\s*svg\s*\{/);
+  assert.match(styleCss, /@keyframes\s+track-loading\s*\{/);
+  assert.doesNotMatch(styleCss, /62%,\s*transparent/);
+
+  assert.match(styleCss, /\.queue-pages input\s*\{[^}]*appearance:\s*textfield/);
+  assert.match(styleCss, /\.queue-pages input::-webkit-inner-spin-button/);
+  assert.match(styleCss, /button\{border:0;background:transparent;color:inherit;cursor:pointer\}/);
+  assert.doesNotMatch(styleCss, /\.play-button\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.doesNotMatch(styleCss, /\.lyrics-inline-play\[aria-label="播放"\]\s+svg\s*\{[^}]*translateX\(1px\)/);
+  assert.match(styleCss, /\.player\[data-player-layout="topbar"\]\s+\.lyrics-toggle\s*>\s*svg\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px/);
 });

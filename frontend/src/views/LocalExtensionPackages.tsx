@@ -174,7 +174,7 @@ export default function LocalExtensionPackages({ headerActions, catalog }: {
           <h2>{item.name}</h2><span>{item.id} · {item.version}</span>
           <span>{sourceText(source ?? item)}</span>
           <span>声明权限：{item.permissions.length ? item.permissions.join('、') : '无'}</span>
-          {source && <span role="status">{musicStates[source.state]}
+          {source && <span className="extension-status-pill" data-state={source.state} role="status">{musicStates[source.state]}
             {source.reason?.code === 'extension_worker_circuit_open' && ' · 连续运行失败'}</span>}
         </div>
         <div className="local-extension-actions">

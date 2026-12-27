@@ -118,11 +118,14 @@ export default function TrackListContainer({
           </div>
         ) : (
           <EmptyState
-            className="empty-tracks tw:my-3 tw:min-h-[110px] tw:border-dashed tw:bg-transparent"
+            className="empty-tracks tw:my-3 tw:min-h-[110px] tw:border-0 tw:bg-transparent"
             role={showPlaylistError ? 'status' : undefined}
             title={emptyTracksLabel}
           />
         ))}
+        {view === 'search' && rows.length > 0 && state?.searchMore && state?.operation?.kind === 'search' && state.operation.status === 'pending' && (
+          <div className="search-loading-more" role="status">正在加载更多结果…</div>
+        )}
       </div>
     </div>
   );

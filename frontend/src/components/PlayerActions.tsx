@@ -63,7 +63,7 @@ useEffect(()=>setFavoriteOpen(false),[currentId]);
         {(!vm.ready || !vm.playlistGroups.length) && <span>{vm.ready ? '暂无可添加的歌单' : '正在获取歌单…'}</span>}
       </PopoverContent>
     </Popover>}
-    {children}
+    <span className="transport-group">{children}</span>
     <Popover open={orderOpen} onOpenChange={setOrderOpen}>
       <PopoverTrigger asChild><PlayerControl variant="unstyled" aria-label={`播放顺序：${order.name}`} title={order.name}>
         <svg viewBox="-4 -4 32 32" aria-hidden="true"><path d={order.path}/></svg>

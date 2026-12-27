@@ -85,6 +85,7 @@ export default function PlaylistHeroHeader({
     <>
       <section
         className="playlist-hero"
+        data-has-cover={cover ? 'true' : 'false'}
         aria-label={title || undefined}
         style={accent ? ({ '--hero-accent': accent } as CSSProperties) : undefined}
       >
@@ -104,7 +105,7 @@ export default function PlaylistHeroHeader({
               </svg>
             </div>
           ) : (
-            <CoverImage url={cover} size={300} animateLoading />
+            <CoverImage url={cover} size={300} fallbackImage={image || ''} animateLoading />
           )}
         </div>
         <div className="playlist-hero-body">
@@ -113,7 +114,7 @@ export default function PlaylistHeroHeader({
           {metaParts.length > 0 && (
             <p className="playlist-hero-meta">{metaParts.join(' · ')}</p>
           )}
-          {(showPlayPlaylist || showRescanLocal) && (
+          {(showPlayPlaylist || showRescanLocal || onSearchChange) && (
             <div className="playlist-hero-actions header-actions">
               {showPlayPlaylist && (
                 <Button
@@ -141,73 +142,68 @@ export default function PlaylistHeroHeader({
                   {rescanningLabel}
                 </Button>
               )}
+              {onSearchChange && (
+                <form className="collection-search playlist-inline-search" onSubmit={handleSubmit}>
+                  <Button
+                    variant="unstyled"
+                    type="submit"
+                    disabled={searchDisabled}
+                    aria-label="搜索"
+                  >
+                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle
+                        cx="10.8"
+                        cy="10.8"
+                        r="6.6"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      />
+                      <path
+                        d="m16 16 5 5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </Button>
+                  <input
+                    value={searchValue}
+                    onChange={event => onSearchChange(event.currentTarget.value)}
+                    maxLength={120}
+                    placeholder="筛选此列表中的歌曲、歌手或专辑…"
+                    aria-label="搜索歌曲、歌手或专辑"
+                  />
+                  {searchValue && (
+                    <Button
+                      variant="unstyled"
+                      type="button"
+                      className="search-clear"
+                      aria-label="清除搜索内容"
+                      title="清除搜索内容"
+                      onClick={event => {
+                        onSearchClear?.();
+                        event.currentTarget.form?.querySelector('input')?.focus();
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          d="m6 6 12 12M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </Button>
+                  )}
+                </form>
+              )}
             </div>
           )}
         </div>
       </section>
-      {onSearchChange && (
-        <div className="playlist-toolbar">
-          <form className="collection-search" onSubmit={handleSubmit}>
-            <Button
-              variant="unstyled"
-              type="submit"
-              disabled={searchDisabled}
-              aria-label="搜索"
-            >
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <circle
-                  cx="10.8"
-                  cy="10.8"
-                  r="6.6"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                />
-                <path
-                  d="m16 16 5 5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </Button>
-            <input
-              value={searchValue}
-              onChange={event => onSearchChange(event.currentTarget.value)}
-              maxLength={120}
-              placeholder="搜索此列表中的歌曲、歌手或专辑…"
-              aria-label="搜索歌曲、歌手或专辑"
-            />
-            {searchValue && (
-              <Button
-                variant="unstyled"
-                type="button"
-                className="search-clear"
-                aria-label="清除搜索内容"
-                title="清除搜索内容"
-                onClick={event => {
-                  onSearchClear?.();
-                  event.currentTarget.form?.querySelector('input')?.focus();
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="m6 6 12 12M18 6 6 18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </Button>
-            )}
-          </form>
-          {typeof trackCount === 'number' && Number.isFinite(trackCount) && trackCount >= 0 && (
-            <span className="playlist-toolbar-count">共 {trackCount} 首</span>
-          )}
-        </div>
-      )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react';
 import { Button } from '../ui/button';
+import { Select } from '../ui/select';
 import type { PageHeaderSpec } from '../../viewmodels/shellNavigation';
 import { PageToolbar } from '../../views/PageSession';
 
@@ -155,18 +156,16 @@ export default function PageHeader({
         {spec.searchMode !== 'none' && (
           <form className="collection-search" onSubmit={handleSubmit}>
             {isDiscoverySearch && musicSources.length > 0 && (
-              <select
+              <Select
                 aria-label="搜索音源"
+                className="collection-search-source tw:h-[26px] tw:min-w-[88px] tw:max-w-[128px] tw:rounded-none tw:border-0 tw:border-r tw:border-[var(--border-subtle)] tw:bg-transparent tw:pr-2 tw:pl-0.5 tw:text-[12.5px]"
                 value={searchSource}
-                onChange={event => onSearchSourceChange(event.currentTarget.value)}
-              >
-                <option value="">内置音源</option>
-                {musicSources.map(source => (
-                  <option key={source.id} value={source.id}>
-                    {source.name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: '内置音源' },
+                  ...musicSources.map(source => ({ value: source.id, label: source.name })),
+                ]}
+                onValueChange={onSearchSourceChange}
+              />
             )}
             <Button
               variant="unstyled"

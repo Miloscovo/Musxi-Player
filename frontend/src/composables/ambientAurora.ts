@@ -30,7 +30,7 @@ function normalizeRgb(r: number, g: number, b: number): [number, number, number]
   const sb = luminance + (b - luminance) * boost;
   const satLum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
   const minLum = 78;
-  const maxLum = 200;
+  const maxLum = 152;
   let scale = 1;
   if (satLum > 0 && satLum < minLum) {
     scale = minLum / satLum;

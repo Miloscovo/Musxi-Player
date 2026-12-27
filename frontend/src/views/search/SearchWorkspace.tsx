@@ -40,14 +40,14 @@ export default function SearchWorkspace({
         className="discovery-platform-tabs tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-0"
       >
         <TabsList
-          className="library-sections discovery-platforms tw:grid tw:h-auto tw:w-full tw:rounded-none tw:border-0 tw:bg-transparent tw:p-0"
+          className="library-sections discovery-platforms tw:h-auto tw:w-fit tw:max-w-full tw:border-0 tw:shadow-none"
           aria-label="推荐平台"
         >
           {discoveryPlatforms.map(platform => (
             <TabsTrigger
               key={platform}
               value={platform}
-              className="library-section tw:justify-center tw:rounded-[14px] tw:border tw:border-solid tw:border-[var(--line)] tw:bg-[var(--surface)] tw:px-5 tw:py-0 tw:text-[17px] tw:font-medium tw:text-[var(--ink)] tw:shadow-none tw:hover:bg-[var(--hover-surface)] tw:data-[state=active]:border-[var(--accent)] tw:data-[state=active]:bg-[var(--accent-soft)] tw:data-[state=active]:font-semibold tw:data-[state=active]:text-[var(--accent-text)] tw:data-[state=active]:shadow-none"
+              className="library-section tw:justify-center tw:shadow-none"
             >
               {platformNames[platform]}
             </TabsTrigger>

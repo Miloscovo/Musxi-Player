@@ -37,7 +37,7 @@ export default function LibraryPlaylistGrid({ state, visiblePlaylists, created, 
         return <Button variant="unstyled" key={list.id} className="playlist" disabled={busy || !canOpen}
           title={canOpen ? undefined : '账号验证或歌单同步完成后可打开'} onClick={() => open(list.id)}>
           <CoverImage url={list.cover} animateLoading/>
-          <div className="playlist-info"><strong>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
+          <div className="playlist-info"><strong title={list.name}>{list.name}</strong><span>{list.count} 首{list.platform && ` · ${musicPlatformName(list.platform, list.platformLabel)}`}</span></div>
         </Button>;
       })}
     </div>
