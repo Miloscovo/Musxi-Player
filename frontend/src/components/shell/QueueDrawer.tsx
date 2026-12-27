@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../../composables/useLibrary';
 import LiquidGlassSurface from '../LiquidGlassSurface';
@@ -6,6 +6,7 @@ import QueueListContent from '../queue/QueueListContent';
 
 export interface QueueDrawerProps {
   open: boolean;
+  overlay?: boolean;
   onClose: () => void;
   library: ReturnType<typeof useLibrary>;
   liquidGlass?: boolean;
@@ -26,23 +27,42 @@ function DrawerSurface(props: ComponentProps<typeof motion.aside>) {
 
 export default function QueueDrawer({
   open,
+  overlay,
   onClose,
   library,
   liquidGlass,
 }: QueueDrawerProps) {
   const drawerRef = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (open) {
+      restoreFocus.current = false;
+      if (overlay && drawer && !drawer.contains(document.activeElement) && !document.querySelector(OTHER_OVERLAY_SELECTOR)) {
+        drawer.querySelector<HTMLButtonElement>('.queue-close')?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    for (const selector of ['.player .queue-control', '.lyrics-player-expand', '.lyrics-close']) {
+      const target = document.querySelector<HTMLButtonElement>(selector);
+      if (!target || target.disabled || target.closest('[inert]')) continue;
+      const visible = typeof target.checkVisibility === 'function'
+        ? target.checkVisibility({ visibilityProperty: true })
+        : target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
+      if (visible) {
+        target.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }, [open, overlay]);
 
   const restoreFocusAndClose = useCallback(() => {
-    const hadFocus = !!drawerRef.current?.contains(document.activeElement);
+    restoreFocus.current = !!overlay || !!drawerRef.current?.contains(document.activeElement);
     onClose();
-    if (hadFocus) {
-      requestAnimationFrame(() => {
-        document
-          .querySelector<HTMLButtonElement>('.player [aria-label="播放列表"]')
-          ?.focus({ preventScroll: true });
-      });
-    }
-  }, [onClose]);
+  }, [onClose, overlay]);
 
   useEffect(() => {
     if (!open) return;

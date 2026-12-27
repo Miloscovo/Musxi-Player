@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button } from '../../components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import type { useLibrary } from '../../composables/useLibrary';
 import { platformNames, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../../native/library';
 import DiscoveryView, { discoveryPlatforms } from '../DiscoveryView';
@@ -33,32 +33,44 @@ export default function SearchWorkspace({
   trackListProps,
 }: SearchWorkspaceProps) {
   if (discoveryHome) {
-    return <>
-      <nav className="library-sections discovery-platforms" aria-label="推荐平台">
-        {discoveryPlatforms.map(platform => (
-          <Button
-            key={platform}
-            variant="unstyled"
-            className="library-section"
-            aria-pressed={platform === discoveryPlatform}
-            onClick={() => onSelectDiscoveryPlatform(platform)}
-          >
-            {platformNames[platform]}
-          </Button>
-        ))}
-      </nav>
-      {renderPageBody(
-        <DiscoveryView
-          platform={discoveryPlatform}
-          library={library}
-          open={onOpenDiscovery}
-          signIn={onSignIn}
-          menuId={menuId}
-          menu={onMenu}
-          closeMenu={onCloseMenu}
-        />
-      )}
-    </>;
+    return (
+      <Tabs
+        value={discoveryPlatform}
+        onValueChange={next => onSelectDiscoveryPlatform(next as MusicPlatform)}
+        className="discovery-platform-tabs tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-0"
+      >
+        <TabsList
+          className="library-sections discovery-platforms tw:grid tw:h-auto tw:w-full tw:rounded-none tw:border-0 tw:bg-transparent tw:p-0"
+          aria-label="推荐平台"
+        >
+          {discoveryPlatforms.map(platform => (
+            <TabsTrigger
+              key={platform}
+              value={platform}
+              className="library-section tw:justify-center tw:rounded-[14px] tw:border tw:border-solid tw:border-[var(--line)] tw:bg-[var(--surface)] tw:px-5 tw:py-0 tw:text-[17px] tw:font-medium tw:text-[var(--ink)] tw:shadow-none tw:hover:bg-[var(--hover-surface)] tw:data-[state=active]:border-[var(--accent)] tw:data-[state=active]:bg-[var(--accent-soft)] tw:data-[state=active]:font-semibold tw:data-[state=active]:text-[var(--accent-text)] tw:data-[state=active]:shadow-none"
+            >
+              {platformNames[platform]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent
+          value={discoveryPlatform}
+          className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col"
+        >
+          {renderPageBody(
+            <DiscoveryView
+              platform={discoveryPlatform}
+              library={library}
+              open={onOpenDiscovery}
+              signIn={onSignIn}
+              menuId={menuId}
+              menu={onMenu}
+              closeMenu={onCloseMenu}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
+    );
   }
 
   return (

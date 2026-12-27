@@ -1,6 +1,8 @@
 import type { RefObject } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { Button } from '../../components/ui/button';
+import { EmptyState } from '../../components/ui/empty-state';
+import { Skeleton } from '../../components/ui/skeleton';
 import type { useLibrary } from '../../composables/useLibrary';
 import type { LibraryState, Track } from '../../native/library';
 import type { PlayerState } from '../../native/types';
@@ -109,12 +111,18 @@ export default function TrackListContainer({
           <div className="track-loading" role="status" aria-label="正在加载歌曲列表">
             {Array.from({ length: trackSkeletonCount }, (_, index) => (
               <div key={index} className="song track-row track-skeleton" aria-hidden="true">
-                <i className="track-index"/><i className="cover"/><i className="track-name"/><i className="track-artist"/>
-                <i className="track-album"/><i className="track-duration"/><span className="song-actions"/>
+                <Skeleton className="track-index"/><Skeleton className="cover"/><Skeleton className="track-name"/><Skeleton className="track-artist"/>
+                <Skeleton className="track-album"/><Skeleton className="track-duration"/><span className="song-actions"/>
               </div>
             ))}
           </div>
-        ) : <p className="empty-tracks" role={showPlaylistError ? 'status' : undefined}>{emptyTracksLabel}</p>)}
+        ) : (
+          <EmptyState
+            className="empty-tracks tw:my-3 tw:min-h-[110px] tw:border-dashed tw:bg-transparent"
+            role={showPlaylistError ? 'status' : undefined}
+            title={emptyTracksLabel}
+          />
+        ))}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { Skeleton } from './ui/skeleton';
 
 type Props = {
   count?: number;
@@ -21,7 +22,11 @@ export default function CardGridSkeleton({ count, label, layout }: Props) {
   const cardClass = layout === 'discovery-songs' ? 'discovery-song' : 'playlist';
   return <div ref={grid} className={['playlist-grid', layout].filter(Boolean).join(' ')} role="status" aria-label={label}>
     {Array.from({ length: count ?? 6 * columns }, (_, index) => <div key={index} className={cardClass + ' playlist-skeleton'} aria-hidden="true">
-      <i className="cover"/><div className="playlist-info"><i/><i/></div>
+      <Skeleton className="cover"/>
+      <div className="playlist-info">
+        <Skeleton className="skeleton-line"/>
+        <Skeleton className="skeleton-line short"/>
+      </div>
     </div>)}
   </div>;
 }

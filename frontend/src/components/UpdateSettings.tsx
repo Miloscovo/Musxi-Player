@@ -8,6 +8,7 @@ import { formatUserError } from '../lib/formatUserError';
 import { Button } from './ui/button';
 import { Progress } from './ui/progress';
 import { Select, type SelectOption } from './ui/select';
+import { SettingsCard } from './ui/settings-card';
 import { StatusBanner } from './ui/status-banner';
 import { Switch } from './ui/switch';
 
@@ -93,48 +94,54 @@ export default function UpdateSettings({ updates }: { updates: AppUpdates }) {
   const progressDismissed = download?.status === 'ready' && !download.superseded && deferredPackage === packageKey;
 
   return <section className="settings-content update-settings" aria-label="关于与更新" aria-busy={checking || !!busy}>
-    <div className="update-current">
-      <h3>Musxi Player {state.current.version}</h3>
-      <p>{state.current.releaseBuild ? '正式构建' : '开发构建'} · Windows {state.current.architecture} · 源码 {shortCommit(state.current.commit)}</p>
-    </div>
-    <div className="update-status" data-tone={summary.tone} role="status" aria-live="polite">
-      <div><strong>{summary.title}</strong>{summary.detail && <p>{summary.detail}</p>}</div>
-      <Button variant="secondary" disabled={checking || throttled || !!busy} onClick={() => void updates.check()}
-        title={throttled ? `可在 ${formatTime(state.retryAt)} 后再次检查` : undefined}>
-        {checking ? '检查中…' : state.checkStatus === 'failed' ? '重试' : '检查更新'}</Button>
-    </div>
-    {isDownloading && !progressDismissed && <DownloadProgress updates={updates} onDismiss={() => setDeferredPackage(packageKey)} />}
-    {progressDismissed && <div className="update-download-deferred" role="status">
-      <p>安装包已保留，可在本次运行中稍后安装。</p>
-      <Button variant="secondary" onClick={() => setDeferredPackage('')}>查看安装</Button>
-    </div>}
-    {latest && <div className="update-release">
-      <div className="update-release-head">
-        <div><h3>{latest.version}{latest.prerelease && <span className="update-badge">预发布</span>}</h3>
-          <p>{[formatDate(latest.publishedAt) && `发布于 ${formatDate(latest.publishedAt)}`, latest.assetName && `${latest.assetName} · ${formatBytes(latest.bytes)}`].filter(Boolean).join(' · ')}</p></div>
+    <SettingsCard title="版本信息">
+      <div className="update-current">
+        <h3>Musxi Player {state.current.version}</h3>
+        <p>{state.current.releaseBuild ? '正式构建' : '开发构建'} · Windows {state.current.architecture} · 源码 {shortCommit(state.current.commit)}</p>
       </div>
-      <div className="update-actions">
-        {hasInAppDownload && !isDownloading && <Button className="update-primary" disabled={!!busy}
-          onClick={() => void updates.startDownload(latest.releaseId, latest.assetId)}>下载安装包</Button>}
-        {(!hasInAppDownload || download?.status === 'failed') && latest.downloadAvailable && <Button className={!hasInAppDownload ? 'update-primary' : undefined} variant={!hasInAppDownload ? 'default' : 'secondary'} disabled={!!busy}
-          onClick={() => void updates.openDownload(latest.releaseId, latest.assetId)}>在浏览器下载</Button>}
-        <Button variant="secondary" disabled={!!busy} onClick={() => void updates.openNotes(latest.releaseId)}>在浏览器查看发布说明</Button>
-        <Button variant="secondary" aria-expanded={notesOpen} onClick={() => setNotesOpen(open => !open)}>{notesOpen ? '收起说明' : '展开说明'}</Button>
+      <div className="update-status" data-tone={summary.tone} role="status" aria-live="polite">
+        <div><strong>{summary.title}</strong>{summary.detail && <p>{summary.detail}</p>}</div>
+        <Button variant="secondary" disabled={checking || throttled || !!busy} onClick={() => void updates.check()}
+          title={throttled ? `可在 ${formatTime(state.retryAt)} 后再次检查` : undefined}>
+          {checking ? '检查中…' : state.checkStatus === 'failed' ? '重试' : '检查更新'}</Button>
       </div>
-      {!hasInAppDownload && latest.downloadAvailable && <p className="update-hint">安装包会在浏览器中下载，请退出播放器后再运行安装程序。</p>}
-      {notesOpen && <ReleaseNotes notes={latest.notes} />}
-      {updates.canIgnore && latest.downloadAvailable && <p className="update-ignore">{ignored ? <>已设置不再提醒此版本。
-        <Button variant="unstyled" className="update-link" disabled={!!busy} onClick={() => void updates.ignore('')}>恢复提醒</Button></> :
-        <Button variant="unstyled" className="update-link" disabled={!!busy} onClick={() => void updates.ignore(latest.releaseId)}>不再提醒此版本</Button>}</p>}
-    </div>}
-    <div className="appearance-setting-row update-auto">
-      <div><h3 id="update-auto-label">启动时自动检查更新</h3>
-        <p id="update-auto-description">{state.current.releaseBuild ? '每天最多检查一次 GitHub 官方发布，包含预发布版本' : '开发构建不会自动检查'}</p></div>
-      <Switch className="appearance-switch" checked={state.current.releaseBuild && state.preferences.autoCheck}
-        aria-labelledby="update-auto-label" aria-describedby="update-auto-description" disabled={!state.current.releaseBuild || !!busy}
-        onCheckedChange={next => void updates.setAutoCheck(next)} />
-    </div>
-    <p className="update-source">更新来源：GitHub {state.source}{state.includesPrereleases ? '（含预发布）' : ''}</p>
+      {isDownloading && !progressDismissed && <DownloadProgress updates={updates} onDismiss={() => setDeferredPackage(packageKey)} />}
+      {progressDismissed && <div className="update-download-deferred" role="status">
+        <p>安装包已保留，可在本次运行中稍后安装。</p>
+        <Button variant="secondary" onClick={() => setDeferredPackage('')}>查看安装</Button>
+      </div>}
+    </SettingsCard>
+    {latest && <SettingsCard title="可用更新">
+      <div className="update-release">
+        <div className="update-release-head">
+          <div><h3>{latest.version}{latest.prerelease && <span className="update-badge">预发布</span>}</h3>
+            <p>{[formatDate(latest.publishedAt) && `发布于 ${formatDate(latest.publishedAt)}`, latest.assetName && `${latest.assetName} · ${formatBytes(latest.bytes)}`].filter(Boolean).join(' · ')}</p></div>
+        </div>
+        <div className="update-actions">
+          {hasInAppDownload && !isDownloading && <Button className="update-primary" disabled={!!busy}
+            onClick={() => void updates.startDownload(latest.releaseId, latest.assetId)}>下载安装包</Button>}
+          {(!hasInAppDownload || download?.status === 'failed') && latest.downloadAvailable && <Button className={!hasInAppDownload ? 'update-primary' : undefined} variant={!hasInAppDownload ? 'default' : 'secondary'} disabled={!!busy}
+            onClick={() => void updates.openDownload(latest.releaseId, latest.assetId)}>在浏览器下载</Button>}
+          <Button variant="secondary" disabled={!!busy} onClick={() => void updates.openNotes(latest.releaseId)}>在浏览器查看发布说明</Button>
+          <Button variant="secondary" aria-expanded={notesOpen} onClick={() => setNotesOpen(open => !open)}>{notesOpen ? '收起说明' : '展开说明'}</Button>
+        </div>
+        {!hasInAppDownload && latest.downloadAvailable && <p className="update-hint">安装包会在浏览器中下载，请退出播放器后再运行安装程序。</p>}
+        {notesOpen && <ReleaseNotes notes={latest.notes} />}
+        {updates.canIgnore && latest.downloadAvailable && <p className="update-ignore">{ignored ? <>已设置不再提醒此版本。
+          <Button variant="unstyled" className="update-link" disabled={!!busy} onClick={() => void updates.ignore('')}>恢复提醒</Button></> :
+          <Button variant="unstyled" className="update-link" disabled={!!busy} onClick={() => void updates.ignore(latest.releaseId)}>不再提醒此版本</Button>}</p>}
+      </div>
+    </SettingsCard>}
+    <SettingsCard title="更新偏好">
+      <div className="appearance-setting-row update-auto">
+        <div><h3 id="update-auto-label">启动时自动检查更新</h3>
+          <p id="update-auto-description">{state.current.releaseBuild ? '每天最多检查一次 GitHub 官方发布，包含预发布版本' : '开发构建不会自动检查'}</p></div>
+        <Switch className="appearance-switch" checked={state.current.releaseBuild && state.preferences.autoCheck}
+          aria-labelledby="update-auto-label" aria-describedby="update-auto-description" disabled={!state.current.releaseBuild || !!busy}
+          onCheckedChange={next => void updates.setAutoCheck(next)} />
+      </div>
+      <p className="update-source">更新来源：GitHub {state.source}{state.includesPrereleases ? '（含预发布）' : ''}</p>
+    </SettingsCard>
     {demo}
   </section>;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
+import { Input } from '../components/ui/input';
 import type { ExtensionPackage, ExtensionPage } from '../native/extensions';
 import type { PlayerState } from '../native/types';
 import { usePlayerPosition, type PlayerMetaSnapshot } from '../stores/playerStore';
@@ -41,7 +42,7 @@ export default function ExtensionPageDialog({ item, page, query: initial, playba
       <DialogTitle>{item.name}</DialogTitle>
       <DialogDescription>{item.id} · {item.version} · {item.source === 'verified' ? '已验证发布者' : '未验证来源'}</DialogDescription>
       {playback !== undefined && <PlaybackStatus playback={playback}/>}
-      {page.filter && <input type="search" aria-label="筛选此页" placeholder="筛选此页" maxLength={80}
+      {page.filter && <Input type="search" aria-label="筛选此页" placeholder="筛选此页" maxLength={80}
         value={query} onChange={event => setQuery(event.currentTarget.value)}/>}
       {rows.length ? <ul>{rows.map((row, index) =>
         <li key={index}><strong>{row.title}</strong><span>{row.detail}</span></li>)}</ul>

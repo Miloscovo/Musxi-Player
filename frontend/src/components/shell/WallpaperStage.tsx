@@ -1,10 +1,15 @@
+import type { CSSProperties } from 'react';
 import { Button } from '../ui/button';
 import DynamicWallpaperLayer, { WallpaperRendererCheck } from '../DynamicWallpaperLayer';
+import type { AuroraPalette } from '../../composables/ambientAurora';
 import type { WallpaperController } from '../../composables/useWallpaper';
 import type { DynamicWallpaperController } from '../../composables/useDynamicWallpaper';
 
 export interface WallpaperStageProps {
   showWallpaper: boolean;
+  showAmbientAurora?: boolean;
+  ambientPlaying?: boolean;
+  ambientPalette?: AuroraPalette | null;
   wallpaper: WallpaperController;
   dynamicWallpaper: DynamicWallpaperController;
   compact: boolean;
@@ -12,11 +17,28 @@ export interface WallpaperStageProps {
 
 export default function WallpaperStage({
   showWallpaper,
+  showAmbientAurora = false,
+  ambientPlaying = false,
+  ambientPalette = null,
   wallpaper,
   dynamicWallpaper,
   compact,
 }: WallpaperStageProps) {
+  const ambientStyle = ambientPalette
+    ? ({
+      '--ambient-primary': ambientPalette.primary,
+      '--ambient-secondary': ambientPalette.secondary,
+      '--ambient-tertiary': ambientPalette.tertiary,
+    } as CSSProperties)
+    : undefined;
   return <>
+    {showAmbientAurora && (
+      <div className="app-ambient-layer" data-playing={ambientPlaying} aria-hidden="true" style={ambientStyle}>
+        <span className="app-ambient-blob blob-1" />
+        <span className="app-ambient-blob blob-2" />
+        <span className="app-ambient-blob blob-3" />
+      </div>
+    )}
     {showWallpaper && <div className="app-wallpaper-layer" aria-hidden="true"><img src={wallpaper.image!.url} alt="" onError={wallpaper.imageFailed}/></div>}
     {dynamicWallpaper.settings.rendererCheck && <WallpaperRendererCheck key={dynamicWallpaper.settings.rendererCheck}
       url={dynamicWallpaper.settings.rendererCheck} onCheck={dynamicWallpaper.rendererChecked}/>}

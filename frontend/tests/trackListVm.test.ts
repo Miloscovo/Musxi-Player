@@ -11,6 +11,7 @@ import {
   createDebouncedScheduler,
   remapTrackScrollTop,
   resolveTrackListWidth,
+  createDebouncedValueControl,
 } from '../src/viewmodels/trackListVm.ts';
 
 test('drawer resize preserves the visible song and partial row across both height changes', () => {
@@ -107,4 +108,22 @@ test('hybrid track row layout switches to compact height when drawer squeezes co
   assert.equal(trackRowHeightForLayout(720, 1280, 'viewport'), 61);
   assert.equal(trackRowHeightForLayout(720, 1280, 'container'), 70);
   assert.equal(trackRowHeightForLayout(820, 1000, 'container'), 61);
+});
+
+test('flushPlaylistFilter commits only the latest query and cannot revive a cleared or cancelled filter', () => {
+  const applied: string[] = [];
+  const { schedule, flush: flushPlaylistFilter, cancel } = createDebouncedValueControl<string>(150, query => applied.push(query));
+  schedule('a');
+  schedule('ab');
+  assert.equal(applied.length, 0);
+  flushPlaylistFilter();
+  flushPlaylistFilter();
+  assert.deepEqual(applied, ['ab']);
+  schedule('abc');
+  schedule('');
+  assert.deepEqual(applied, ['ab', '']);
+  schedule('next');
+  cancel();
+  flushPlaylistFilter();
+  assert.deepEqual(applied, ['ab', '']);
 });

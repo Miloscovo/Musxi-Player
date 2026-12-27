@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import { Progress } from '../components/ui/progress';
 import { Switch } from '../components/ui/switch';
 import { isDemoMode } from '../demo/context';
@@ -76,7 +77,7 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
       <div className="wallpaper-current" role="status"><span>当前壁纸：{wp.current?.project.title || wp.items.find(item => item.selected)?.title || '尚未应用'}</span>
         <span>{wp.busy ? '正在读取资源…' : wp.suspended ? '已释放，恢复窗口后加载' : wp.current ? wp.current.ready ? wp.visible ? '运行中' : '已暂停' : '正在加载…' : wp.error ? '播放失败' : '等待选择'}</span></div>
       {wp.current?.warning && <p className="wallpaper-hint">当前壁纸部分特效可能不受支持。</p>}
-      <div className="wallpaper-library-toolbar"><input type="search" aria-label="搜索壁纸" placeholder="搜索壁纸…" value={query} onChange={event => setQuery(event.target.value)}/>
+      <div className="wallpaper-library-toolbar"><Input type="search" aria-label="搜索壁纸" placeholder="搜索壁纸…" value={query} onChange={event => setQuery(event.target.value)}/>
         <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.refresh()}>刷新</Button>
         <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.addDirectory()}>添加目录</Button></div>
       <details className="wallpaper-directories"><summary><span className="wallpaper-result-count" role="status">{wp.busy ? '正在读取资源…' : `共 ${wp.items.length} 张壁纸${items.length !== wp.items.length ? `，显示 ${items.length} 张` : ''}`}</span>

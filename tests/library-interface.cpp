@@ -501,6 +501,14 @@ int main(int argc,char** argv) try {
     require(Json::parse(invoke("library.getState").json)["now"]["platform"]=="qq","playback badge not actual platform");
     require(Json::parse(invoke("library.getState").json)["now"]["platforms"]==Json::array({"kugou","qq"}),"source menu did not use matched platforms");
     pollAudio();require(platformRollback.path.empty() && libraryOperationStatus=="completed","successful switch did not release rollback state");
+    {
+        const auto switchedState=Json::parse(invoke("library.getState",{{"pagedQueue",true}}).json);
+        const auto queuePage=Json::parse(invoke("library.getQueuePage",{{"version",musxi::queueVersion()},{"page",1}}).json);
+        const auto& row=switchedState.at("queue").at(0);
+        require(switchedState.at("queueCurrentId")=="qq:song" && switchedState.at("now").at("platform")=="qq" &&
+            row.at("id")=="qq:song" && row.at("platform")=="qq" && queuePage.at("queue")==switchedState.at("queue"),
+            "committed source switch disagrees with public queue or now playing");
+    }
     seed();complete("audio",audioReply);switched->failNext=true;pollAudio();
     require(audioTrackId=="original" && currentQuality=="320" && switched->state.positionMs==42000 && !switched->state.requestedPlaying,"decoder failure did not restore original source");
     require(cloudQueue[0]["id"]=="original" && libraryOperationStatus=="failed","rollback lost queue or error status");
