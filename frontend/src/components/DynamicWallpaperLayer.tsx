@@ -25,9 +25,10 @@ function WallpaperFrame({ value, running, playback, onStatus }: { value: Running
   return <iframe ref={frame} src={value.url} title="动态壁纸" tabIndex={-1} sandbox="allow-scripts allow-same-origin" allow="autoplay"
     style={{ opacity: value.ready ? 1 : 0 }} />;
 }
-export default function DynamicWallpaperLayer({ wallpaper, compact }: { wallpaper: DynamicWallpaperController; compact: boolean }) {
-  const running = wallpaper.visible && !compact;
-  return <div className="dynamic-wallpaper-layer" aria-hidden="true" hidden={compact}>
+export default function DynamicWallpaperLayer({ wallpaper, compact, paused = false }: { wallpaper: DynamicWallpaperController; compact: boolean; paused?: boolean }) {
+  const hidden = compact || paused;
+  const running = wallpaper.visible && !hidden;
+  return <div className="dynamic-wallpaper-layer" aria-hidden="true" hidden={hidden}>
     {[wallpaper.current, wallpaper.preview].filter((value): value is RunningWallpaper => !!value).map(value =>
       <WallpaperFrame key={value.url} value={value} playback={wallpaper.settings} running={running && (value === wallpaper.preview || !wallpaper.preview)} onStatus={wallpaper.status} />)}
   </div>;

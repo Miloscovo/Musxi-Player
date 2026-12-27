@@ -75,4 +75,7 @@ html:has(.fullscreen-app-overlay),html:has(.fullscreen-app-overlay) body,html:ha
 .fullscreen-app-overlay .dl-play { background:var(--accent-fill); color:var(--tw-primary-contrast,#fff) }
 .fullscreen-app-overlay .dl-play:hover { background:color-mix(in srgb,var(--accent-fill) 88%,#fff) }
 .fullscreen-app-overlay:has(.dl-capsule) { padding-bottom:66px }
+:root[data-low-power="true"] .overlay-lyrics-list[data-synced=true] li,
+:root[data-low-power="true"] .overlay-lyrics-viewport[data-style=perspective] .overlay-lyrics-list[data-synced=true] li { transition:none }
+:root[data-low-power="true"] .fullscreen-app-overlay .dl-capsule { backdrop-filter:none; -webkit-backdrop-filter:none }
 }

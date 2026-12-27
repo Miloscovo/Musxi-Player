@@ -8,6 +8,7 @@ import { platformNames, type BuiltinMusicPlatform as MusicPlatform } from '../na
 import type { MatchState } from '../native/lyricsMatch';
 import { activeLyricLine } from '../composables/lyrics';
 import { useLyricsTranslation } from '../composables/lyricsTranslation';
+import { useLowPowerMode } from '../composables/useLowPowerMode';
 import { translationHint } from '../composables/translationStatus';
 
 const durationText=(ms: number)=>`${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}`;
@@ -21,6 +22,7 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
   const list=useRef<HTMLOListElement>(null);const scrollAt=useRef(0);const [selected,setSelected]=useState('');
   const preview=state?.preview;const lines=preview?.lines || [];const active=preview?.kind==='synced'?activeLyricLine(lines,positionMs):-1;
   const [showTranslation,setShowTranslation]=useLyricsTranslation();
+  const [lowPowerMode]=useLowPowerMode();
   const translated=preview?.kind==='synced' && lines.some(line=>line.translation);const dual=translated && showTranslation;
   const hint=translationHint(preview || null);
   async function perform(action:string,params:Record<string,unknown>={}) {
@@ -45,8 +47,9 @@ export default function LyricsMatchDialog({id,positionMs,canSeek,onSeek,onClose,
   },[id]);
   useLayoutEffect(()=>{
     const row=list.current?.children[Math.max(0,active)] as HTMLElement | undefined;
-    if(list.current && row && Date.now()-scrollAt.current>3000)list.current.scrollTo({top:row.offsetTop-list.current.clientHeight/2+row.clientHeight/2,behavior:'smooth'});
-  },[active,lines,dual]);
+    const instant=lowPowerMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(list.current && row && Date.now()-scrollAt.current>3000)list.current.scrollTo({top:row.offsetTop-list.current.clientHeight/2+row.clientHeight/2,behavior:instant?'auto':'smooth'});
+  },[active,lines,dual,lowPowerMode]);
   const offsetMs=Math.round(Number(offset)*1000);const validOffset=offset.trim()!=='' && Number.isFinite(offsetMs) && Math.abs(offsetMs)<=600000;
   function search(nextPage:number){if(busy || !keywords.trim() || !state)return;setPage(nextPage);setSelected('');void perform('search',{platform,keywords:keywords.trim(),page:nextPage});}
   function adjust(ms:number){void perform('adjust',{offsetMs:ms});}

@@ -56,4 +56,9 @@
       will-change: auto;
     }
   }
+  :root[data-low-power="true"] [data-slot="progress-indicator"][data-state="indeterminate"] {
+    animation: none;
+    transform: translateX(92.85%);
+    will-change: auto;
+  }
 }

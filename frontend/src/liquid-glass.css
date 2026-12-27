@@ -18,9 +18,11 @@
 .liquid-glass-surface,.liquid-glass-surface * { -webkit-app-region:inherit }
 .liquid-glass-defs { position:absolute; pointer-events:none }
 .liquid-glass-blur,.liquid-glass-warp,.liquid-glass-tint,.liquid-glass-shine { position:absolute; inset:0; border-radius:inherit; pointer-events:none }
-.liquid-glass-blur { backdrop-filter:blur(16px) saturate(1.42); opacity:var(--liquid-opacity,1) }
+.liquid-glass-blur { backdrop-filter:blur(10px) saturate(1.36); opacity:var(--liquid-opacity,1) }
 .liquid-glass-warp { display:none }
 .liquid-glass-tint { background:var(--liquid-fill) }
 .liquid-glass-shine { opacity:calc(var(--liquid-opacity,1)*var(--liquid-shine,.6)); background:var(--glass-sheen); box-shadow:inset 0 1px 0 var(--glass-specular-top),inset 1px 0 0 var(--glass-specular-side),inset 0 -1px 0 var(--glass-specular-bottom) }
 .player[data-lyrics-collapsed] .liquid-glass-surface { visibility:hidden }
+:root[data-low-power="true"] .liquid-glass-surface { display:none }
+:root[data-low-power="true"] .liquid-glass-blur { display:none; backdrop-filter:none; -webkit-backdrop-filter:none }
 }

@@ -13,6 +13,7 @@ export interface WallpaperStageProps {
   wallpaper: WallpaperController;
   dynamicWallpaper: DynamicWallpaperController;
   compact: boolean;
+  lowPowerMode?: boolean;
 }
 
 export default function WallpaperStage({
@@ -23,6 +24,7 @@ export default function WallpaperStage({
   wallpaper,
   dynamicWallpaper,
   compact,
+  lowPowerMode = false,
 }: WallpaperStageProps) {
   const ambientStyle = ambientPalette
     ? ({
@@ -42,7 +44,7 @@ export default function WallpaperStage({
     {showWallpaper && <div className="app-wallpaper-layer" aria-hidden="true"><img src={wallpaper.image!.url} alt="" onError={wallpaper.imageFailed}/></div>}
     {dynamicWallpaper.settings.rendererCheck && <WallpaperRendererCheck key={dynamicWallpaper.settings.rendererCheck}
       url={dynamicWallpaper.settings.rendererCheck} onCheck={dynamicWallpaper.rendererChecked}/>}
-    {dynamicWallpaper.settings.enabled && <DynamicWallpaperLayer wallpaper={dynamicWallpaper} compact={compact}/>}
+    {dynamicWallpaper.settings.enabled && <DynamicWallpaperLayer wallpaper={dynamicWallpaper} compact={compact} paused={lowPowerMode}/>}
   </>;
 }
 

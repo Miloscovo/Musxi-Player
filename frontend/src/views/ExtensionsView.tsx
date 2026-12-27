@@ -75,7 +75,7 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
               <Button onClick={() => setPlaybackOpen(false)}>完成</Button></div>
           </DialogContent></Dialog></div>
       <div className="wallpaper-current" role="status"><span>当前壁纸：{wp.current?.project.title || wp.items.find(item => item.selected)?.title || '尚未应用'}</span>
-        <span>{wp.busy ? '正在读取资源…' : wp.suspended ? '已释放，恢复窗口后加载' : wp.current ? wp.current.ready ? wp.visible ? '运行中' : '已暂停' : '正在加载…' : wp.error ? '播放失败' : '等待选择'}</span></div>
+        <span>{wp.busy ? '正在读取资源…' : wp.lowPowerMode ? '低功耗模式已暂停动态壁纸' : wp.suspended ? '已释放，恢复窗口后加载' : wp.current ? wp.current.ready ? wp.visible ? '运行中' : '已暂停' : '正在加载…' : wp.error ? '播放失败' : '等待选择'}</span></div>
       {wp.current?.warning && <p className="wallpaper-hint">当前壁纸部分特效可能不受支持。</p>}
       <div className="wallpaper-library-toolbar"><Input type="search" aria-label="搜索壁纸" placeholder="搜索壁纸…" value={query} onChange={event => setQuery(event.target.value)}/>
         <Button variant="secondary" disabled={wp.busy} onClick={() => void wp.refresh()}>刷新</Button>
@@ -97,8 +97,10 @@ export default function ExtensionsView({ wallpaper: wp, headerActions, catalog }
         </Button>)}
       </div>
       {!items.length && <p className="extensions-empty" role="status">{wp.busy ? '正在扫描壁纸…' : query ? '没有匹配的壁纸' : '未发现 Scene 或 Video 壁纸，请添加壁纸项目或壁纸库目录。'}</p>}
+      {wp.lowPowerMode && <p className="wallpaper-hint" role="status">关闭低功耗模式后即可预览动态壁纸。</p>}
       <div className="wallpaper-selection"><span>已选：{chosen?.title || '尚未选择'}</span>
-        <Button disabled={!chosen || wp.busy} onClick={() => chosen && void wp.startPreview(chosen)}>预览效果</Button></div>
+        <Button disabled={!chosen || wp.busy || wp.lowPowerMode || wp.suspended}
+          onClick={() => chosen && void wp.startPreview(chosen)}>预览效果</Button></div>
     </> : <div className="extension-card-grid">
       <div className="wallpaper-extension-card">
         <img className="wallpaper-extension-icon" src={wallpaperIcon} alt="Wallpaper Engine"/>

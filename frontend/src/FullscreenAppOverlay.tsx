@@ -8,6 +8,8 @@ import VinylCover from './components/VinylCover';
 import { Button } from './components/ui/button';
 import { readVisualSettings } from './composables/appearancePreview';
 import { useKeyboardNavigationMode } from './composables/useKeyboardNavigationMode';
+import { applyLowPowerToDocument } from './composables/lowPowerMode';
+import { useLowPowerMode } from './composables/useLowPowerMode';
 import { subscribeCrossWindowAppearance } from './stores/appearanceStore';
 import { fullscreenAppLyricsStyleKey, readFullscreenAppLyricsStyle, type FullscreenAppLyricsStyle } from './composables/fullscreenAppLyricsStyle';
 import { fullscreenAppTrackTransparencyKey, readFullscreenAppTrackTransparency } from './composables/fullscreenAppTrackTransparency';
@@ -53,10 +55,10 @@ function useOverlayAppearance(kind: 'lyrics' | 'track') {
   return { display, translation, style, trackTransparency, liquidGlass };
 }
 
-function OverlayLyrics({ trackId, positionMs, connected, editing, display, translation, following, onManualScroll, style, mode, active: visible }: {
+function OverlayLyrics({ trackId, positionMs, connected, editing, display, translation, following, onManualScroll, style, mode, active: visible, lowPowerMode }: {
   trackId: string; positionMs: number; connected: boolean; editing: boolean;
   display: ReturnType<typeof readLyricsDisplay>; translation: boolean; following: boolean; onManualScroll: () => void;
-  style: FullscreenAppLyricsStyle; mode: 'single' | 'multi'; active: boolean;
+  style: FullscreenAppLyricsStyle; mode: 'single' | 'multi'; active: boolean; lowPowerMode: boolean;
 }) {
   const { lyrics, failed, cover } = useDesktopTrack(trackId, visible);
   const [sample, setSample] = useState({ url: '', color: '' });
@@ -67,7 +69,7 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
   const lines = lyrics?.lines;
   const dual = synced && translation && !!lines?.some(line => line.translation);
   const active = synced && lines ? activeLyricLine(lines, positionMs) : -1;
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = lowPowerMode || matchMedia('(prefers-reduced-motion: reduce)').matches;
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0; }, [trackId]);
   useLayoutEffect(() => {
     const container = list.current; if (!container || !synced || !following || !visible || mode === 'single') return;
@@ -79,7 +81,7 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
       if (top === destination) return;
       destination = top;
       scrollAnimation.current?.stop(); scrollAnimation.current = null;
-      if (Math.abs(container.scrollTop - top) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) container.scrollTop = top;
+      if (Math.abs(container.scrollTop - top) < 1 || lowPowerMode || matchMedia('(prefers-reduced-motion: reduce)').matches) container.scrollTop = top;
       else scrollAnimation.current = animate(container.scrollTop, top, {
         ...lyricScrollTransition, onUpdate: value => { container.scrollTop = value; },
       });
@@ -87,7 +89,7 @@ function OverlayLyrics({ trackId, positionMs, connected, editing, display, trans
     center();
     const resize = new ResizeObserver(center); resize.observe(container, { box: 'border-box' });
     return () => { resize.disconnect(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
-  }, [active, lines, synced, following, display.fontSize, display.alignment, translation, visible, mode]);
+  }, [active, lines, synced, following, display.fontSize, display.alignment, translation, visible, mode, lowPowerMode]);
   // Hiding the widget suspends the player subscription. Keep the current track's
   // list mounted while reconnecting so manual browsing retains its scroll position.
   const status = !connected && !lyrics ? '正在连接播放器…' : !trackId ? '尚未播放歌曲' : failed ? '歌词暂不可用，正在重试…'
@@ -135,15 +137,15 @@ const OverlayTrackDetails = memo(function OverlayTrackDetails({ name, artist, co
   </div>;
 });
 
-function OverlayTrack({ player, connected, active }: {
-  player: PlayerState | null; connected: boolean; active: boolean;
+function OverlayTrack({ player, connected, active, lowPowerMode }: {
+  player: PlayerState | null; connected: boolean; active: boolean; lowPowerMode: boolean;
 }) {
   const id = player?.opened ? player.trackId : '';
   const now = useTrackMetadata(id, active);
   const times = playbackTimes(!!player?.opened, player?.durationMs ?? 0, player?.positionMs ?? 0);
   return <div className="overlay-track-content">
     <OverlayTrackDetails name={now?.name || ''} artist={now?.artist || ''} cover={now?.cover || ''}
-      playing={!!player?.playing} connected={connected} hasTrack={!!id} />
+      playing={!lowPowerMode && !!player?.playing} connected={connected} hasTrack={!!id} />
     <progress aria-label="歌曲播放进度" max={Math.max(1, player?.durationMs ?? 0)} value={player?.positionMs ?? 0} />
     <div className="overlay-track-times"><span>{times.elapsed}</span><span>{times.total}</span></div>
   </div>;
@@ -175,6 +177,10 @@ export default function FullscreenAppOverlay({ kind }: { kind: 'lyrics' | 'track
   const active = overlay.state.enabled && overlay.state.visible && (kind === 'lyrics' ? overlay.state.lyricsVisible : overlay.state.trackVisible);
   const player = usePlayerState(active);
   const { display: pageDisplay, translation, style, trackTransparency, liquidGlass } = useOverlayAppearance(kind);
+  const [lowPowerMode] = useLowPowerMode();
+  useLayoutEffect(() => {
+    applyLowPowerToDocument(document, lowPowerMode);
+  }, [lowPowerMode]);
   const display = { ...pageDisplay, fontSize: overlay.state.lyricsFontSize || pageDisplay.fontSize };
   const [following, setFollowing] = useState(true);
   const trackId = player.state?.opened ? player.state.trackId : '';
@@ -183,7 +189,7 @@ export default function FullscreenAppOverlay({ kind }: { kind: 'lyrics' | 'track
     <Button variant="unstyled" title={label} aria-label={label} disabled={overlay.busy} onClick={() => void action()}>{children}</Button>;
   return <main ref={card} className="fullscreen-app-overlay" data-widget={kind} data-editing={editing} aria-label={kind === 'lyrics' ? '歌词悬浮组件' : '歌曲信息组件'}
     style={kind === 'track' ? { '--fullscreen-app-track-opacity': 1 - trackTransparency / 100 } as CSSProperties : undefined}>
-    {kind === 'track' && liquidGlass && <LiquidGlassSurface refract={false}/>}
+    {kind === 'track' && liquidGlass && !lowPowerMode && <LiquidGlassSurface refract={false}/>}
     {editing && <header className="overlay-widget-header">
       <span aria-hidden="true"/>
       <div>
@@ -192,8 +198,8 @@ export default function FullscreenAppOverlay({ kind }: { kind: 'lyrics' | 'track
       </div>
     </header>}
     {kind === 'lyrics' ? <OverlayLyrics trackId={trackId} positionMs={player.state?.positionMs ?? 0} connected={player.connected}
-      mode={overlay.state.lyricsMode} editing={editing} display={display} translation={translation} style={style} active={active} following={following} onManualScroll={() => setFollowing(false)} />
-      : <OverlayTrack active={active} player={player.state} connected={player.connected} />}
+      mode={overlay.state.lyricsMode} editing={editing} display={display} translation={translation} style={style} active={active} following={following} lowPowerMode={lowPowerMode} onManualScroll={() => setFollowing(false)} />
+      : <OverlayTrack active={active} player={player.state} connected={player.connected} lowPowerMode={lowPowerMode} />}
     {kind === 'lyrics' && <FloatingLyricsControls playing={player.state?.requestedPlaying ?? player.state?.playing ?? false} pause={player.pause} resume={player.resume} />}
     {(overlay.error || player.error) && <p className="overlay-error" role="alert">{overlay.error || player.error}</p>}
   </main>;

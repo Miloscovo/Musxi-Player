@@ -263,4 +263,11 @@
       --ease-lyric-spring: linear;
     }
   }
+
+  :root[data-low-power="true"] {
+    --dur-fast: 0ms;
+    --dur-normal: 0ms;
+    --ease-spring-snappy: linear;
+    --ease-lyric-spring: linear;
+  }
 }

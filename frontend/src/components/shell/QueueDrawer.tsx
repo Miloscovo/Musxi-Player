@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../../composables/useLibrary';
+import { useLowPowerMode } from '../../composables/useLowPowerMode';
 import LiquidGlassSurface from '../LiquidGlassSurface';
 import QueueListContent from '../queue/QueueListContent';
 
@@ -77,9 +78,11 @@ export default function QueueDrawer({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open, restoreFocusAndClose]);
 
+  const [lowPowerMode] = useLowPowerMode();
   const reducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    lowPowerMode ||
+    (typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const transition = {
     duration: reducedMotion ? 0 : 0.22,
     ease: [0.22, 1, 0.36, 1] as const,
