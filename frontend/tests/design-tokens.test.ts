@@ -183,6 +183,12 @@ test('Tailwind @source, standalone CSS layers, error tokens, and glass-light hov
   assert.match(styleCss, /\.lyrics-aurora-background::after\s*\{[^}]*#080d1a 100%/);
   assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
   assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.settings-card,\.wallpaper-extension-card,\.local-extension-card,\.wallpaper-project\)\s*\{\s*background:\s*color-mix\([^}]*var\(--background-opacity,1\)(?![^}]*backdrop-filter)/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s+\.sidebar-account-pill\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s+\.sidebar-account-pill\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.update-status,\.update-download-progress,\.lyrics-preview,\.extension-page input\)\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.update-status,\.update-download-progress,\.lyrics-preview,\.extension-page input\)\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass-light\]\s*:is\(\.wallpaper-selection,\.wallpaper-preview-bar\)\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
+  assert.match(styleCss, /\.library-shell\[data-theme=glass\]\s*:is\(\.wallpaper-selection,\.wallpaper-preview-bar\)\s*\{[^}]*var\(--background-opacity,1\)[^}]*transition:\s*none/);
 });
 
 test('Wave 5 low-power CSS contracts disable blur, decorative layers, and continuous animations without breaking smoke selector order', () => {
