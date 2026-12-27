@@ -9,11 +9,13 @@ import {
 } from '../composables/lyricsLayout';
 import { useLyricsLayout } from '../composables/useLyricsLayout';
 import { useLowPowerMode } from '../composables/useLowPowerMode';
+import { useDocumentLowPower, useWordLyrics } from '../composables/useWordLyrics';
 import { playbackTimes } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 import { sampleAuroraPalette, type AuroraPalette } from '../composables/ambientAurora';
 import { sampleCoverColor } from '../composables/vinylColor';
 import LyricsMatchDialog from '../components/LyricsMatchDialog';
+import WordSyncedLine from '../components/lyrics/WordSyncedLine';
 import VinylCover from '../components/VinylCover';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
@@ -172,6 +174,8 @@ export default function LyricsView({
     [hint.transient, hint.text]);
   const [matching, setMatching] = useState(false);
   const [showTranslation, setShowTranslation] = useLyricsTranslation();
+  const [wordLyricsEnabled] = useWordLyrics();
+  const lowPower = useDocumentLowPower();
   const [display] = useLyricsDisplay();
   const [background] = useLyricsBackground();
   const [playerStyle] = usePlayerStyle();
@@ -307,6 +311,7 @@ export default function LyricsView({
     };
   }, []);
   const isVisible = pageVisible && docVisible;
+  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && isVisible;
   const wasVisibleRef = useRef(isVisible);
   const animateStage = !lowPowerMode && playing && present && isVisible && hasFocus;
   const activeAurora = !lowPowerMode && auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
@@ -575,7 +580,19 @@ export default function LyricsView({
             >
               {synced ? (
                 <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
-                  {line.text || '♪'}{dual && line.translation && <small>{line.translation}</small>}
+                  {index === active && line.words?.length ? (
+                    <WordSyncedLine
+                      text={line.text}
+                      words={line.words}
+                      active
+                      playing={playing}
+                      animate={wordAnimate}
+                      externalPositionMs={positionMs}
+                    />
+                  ) : (
+                    line.text || '♪'
+                  )}
+                  {dual && line.translation && <small>{line.translation}</small>}
                 </Button>
               ) : (
                 <span>{line.text || ' '}</span>

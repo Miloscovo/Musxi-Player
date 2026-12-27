@@ -19,6 +19,9 @@ struct CacheEntry {
     std::int64_t savedAt=0; // Original acquisition time; translation refresh must preserve it.
     std::int64_t translationCheckedAt=0;
     std::string translationReason; // Transient diagnostics, never persisted as cache truth.
+    std::string wordFormat; // "" | "krc" | "qrc" | "yrc"
+    std::string wordText;   // Raw verified word-timed document (decrypted UTF-8)
+    int timingRevision=1;   // 0 for legacy v1/v2 caches; 1 once written under cache v3
 };
 // Judges a platform translation against its original: Available only when
 // most translated rows land on an original line.

@@ -28,6 +28,7 @@ export interface PlayerTransport {
 export interface PlayerStore {
   getMeta(): PlayerMetaStoreState;
   getPositionMs(): number;
+  getInterpolatedPositionMs(): number;
   subscribeMeta(listener: () => void): () => void;
   subscribeClock(listener: () => void): () => void;
   acquire(): () => void;
@@ -97,6 +98,9 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
     state: null,
   });
   let positionMs = 0;
+  let positionAnchoredAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const MAX_INTERPOLATION_MS = 250;
+  const nowPerf = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   const metaListeners = new Set<() => void>();
   const clockListeners = new Set<() => void>();
@@ -147,6 +151,7 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
   }
 
   function setPositionMs(next: number) {
+    positionAnchoredAt = nowPerf();
     if (Object.is(positionMs, next)) return;
     positionMs = next;
     emitClock();
@@ -157,6 +162,7 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
     const stableState = metaSnapshotEqual(meta.state, nextMetaSnapshot) ? meta.state : nextMetaSnapshot;
     const clockChanged = !Object.is(positionMs, snapshot.positionMs);
     // Commit clock value before firing meta subscribers so readers never observe torn track/position pairs.
+    positionAnchoredAt = nowPerf();
     if (clockChanged) {
       positionMs = snapshot.positionMs;
     }
@@ -337,6 +343,13 @@ export function createPlayerStore(transport: PlayerTransport = native.player): P
   return {
     getMeta: () => meta,
     getPositionMs: () => positionMs,
+    getInterpolatedPositionMs: () => {
+      const state = meta.state;
+      if (!state?.playing) return positionMs;
+      const elapsed = Math.min(MAX_INTERPOLATION_MS, Math.max(0, nowPerf() - positionAnchoredAt));
+      const next = positionMs + elapsed;
+      return state.durationMs > 0 ? Math.min(state.durationMs, next) : next;
+    },
     subscribeMeta(listener) {
       metaListeners.add(listener);
       return () => { metaListeners.delete(listener); };

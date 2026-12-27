@@ -218,8 +218,24 @@ export function createDemoTransport(): CefTransport {
       const song = track(String(p.id));
       // Synthetic lines every eight seconds; same shape as the native reply. Each
       // song number shows one translation case (see demo/translation.ts).
-      const lines = Array.from({ length: Math.min(40, Math.floor(song.duration / 8000)) }, (_, i) => ({ timeMs: i * 8000,
-        text: `${song.name} · Demo lyric line ${i + 1}`, ...(i % 7 !== 3 ? { translation: `演示译文第 ${i + 1} 行` } : {}) }));
+      const lines = Array.from({ length: Math.min(40, Math.floor(song.duration / 8000)) }, (_, i) => {
+        const text = `${song.name} · Demo lyric line ${i + 1}`;
+        const start = i * 8000;
+        const segments = text.split(/(\s+)/).filter(Boolean);
+        let cursor = 0;
+        const step = Math.floor(6200 / Math.max(1, segments.length));
+        const words = segments.map((seg, idx) => {
+          const textStart = cursor;
+          cursor += seg.length;
+          return {
+            textStart,
+            textEnd: cursor,
+            startTimeMs: start + idx * step,
+            endTimeMs: start + idx * step + step,
+          };
+        });
+        return { timeMs: start, text, words, ...(i % 7 !== 3 ? { translation: `演示译文第 ${i + 1} 行` } : {}) };
+      });
       return demoTranslation({ status: 'ready', source: p.source, id: song.id, platform: song.id.startsWith('local:') ? 'local' : 'kugou',
         origin: lines.length ? 'lrc-file' : '', kind: lines.length ? 'synced' : 'none', lines }, p.retryTranslation === true);
     }

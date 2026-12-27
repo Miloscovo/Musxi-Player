@@ -51,10 +51,20 @@ export function observeLyricDragRegions(container: HTMLOListElement) {
   };
 }
 
-// Preserve row identities across polling without delaying matching or translation updates.
+function sameWords(a?: LyricsLine['words'], b?: LyricsLine['words']): boolean {
+  if (!a?.length && !b?.length) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a[0].startTimeMs === b[0].startTimeMs &&
+    a[a.length - 1].endTimeMs === b[b.length - 1].endTimeMs &&
+    a.every((w, i) => w.textStart === b[i].textStart && w.textEnd === b[i].textEnd &&
+      w.startTimeMs === b[i].startTimeMs && w.endTimeMs === b[i].endTimeMs);
+}
+
+// Preserve row identities across polling without delaying matching, translation, or word-timing updates.
 export function reuseLyrics(previous: Lyrics | null, next: Lyrics): Lyrics {
   if (!previous || previous.id !== next.id || previous.lines.length !== next.lines.length
-    || next.lines.some((line, i) => line.timeMs !== previous.lines[i].timeMs || line.text !== previous.lines[i].text || line.translation !== previous.lines[i].translation)) return next;
+    || next.lines.some((line, i) => line.timeMs !== previous.lines[i].timeMs || line.text !== previous.lines[i].text ||
+      line.translation !== previous.lines[i].translation || !sameWords(previous.lines[i].words, line.words))) return next;
   if (JSON.stringify({ ...previous, lines: undefined }) === JSON.stringify({ ...next, lines: undefined })) return previous;
   return { ...next, lines: previous.lines };
 }

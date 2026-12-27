@@ -22,6 +22,7 @@ test('repeated lyrics keep rows stable while translation, matching and timing ch
     { ...copy, lines: [{ ...copy.lines[0], text: 'Matched' }, copy.lines[1]] },
     { ...copy, lines: [{ ...copy.lines[0], timeMs: 500 }, copy.lines[1]] },
     { ...copy, lines: [{ ...copy.lines[0], translation: '译文' }, copy.lines[1]] },
+    { ...copy, lines: [{ ...copy.lines[0], words: [{ textStart: 0, textEnd: 5, startTimeMs: 1000, endTimeMs: 1500 }] }, copy.lines[1]] },
   ]) assert.equal(reuseLyrics(previous, next), next);
 });
 

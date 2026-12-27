@@ -149,7 +149,7 @@ class Adapter:
             if not result.hasmore: return False
         raise PublicError('QQ 收藏记录超过当前上限')
 
-    async def run(self, r):
+    async def run(self, r, deadline=None):
         op = r['op']
         if op=='lyrics':
             if not re.fullmatch(r'qq:[A-Za-z0-9]+', r.get('id', '')):
@@ -175,6 +175,20 @@ class Adapter:
                     not re.fullmatch(r'[0-9a-fA-F]+', trans.strip()):
                 found['translationState'] = 'available'; found['translation'] = trans
             if found['translationState']=='unknown' and 'translationReason' not in found: found['translationReason']='invalid_data'
+            if r.get('includeWords') is True:
+                try:
+                    remaining = (deadline - asyncio.get_running_loop().time() - 0.3) if deadline is not None else 4.0
+                    if remaining > 0.05:
+                        qrc_result = await asyncio.wait_for(
+                            self.client.lyric.get_lyric(r['id'][3:], qrc=True, trans=False, roma=False),
+                            timeout=min(4.0, remaining),
+                        )
+                        qrc_text = getattr(qrc_result, 'lyric', None)
+                        if isinstance(qrc_text, str) and qrc_text.strip() and len(qrc_text.encode('utf-8'))<=512*1024 and '\0' not in qrc_text and \
+                                not re.fullmatch(r'[0-9a-fA-F]+', qrc_text.strip()):
+                            found['qrc'] = qrc_text
+                except Exception:
+                    pass
             return found
         if op=='init':
             saved = r.get('session') or {}
@@ -281,7 +295,8 @@ async def main():
                 if not isinstance(request,dict) or not isinstance(request.get('op'),str):
                     raise PublicError('QQ 请求格式无效')
                 timeout = {'lyrics': 13.5, 'discovery_songs': 6, 'discovery_playlists': 6}.get(request['op'], 80)
-                result=await asyncio.wait_for(adapter.run(request),timeout=timeout)
+                deadline = asyncio.get_running_loop().time() + timeout
+                result=await asyncio.wait_for(adapter.run(request, deadline=deadline),timeout=timeout)
                 reply={'ok':True,'data':result}
             except PublicError as error:
                 reply={'ok':False,'error':str(error),'reason':'invalid_data'}

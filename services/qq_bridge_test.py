@@ -50,6 +50,59 @@ class QQTests(unittest.IsolatedAsyncioTestCase):
         self.a.client.lyric.get_lyric.side_effect=RuntimeError('network')
         with self.assertRaises(RuntimeError): await self.a.run(request)
 
+    async def test_lyrics_include_words_attaches_valid_qrc_and_ignores_failures(self):
+        qrc_xml='<QrcInfos><Lyric_1 LyricType="1" LyricContent="[1000,1000]Hel(1000,400)lo(1400,600)"/></QrcInfos>'
+        self.a.client.lyric=S(get_lyric=AsyncMock(side_effect=[
+            S(lyric='[00:01.00]Hello',trans='[00:01.00]你好'),
+            S(lyric=qrc_xml),
+        ]))
+        result=await self.a.run({'op':'lyrics','id':'qq:abc123','includeWords':True})
+        self.assertEqual(result['qrc'],qrc_xml)
+        self.assertEqual(result['translation'],'你好' if False else '[00:01.00]你好')
+        self.assertEqual(self.a.client.lyric.get_lyric.await_count,2)
+        # Leftover hex ciphertext is dropped without failing line-level lyrics.
+        self.a.client.lyric=S(get_lyric=AsyncMock(side_effect=[
+            S(lyric='[00:01.00]Hello',trans=''),
+            S(lyric='deadbeef00112233'),
+        ]))
+        result=await self.a.run({'op':'lyrics','id':'qq:abc123','includeWords':True})
+        self.assertNotIn('qrc',result)
+        self.assertEqual(result['text'],'[00:01.00]Hello')
+        # QRC exception falls back softly.
+        self.a.client.lyric=S(get_lyric=AsyncMock(side_effect=[
+            S(lyric='[00:01.00]Hello',trans=''),
+            RuntimeError('qrc timeout'),
+        ]))
+        result=await self.a.run({'op':'lyrics','id':'qq:abc123','includeWords':True})
+        self.assertNotIn('qrc',result)
+        self.assertEqual(result['outcome'],'found')
+        # QRC timeout preserves already-fetched LRC and translation.
+        self.a.client.lyric=S(get_lyric=AsyncMock(side_effect=[
+            S(lyric='[00:01.00]Hello',trans='[00:01.00]你好'),
+            TimeoutError('qrc timed out'),
+        ]))
+        result=await self.a.run({'op':'lyrics','id':'qq:abc123','includeWords':True})
+        self.assertNotIn('qrc',result)
+        self.assertEqual(result['text'],'[00:01.00]Hello')
+        self.assertEqual(result['translation'],'[00:01.00]你好')
+        # When LRC consumes most of the shared deadline, QRC stops early without killing LRC.
+        async def slow_lyric(*args, qrc=False, **kwargs):
+            if not qrc:
+                await asyncio.sleep(0.18)
+                return S(lyric='[00:01.00]Slow LRC', trans='[00:01.00]慢速译文')
+            await asyncio.sleep(0.5)
+            return S(lyric=qrc_xml)
+        self.a.client.lyric=S(get_lyric=AsyncMock(side_effect=slow_lyric))
+        deadline = asyncio.get_running_loop().time() + 0.55
+        result = await asyncio.wait_for(
+            self.a.run({'op':'lyrics','id':'qq:abc123','includeWords':True}, deadline=deadline),
+            timeout=0.55,
+        )
+        self.assertNotIn('qrc', result)
+        self.assertEqual(result['outcome'], 'found')
+        self.assertEqual(result['text'], '[00:01.00]Slow LRC')
+        self.assertEqual(result['translation'], '[00:01.00]慢速译文')
+
     async def asyncSetUp(self):
         self.a=Adapter()
         await self.a.client.close()

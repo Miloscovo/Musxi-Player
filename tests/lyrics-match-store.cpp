@@ -48,6 +48,20 @@ int main() {
         auto damaged=translated;damaged["translation"]=23;
         {std::ofstream out(recordPath);out<<MatchJson{{"version",2},{"identity",current},{"selection",damaged}}.dump();}
         require(readMatch(directory,current)==selection,"damaged translation discarded confirmed original");
+        // P2-05: Independent recovery — damaged translation keeps valid words, damaged words keep valid translation.
+        auto worded=translated;
+        worded["wordFormat"]="qrc";
+        worded["wordText"]="[offset:500]\n[1000,1000]One(1000,1000)\n[2000,1000]Two(2000,1000)";
+        auto badTransKeepWords=worded;badTransKeepWords["translation"]=23;
+        {std::ofstream out(recordPath);out<<MatchJson{{"version",2},{"identity",current},{"selection",badTransKeepWords}}.dump();}
+        const auto recWords=readMatch(directory,current);
+        require(recWords && recWords->value("wordFormat","")=="qrc" && !recWords->contains("translation"),
+            "damaged translation discarded valid words");
+        auto badWordsKeepTrans=worded;badWordsKeepTrans["wordFormat"]="bad";
+        {std::ofstream out(recordPath);out<<MatchJson{{"version",2},{"identity",current},{"selection",badWordsKeepTrans}}.dump();}
+        const auto recTrans=readMatch(directory,current);
+        require(recTrans && recTrans->value("translationState","")=="available" && !recTrans->contains("wordFormat"),
+            "damaged words discarded valid translation");
         saveMatch(directory,current,translated);
         auto adjusted=translated;adjusted["offsetMs"]=2000;
         require(updateMatch(directory,current,translated,adjusted),"matching translation update rejected");

@@ -35,6 +35,13 @@ fs::path cachePath(const fs::path& directory,const std::string& key) {
 bool sane(std::string text) {
     return !text.empty() && text.size()<=MaxOnlineLyricsBytes && normalizeText(text) && text.find('\0')==std::string::npos;
 }
+bool validWordFormat(std::string_view fmt) {
+    return fmt.empty() || fmt=="krc" || fmt=="qrc" || fmt=="yrc";
+}
+bool validWordPayload(const std::string& fmt,const std::string& text) {
+    if(fmt.empty())return text.empty();
+    return validWordFormat(fmt) && !text.empty() && text.size()<=MaxOnlineLyricsBytes && sane(text);
+}
 bool valid(const CacheEntry& entry) {
     if(entry.none)return entry.text.empty() && entry.translation.empty() && entry.translationState!=Translation::Available;
     if(!sane(entry.text) || parse(entry.text).kind==Kind::None)return false;
@@ -87,7 +94,7 @@ std::optional<CacheEntry> readCache(const fs::path& directory,const std::string&
         const auto path=cachePath(directory,key);
         if(!fs::is_regular_file(path) || fs::file_size(path)>MaxOnlineLyricsBytes*12+4096)return {};
         std::ifstream input(path,std::ios::binary);const auto json=Json::parse(input);
-        if((json.at("version")!=1 && json.at("version")!=2) || json.at("key")!=key || json.at("format")!="lrc")return {};
+        if((json.at("version")!=1 && json.at("version")!=2 && json.at("version")!=3) || json.at("key")!=key || json.at("format")!="lrc")return {};
         std::optional<Translation> state;
         try {state=translationState(json);} catch(...) {}
         const auto saved=json.at("savedAt").get<std::int64_t>();
@@ -105,6 +112,19 @@ std::optional<CacheEntry> readCache(const fs::path& directory,const std::string&
             if(!valid(entry))throw std::runtime_error("invalid lyrics");
         } catch(...) {entry.translationState=Translation::Unknown;entry.translation.clear();}
         if(!valid(entry))return {};
+        if(json.at("version")==3) {
+            try {
+                const auto fmt=json.value("wordFormat",std::string{});
+                const auto wtext=json.value("wordText",std::string{});
+                const auto rev=json.value("timingRevision",1);
+                if(rev>=0 && rev<=10)entry.timingRevision=rev;
+                if(!fmt.empty() && validWordPayload(fmt,wtext)) {
+                    entry.wordFormat=fmt;entry.wordText=wtext;
+                }
+            } catch(...) {entry.wordFormat.clear();entry.wordText.clear();}
+        } else {
+            entry.timingRevision=0;
+        }
         entry.fresh=now-saved<(entry.none?86400ll:30ll*86400);
         entry.translationFresh=entry.translationState==Translation::Available ||
             (entry.translationState==Translation::None && entry.translationCheckedAt>0 && now-entry.translationCheckedAt<7ll*86400);
@@ -123,9 +143,13 @@ bool writeCache(const fs::path& directory,const std::string& key,const CacheEntr
         if(key.empty() || now<0 || entry.savedAt<0 || entry.savedAt>now || entry.translationCheckedAt<0 || entry.translationCheckedAt>now || !valid(entry))return false;
         fs::create_directories(directory);const auto target=cachePath(directory,key);
         temporary=target;temporary+=".tmp";
-        const auto data=Json{{"version",2},{"key",key},{"format","lrc"},{"savedAt",entry.savedAt?entry.savedAt:now},{"none",entry.none},{"text",entry.text},
+        const auto storeWords=validWordPayload(entry.wordFormat,entry.wordText) && !entry.wordFormat.empty();
+        const auto data=Json{{"version",3},{"key",key},{"format","lrc"},{"savedAt",entry.savedAt?entry.savedAt:now},{"none",entry.none},{"text",entry.text},
             {"translationState",translationName(entry.translationState)},{"translation",entry.translation},
-            {"translationCheckedAt",entry.translationCheckedAt?entry.translationCheckedAt:now}}.dump();
+            {"translationCheckedAt",entry.translationCheckedAt?entry.translationCheckedAt:now},
+            {"wordFormat",storeWords?entry.wordFormat:std::string{}},
+            {"wordText",storeWords?entry.wordText:std::string{}},
+            {"timingRevision",entry.timingRevision}}.dump();
         {std::ofstream output(temporary,std::ios::binary|std::ios::trunc);output<<data;output.close();if(!output)throw std::runtime_error("cache write");}
 #ifdef _WIN32
         if(!MoveFileExW(temporary.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("cache replace");
@@ -141,7 +165,10 @@ bool updateCacheTranslation(const fs::path& directory,const std::string& key,con
     const auto current=readCache(directory,key,now);
     if(!current || current->text!=expected.text || current->none!=expected.none || current->savedAt!=expected.savedAt ||
         current->translationState!=expected.translationState || current->translation!=expected.translation ||
-        current->translationCheckedAt!=expected.translationCheckedAt || replacement.text!=expected.text || replacement.none!=expected.none)return false;
+        current->translationCheckedAt!=expected.translationCheckedAt ||
+        current->wordFormat!=expected.wordFormat || current->wordText!=expected.wordText ||
+        current->timingRevision!=expected.timingRevision ||
+        replacement.text!=expected.text || replacement.none!=expected.none)return false;
     auto entry=replacement;entry.savedAt=expected.savedAt;entry.translationCheckedAt=now;
     return writeCache(directory,key,entry,now);
 }

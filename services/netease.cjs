@@ -64,7 +64,7 @@ async function cacheAudio(url,track,quality,cacheDir,signal,stream=false,extensi
   return Promise.race([first,completed]);
 }
 class NeteaseAdapter {
-  constructor(call){this.call=call;this.cookie='';this.profile=null;this.key='';this.tracks=new Map();this.lists=new Map();this.recommendedLists=new Map();}
+  constructor(call){this.call=call;this.cookie='';this.profile=null;this.key='';this.tracks=new Map();this.lists=new Map();this.recommendedLists=new Map();this.lyricNewTimeoutMs=5500;}
   session(){return {platform:'netease',cookie:this.cookie,profile:this.profile};}
   async api(name,params={}){
     let result;try{result=await this.call(name,{...params,cookie:this.cookie});}catch(error){
@@ -147,16 +147,76 @@ class NeteaseAdapter {
     case 'lyrics':{
       if(!/^netease:[0-9]+$/.test(r.id))throw Error('歌曲标识无效');
       this.cookie=r.session?.cookie || '';
-      const b=await this.api('lyric',{id:r.id.slice(8)});
+      const {foundLyrics,lyricsError}=require('./lyrics-result.cjs');
+      const until=Date.now()+13500;
+      const timedApi=async(name,params,limit=13500)=>{
+        const remaining=Math.min(limit,until-Date.now());
+        if(remaining<=0)throw lyricsError('timeout','歌词请求超时');
+        let timer;
+        try {return await Promise.race([this.api(name,{...params,timeout:remaining}),new Promise((_,reject)=>{
+          timer=setTimeout(()=>reject(lyricsError('timeout','歌词请求超时')),remaining);
+        })]);}finally{clearTimeout(timer);}
+      };
+      const pickText=(field)=>{
+        if(field===undefined || field===null)return null;
+        if(typeof field!=='object' || Array.isArray(field))return {};
+        const val=field.lyric ?? null;
+        return typeof val==='string' || val===null?val:{};
+      };
+      if(r.includeWords===true) {
+        try {
+          const b=await timedApi('lyric_new',{id:r.id.slice(8)},this.lyricNewTimeoutMs);
+          if(b.nolyric===true || b.uncollected===true)return {outcome:'none'};
+          const yrcText=b.yrc && typeof b.yrc==='object' && !Array.isArray(b.yrc)?b.yrc.lyric:null;
+          if(typeof yrcText==='string' && yrcText.trim() && Buffer.byteLength(yrcText,'utf8')<=512*1024 && !yrcText.includes('\0')) {
+            const ytlrc=pickText(b.ytlrc);
+            const result={outcome:'found',format:'yrc',text:yrcText,translationState:'unknown',timingRevision:1};
+            if(ytlrc===null || (typeof ytlrc==='string' && !ytlrc.trim()))result.translationState='none';
+            else if(typeof ytlrc==='string' && Buffer.byteLength(ytlrc,'utf8')<=1024*1024 && !ytlrc.includes('\0') && !/^[0-9a-fA-F]+$/.test(ytlrc.trim())) {
+              result.translationState='available';result.translation=ytlrc;
+            }
+            if(typeof b.lrc?.lyric==='string' && b.lrc.lyric.trim() && Buffer.byteLength(b.lrc.lyric,'utf8')<=1024*1024 && !b.lrc.lyric.includes('\0')) {
+              result.fallbackText=b.lrc.lyric;
+            }
+            const tlyric=pickText(b.tlyric);
+            if(result.fallbackText) {
+              if(tlyric===null || (typeof tlyric==='string' && !tlyric.trim()))result.fallbackTranslationState='none';
+              else if(typeof tlyric==='string' && Buffer.byteLength(tlyric,'utf8')<=1024*1024 && !tlyric.includes('\0') && !/^[0-9a-fA-F]+$/.test(tlyric.trim())) {
+                result.fallbackTranslationState='available';result.fallbackTranslation=tlyric;
+              }
+            } else {
+              // Keep lyric_new's tlyric separate from legacy fallbackText so mismatched versions never mix.
+              if(typeof tlyric==='string' && tlyric.trim() && Buffer.byteLength(tlyric,'utf8')<=1024*1024 && !tlyric.includes('\0') && !/^[0-9a-fA-F]+$/.test(tlyric.trim())) {
+                result.yrcFallbackTranslation=tlyric;
+              }
+              try {
+                const legacy=await timedApi('lyric',{id:r.id.slice(8)},3000);
+                if(typeof legacy.lrc?.lyric==='string' && legacy.lrc.lyric.trim() && Buffer.byteLength(legacy.lrc.lyric,'utf8')<=1024*1024 && !legacy.lrc.lyric.includes('\0')) {
+                  result.fallbackText=legacy.lrc.lyric;
+                  const lt=pickText(legacy.tlyric);
+                  if(lt===null || (typeof lt==='string' && !lt.trim()))result.fallbackTranslationState='none';
+                  else if(typeof lt==='string' && Buffer.byteLength(lt,'utf8')<=1024*1024 && !lt.includes('\0') && !/^[0-9a-fA-F]+$/.test(lt.trim())) {
+                    result.fallbackTranslationState='available';result.fallbackTranslation=lt;
+                  }
+                }
+              } catch {
+                // Keep valid YRC even if legacy fallback补取 fails.
+              }
+            }
+            return result;
+          }
+          if(b.lrc?.lyric) {
+            return {...foundLyrics(b.lrc.lyric,pickText(b.tlyric)),timingRevision:1};
+          }
+        } catch {
+          // Fall back cleanly to legacy lyric endpoint below.
+        }
+      }
+      const b=await timedApi('lyric',{id:r.id.slice(8)});
       if(b.nolyric===true || b.uncollected===true)return {outcome:'none'};
       // Missing tlyric in an otherwise valid NetEase lyric response is verified absence.
       // Present malformed fields must remain unknown instead.
-      const {foundLyrics,lyricsError}=require('./lyrics-result.cjs');
-      let translated=null;
-      if(b.tlyric!==undefined && b.tlyric!==null) {
-        translated=typeof b.tlyric==='object' && !Array.isArray(b.tlyric)?b.tlyric.lyric ?? null:{};
-        if(typeof translated!=='string' && translated!==null)translated={};
-      }
+      const translated=pickText(b.tlyric);
       try {return foundLyrics(b.lrc?.lyric,translated);}
       catch {throw lyricsError('invalid_data','歌词内容无效');}
     }
@@ -207,7 +267,7 @@ class NeteaseAdapter {
 }
 function liveNetease(){
   const root=path.join(__dirname,'vendor/NeteaseCloudMusicApi-2aab9957dfd5231e5b192aecdb177f93ace4c92e');
-  const allowed=new Set(['login_qr_key','login_qr_create','login_qr_check','login_status','user_playlist','playlist_detail','song_detail','cloudsearch','song_url_v1','like','likelist','playlist_tracks','vip_info','lyric','recommend_songs','personalized']);
+  const allowed=new Set(['login_qr_key','login_qr_create','login_qr_check','login_status','user_playlist','playlist_detail','song_detail','cloudsearch','song_url_v1','like','likelist','playlist_tracks','vip_info','lyric','lyric_new','recommend_songs','personalized']);
   let ready;
   async function initialize(){
     const anonymous=path.join(require('node:os').tmpdir(),'anonymous_token');
@@ -226,6 +286,9 @@ function liveNetease(){
     else {const anonymous=path.join(require('node:os').tmpdir(),'anonymous_token');try{await fs.writeFile(anonymous,'',{flag:'wx'});}catch(error){if(error.code!=='EEXIST')throw error;}}
     const {cookieToJson}=require(path.join(root,'util/index.js'));
     const request=require(path.join(root,'util/request.js'));
+    if(name==='lyric_new')return request('/api/song/lyric/v1',
+      {id:params.id,cp:false,tv:0,lv:0,rv:0,kv:0,yv:0,ytv:0,yrv:0},
+      require(path.join(root,'util/option.js'))({...params,cookie:cookieToJson(params.cookie || '')},'eapi'));
     if(name==='vip_info')return request('/api/music-vip-membership/front/vip/info',{userId:params.uid || ''},
       require(path.join(root,'util/option.js'))({...params,cookie:cookieToJson(params.cookie || '')},'weapi'));
     if(name==='recommend_songs' || name==='personalized') {

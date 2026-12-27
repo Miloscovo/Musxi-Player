@@ -838,8 +838,8 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 .lyrics-lines::after { display:block; height:52%; content:"" }
 .lyrics-lines[data-single-line="true"] { display:flex; flex-direction:column; justify-content:center; mask-image:none }
 .lyrics-lines[data-single-line="true"]::before,.lyrics-lines[data-single-line="true"]::after { display:none }
-.lyrics-lines[data-single-line="true"] :is(button,span) { text-align:center; transform-origin:center center; transform:scale(1) }
-.lyrics-lines :is(button,span) { display:block; width:100%; padding:10px 16px; border-radius:14px; background:transparent; color:var(--muted); font:inherit; font-size:calc(var(--lyrics-font-size,20px) * 1.42); font-weight:700; line-height:1.38; letter-spacing:-.015em; text-align:left; overflow-wrap:anywhere; transform-origin:left center; transform:scale(.84) }
+.lyrics-lines[data-single-line="true"] > li > :is(button,span) { text-align:center; transform-origin:center center; transform:scale(1) }
+.lyrics-lines > li > :is(button,span) { display:block; width:100%; padding:10px 16px; border-radius:14px; background:transparent; color:var(--muted); font:inherit; font-size:calc(var(--lyrics-font-size,20px) * 1.42); font-weight:700; line-height:1.38; letter-spacing:-.015em; text-align:left; overflow-wrap:anywhere; transform-origin:left center; transform:scale(.84) }
 .lyrics-lines.synced button { transition:transform .5s var(--ease-lyric-spring),opacity .36s var(--ease-standard),color .36s var(--ease-standard),background-color .18s var(--ease-standard) }
 .lyrics-lines.synced button:enabled:hover { background:var(--hover-surface); cursor:pointer; opacity:.9 }
 .lyrics-lines.synced button:disabled { cursor:default; opacity:1 }
@@ -857,7 +857,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines li[data-phase="past"][data-distance="3"] button { color:rgba(255,255,255,.30) }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines li[data-phase="past"][data-distance="4"] button { color:rgba(255,255,255,.24) }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-lines.synced li:not([aria-current=true]) button:enabled:is(:hover,:focus-visible) { color:rgba(255,255,255,.88); background:var(--hover-surface) }
-.lyrics-lines:not(.synced) span { color:var(--ink) }
+.lyrics-lines:not(.synced) > li > span { color:var(--ink) }
 .lyrics-message { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; color:var(--muted); font-size:16px }
 .lyrics-message p { margin:0 }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-message { color:rgba(255,255,255,.84); text-shadow:0 1px 10px rgba(0,0,0,.35) }
@@ -887,7 +887,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-title { align-items:flex-start }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-track h2 { margin:0 0 2px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) :is(.lyrics-lines,.lyrics-message) { width:min(100%,760px) }
-  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines :is(button,span) { text-align:center; transform-origin:center center }
+  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines > li > :is(button,span) { text-align:center; transform-origin:center center }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines.dual button { align-items:center }
 }
 .lyrics-page[data-player-style=none] { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
@@ -931,7 +931,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 /* Platform translations: one row per original line, translation below it.
    The row stays a single button so clicking either line seeks the original time. */
 .lyrics-lines.dual button,.lyrics-match-preview ol.dual button { display:flex; flex-direction:column; align-items:flex-start; gap:2px }
-.lyrics-page:not([data-lyrics-layout="split"])[data-alignment=center] .lyrics-lines :is(button,span) { text-align:center; transform-origin:center center }
+.lyrics-page:not([data-lyrics-layout="split"])[data-alignment=center] .lyrics-lines > li > :is(button,span) { text-align:center; transform-origin:center center }
 .lyrics-page:not([data-lyrics-layout="split"])[data-alignment=center] .lyrics-lines.dual button { align-items:center }
 .lyrics-lines.dual li { margin:6px 0 }
 .lyrics-lines small,.lyrics-match-preview li small { display:block; color:inherit; opacity:.74; font-size:.66em; font-weight:400; line-height:1.4; margin-top:2px }
@@ -1441,6 +1441,43 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 :root[data-low-power="true"] .lyrics-page:is([data-cover-background],[data-aurora-background]) :is(.lyrics-lines li[aria-current=true] button,.lyrics-message) { text-shadow:none }
 :root[data-low-power="true"] :is(.vinyl-disc,.vinyl-disc::after,.queue-cover-eq i,.track-index[data-playing=true] .track-wave i,.ui-skeleton,.playlist-skeleton .cover.ui-skeleton,.cover.cover-loading,.close-dialog-overlay[data-state="open"],.close-dialog[data-state="open"],.message-alert,.lyrics-translation-recheck[data-pending] svg,.lyrics-translation-status.transient,.dl-line,.dl-capsule,.dl-colors,.dl-unlock) { animation:none; will-change:auto }
 :root[data-low-power="true"] :is(.app-ambient-layer,.app-ambient-blob,.lyrics-aurora-blob,.appearance-segment,.appearance-switch,.appearance-switch span,.sidebar-frame,.sidebar-frame>.sidebar,.sidebar-rail,.sidebar-chevron,.lyrics-toggle svg,.lyrics-lines.synced button,.lyrics-mode-btn,.lyrics-inline-play,.lyrics-translation-toggle span,.lyrics-translation-toggle span::after,.lyrics-translation-recheck,.app-shell:has(> .player[data-lyrics-mode]),.player[data-lyrics-mode],.player[data-lyrics-mode] .player-surface,.player[data-lyrics-collapsed] .player-content,.desktop-lyrics,.settings-card,.wallpaper-extension-card,.local-extension-card,.wallpaper-project,.playlist,.discovery-songs .discovery-song,.discovery-playlists .playlist,.discovery-playlists .playlist .discovery-playlist-cover .cover,.discovery-songs .discovery-song:hover:enabled,.discovery-playlists .playlist:hover:enabled,.discovery-playlists .playlist:hover:enabled .discovery-playlist-cover .cover,.play-controls button,.play-controls .play-button,.lyrics-toggle,.queue-action,.queue-pages button,.player-time.total,.desktop-lyrics-toggle,.queue-control,.lyrics-dock-collapse,.volume-control .volume-button,.volume-control input::-webkit-slider-thumb,.seek-visual-track,.seek-visual-thumb,.seek-bubble,.queue-cover-eq,.queue-song-duration) { transition:none; transform:none }
+/* Apple Music-style active-line word-by-word sweep (zero-re-render CSS variable driven; no offscreen filter blur for CEF OSR performance). */
+.lyric-word-line { display:inline }
+.lyric-word {
+  --word-lit: var(--lyrics-color, var(--accent));
+  --word-dim: color-mix(in srgb, var(--lyrics-color, var(--accent)) 42%, transparent);
+  display: inline-block;
+  white-space: pre-wrap;
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--word-lit) calc(var(--wp, 0) * 114% - 14%), var(--word-dim) calc(var(--wp, 0) * 114%));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lyrics-page:is([data-cover-background],[data-aurora-background]) .lyric-word {
+  --word-lit: color-mix(in srgb, var(--lyrics-color, var(--accent)) 28%, #ffffff);
+  --word-dim: rgba(255, 255, 255, 0.48);
+}
+.lyric-word[data-state="active"] {
+  transform: translateY(-1px);
+}
+.lyric-word[data-state="done"] {
+  --wp: 1;
+  transform: none;
+}
+.lyric-word-preview {
+  display: inline-block;
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--lyrics-color, var(--accent)) 56%, color-mix(in srgb, var(--lyrics-color, var(--accent)) 40%, transparent) 72%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+@media (prefers-reduced-motion:reduce) {
+  .lyric-word,.lyric-word-preview { color:inherit; background-image:none; -webkit-background-clip:border-box; background-clip:border-box; -webkit-text-fill-color:currentColor; transform:none; transition:none }
+}
+:root[data-low-power="true"] :is(.lyric-word,.lyric-word-preview) { color:inherit; background-image:none; -webkit-background-clip:border-box; background-clip:border-box; -webkit-text-fill-color:currentColor; transform:none; transition:none }
 }
 /* Must override both @layer legacy and unlayered Tailwind utilities. */
 :root:is([data-theme=dark],[data-theme=glass]) :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.extensions-header) [data-variant=secondary]:not(:hover) { background:rgba(255,255,255,.09); color:var(--ink); box-shadow:inset 0 0 0 1px rgba(255,255,255,.09) }

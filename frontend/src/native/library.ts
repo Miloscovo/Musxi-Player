@@ -1,9 +1,10 @@
 import { NativeError } from './types.ts';
 import { request, type CefTransport } from './transport.ts';
+import { isValidLineWords, MAX_WORDS_PER_LINE } from '../composables/wordLyrics.ts';
 export type BuiltinMusicPlatform = 'kugou' | 'netease' | 'qq';
 export type ExternalMusicPlatform = `ext:${string}:${string}`;
 export type MusicPlatform = BuiltinMusicPlatform | ExternalMusicPlatform;
-export const platformNames: Record<BuiltinMusicPlatform,string> = {kugou:'酷狗概念版',netease:'网易云音乐',qq:'QQ 音乐'};
+export const platformNames: Record<BuiltinMusicPlatform, string> = { kugou: '酷狗概念版', netease: '网易云音乐', qq: 'QQ 音乐' };
 const externalPlatformPattern = /^ext:((?!musxi\.)[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})+):[0-9a-f]{32}$/;
 export function isExternalMusicPlatform(value: unknown): value is ExternalMusicPlatform {
   const match = typeof value === 'string' && externalPlatformPattern.exec(value);
@@ -11,7 +12,7 @@ export function isExternalMusicPlatform(value: unknown): value is ExternalMusicP
 }
 function externalTrackPlatform(id: string): ExternalMusicPlatform | undefined {
   const separator = id.lastIndexOf(':');
-  const platform = id.slice(0, separator), opaque = id.slice(separator+1);
+  const platform = id.slice(0, separator), opaque = id.slice(separator + 1);
   if (isExternalMusicPlatform(platform) && opaque.length >= 2 && opaque.length <= 768
     && opaque.length % 2 === 0 && !/[^0-9a-f]/.test(opaque)) return platform;
 }
@@ -24,16 +25,16 @@ function isMusicPlatform(value: unknown): value is MusicPlatform {
 export function musicPlatformName(platform: MusicPlatform, label?: string) {
   return isExternalMusicPlatform(platform) ? label || '外置音源' : platformNames[platform];
 }
-export interface Track { readonly entryId?: string; platform?: MusicPlatform | ''; platformLabel?: string; platforms?:MusicPlatform[]; favorite?:boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
+export interface Track { readonly entryId?: string; platform?: MusicPlatform | ''; platformLabel?: string; platforms?: MusicPlatform[]; favorite?: boolean; id: string; name: string; artist: string; album?: string; cover: string; duration: number; count: number; editable: boolean }
 export type PlaybackOrder = 'sequential' | 'random' | 'repeat-one';
-export const audioQualities = ['128','320','flac','netease:hires','netease:jyeffect','kugou:high'] as const;
+export const audioQualities = ['128', '320', 'flac', 'netease:hires', 'netease:jyeffect', 'kugou:high'] as const;
 export type AudioQuality = typeof audioQualities[number];
 export type CoverSize = 300 | 1200;
 export type DefaultAudioQuality = '128' | '320' | 'flac' | 'best';
 export interface PlaybackSettings { defaultQuality: DefaultAudioQuality; outputDevice: string; devices: { id: string; name: string }[]; replayGain?: boolean; exclusiveMode?: boolean }
 export function parsePlaybackSettings(value: unknown): PlaybackSettings {
   const v = object(value);
-  if (!['128','320','flac','best'].includes(v.defaultQuality as string) || typeof v.outputDevice !== 'string' || v.outputDevice.length > 1024
+  if (!['128', '320', 'flac', 'best'].includes(v.defaultQuality as string) || typeof v.outputDevice !== 'string' || v.outputDevice.length > 1024
     || !Array.isArray(v.devices) || v.devices.length > 256
     || (v.replayGain !== undefined && typeof v.replayGain !== 'boolean')
     || (v.exclusiveMode !== undefined && typeof v.exclusiveMode !== 'boolean')) throw new NativeError(502, 'Invalid playback settings');
@@ -91,8 +92,8 @@ export interface LibraryState {
   playlistLoading?: boolean;
   playlistIncomplete?: boolean;
   favoritesCount?: number;
-  recent?:Track[];
-  accounts?: {platform: BuiltinMusicPlatform;name:string;connected:boolean;user:string;error:string;avatar?:string;verifying?:boolean;playlistsReady?:boolean;membership?:{name:string;expiresAt?:number}}[];
+  recent?: Track[];
+  accounts?: { platform: BuiltinMusicPlatform; name: string; connected: boolean; user: string; error: string; avatar?: string; verifying?: boolean; playlistsReady?: boolean; membership?: { name: string; expiresAt?: number } }[];
   loginPlatform?: BuiltinMusicPlatform;
   pairing?: LanPairingState;
   connected: boolean; busy: boolean; user: string; status: string; notice: string; qr: string; avatar: string;
@@ -108,7 +109,7 @@ export interface LibraryState {
 export type DiscoveryKind = 'songs' | 'playlists';
 export interface DiscoveryResult { status: 'pending' | 'completed' | 'failed'; rows: Track[] }
 export interface LibraryCommands {
-  'library.playDiscovery': {platform: BuiltinMusicPlatform; id: string};
+  'library.playDiscovery': { platform: BuiltinMusicPlatform; id: string };
   'library.search': { keywords: string; page: number; extensionId?: string };
   'library.sourceCollections': { extensionId: string };
   'library.open': { id: string };
@@ -125,19 +126,20 @@ export interface LibraryCommands {
   'library.queueNext': { source: 'search' | 'library' | 'local' | 'recent' | 'discovery'; id: string };
   'library.queueRemove': { id: string };
   'library.queueClear': Record<string, never>;
-  'library.recentRemove': {id:string};
+  'library.recentRemove': { id: string };
   'library.recentClear': Record<string, never>;
   'library.skip': { delta: -1 | 1 };
   'library.menu': { id: string };
   'library.favorite': { id: string; enabled: boolean; platform?: MusicPlatform };
   'library.add': { id: string; playlistId: string; platform?: MusicPlatform };
-  'library.login': {platform?:BuiltinMusicPlatform}; 'library.logout': {platform?:BuiltinMusicPlatform};
+  'library.login': { platform?: BuiltinMusicPlatform }; 'library.logout': { platform?: BuiltinMusicPlatform };
   'library.pairStart': { mode: 'multi' } | { mode: 'single'; platform: BuiltinMusicPlatform };
   'library.pairStop': Record<string, never>;
   'library.sync': Record<string, never>; 'library.cancel': Record<string, never>;
 }
 export type LyricsSource = 'search' | 'library' | 'queue' | 'local' | 'recent';
-export interface LyricsLine { timeMs: number; text: string; translation?: string }
+export interface LyricsWord { textStart: number; textEnd: number; startTimeMs: number; endTimeMs: number }
+export interface LyricsLine { timeMs: number; text: string; translation?: string; words?: LyricsWord[] }
 // unknown: not looked up yet (e.g. v0.4 cache); translationPending: the Core is fetching it.
 export type LyricsTranslation = 'available' | 'none' | 'unknown';
 export interface Lyrics {
@@ -175,20 +177,20 @@ function validateRows(value: unknown): asserts value is Track[] {
     const id = r.id as string;
     const external = externalTrackPlatform(id);
     if ((id.startsWith('ext:') || isExternalMusicPlatform(r.platform)) && (!external || r.platform !== external))
-      throw new NativeError(502,'Invalid external track identity');
+      throw new NativeError(502, 'Invalid external track identity');
     validateMusicPlatforms(r, external);
     fields(r, ['duration', 'count'], 'number'); fields(r, ['editable'], 'boolean');
   }
 }
 function validateMusicPlatforms(row: Record<string, unknown>, external?: ExternalMusicPlatform, local = false) {
   if (row.platform !== undefined && row.platform !== '' && !(local && row.platform === 'local') && !isMusicPlatform(row.platform))
-    throw new NativeError(502,'Invalid music platform');
+    throw new NativeError(502, 'Invalid music platform');
   if (row.platformLabel !== undefined && (typeof row.platformLabel !== 'string' || row.platformLabel.length > 200))
-    throw new NativeError(502,'Invalid music platform label');
+    throw new NativeError(502, 'Invalid music platform label');
   const allowed = external ? (platform: unknown) => platform === external : isBuiltinMusicPlatform;
   if (row.platforms !== undefined && (!Array.isArray(row.platforms) || row.platforms.length > (external ? 1 : 3)
     || new Set(row.platforms).size !== row.platforms.length || !row.platforms.every(allowed)))
-    throw new NativeError(502,'Invalid music platforms');
+    throw new NativeError(502, 'Invalid music platforms');
 }
 function validateTrackSnapshot(value: unknown): asserts value is TrackSnapshot {
   const snapshot = object(value);
@@ -200,7 +202,7 @@ function validateTrackSnapshot(value: unknown): asserts value is TrackSnapshot {
 export function parseLibraryState(value: unknown): LibraryState {
   const v = object(value);
   fields(v, ['connected', 'busy', 'searchMore'], 'boolean');
-  for(const field of ['playlistLoading','playlistIncomplete','playlistsRefreshing','favoritesCountKnown'])if(v[field]!==undefined)fields(v,[field],'boolean');
+  for (const field of ['playlistLoading', 'playlistIncomplete', 'playlistsRefreshing', 'favoritesCountKnown']) if (v[field] !== undefined) fields(v, [field], 'boolean');
   fields(v, ['user', 'status', 'notice', 'qr', 'avatar', 'playlistId', 'playlistName', 'keywords'], 'string');
   fields(v, ['trackCount', 'searchPage', 'searchTotal'], 'number');
   if (v.trackSnapshot !== undefined) {
@@ -208,77 +210,77 @@ export function parseLibraryState(value: unknown): LibraryState {
     if (!Number.isSafeInteger(v.trackCount) || v.trackSnapshot.unchangedPrefix > (v.trackCount as number))
       throw new NativeError(502, 'Invalid track count');
   }
-  if(v.favoritesCount !== undefined)fields(v,['favoritesCount'],'number');
+  if (v.favoritesCount !== undefined) fields(v, ['favoritesCount'], 'number');
   for (const key of ['playlists', 'tracks', 'search']) validateRows(v[key]);
-  if(v.localPlaylists !== undefined) validateRows(v.localPlaylists);
-  if(v.queue !== undefined) validateRows(v.queue);
+  if (v.localPlaylists !== undefined) validateRows(v.localPlaylists);
+  if (v.queue !== undefined) validateRows(v.queue);
   if (v.pageSize !== undefined && (typeof v.pageSize !== 'number' || !Number.isSafeInteger(v.pageSize) || v.pageSize < 10 || v.pageSize > 500))
     throw new NativeError(502, 'Invalid page size');
   if (v.queueSnapshot !== undefined) {
     const { version, count, currentIndex } = object(v.queueSnapshot);
     if (typeof version !== 'string' || !version || typeof count !== 'number' || !Number.isSafeInteger(count) ||
-        count <= (v.pageSize ?? trackPageSize) || typeof currentIndex !== 'number' || !Number.isSafeInteger(currentIndex) ||
-        currentIndex < -1 || currentIndex >= count || !Array.isArray(v.queue) || v.queue.length)
+      count <= (v.pageSize ?? trackPageSize) || typeof currentIndex !== 'number' || !Number.isSafeInteger(currentIndex) ||
+      currentIndex < -1 || currentIndex >= count || !Array.isArray(v.queue) || v.queue.length)
       throw new NativeError(502, 'Invalid queue snapshot');
   }
-  if(v.recent !== undefined) {validateRows(v.recent);if((v.recent as unknown[]).length>500)throw new NativeError(502,'Invalid recent history');}
-  if(v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
+  if (v.recent !== undefined) { validateRows(v.recent); if ((v.recent as unknown[]).length > 500) throw new NativeError(502, 'Invalid recent history'); }
+  if (v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
   if (v.queueSelection !== undefined && v.queueSelection !== null) {
     const sel = object(v.queueSelection);
     if (typeof sel.id !== 'string' || !sel.id || typeof sel.index !== 'number' || !Number.isSafeInteger(sel.index) || sel.index < 0)
       throw new NativeError(502, 'Invalid queue selection');
   }
-  if(v.playbackOrder !== undefined && !['sequential', 'random', 'repeat-one'].includes(v.playbackOrder as string)) throw new NativeError(502, 'Invalid playback order');
-  if(v.qualities !== undefined) {
-    const quality=object(v.qualities);fields(quality,['id','current'],'string');
-    if(!Array.isArray(quality.options))throw new NativeError(502,'Invalid audio qualities');
-    for(const entry of quality.options) {
-      const option=object(entry);fields(option,['id','name'],'string');
-      if(!audioQualities.some(id=>id===option.id))throw new NativeError(502,'Invalid audio quality');
+  if (v.playbackOrder !== undefined && !['sequential', 'random', 'repeat-one'].includes(v.playbackOrder as string)) throw new NativeError(502, 'Invalid playback order');
+  if (v.qualities !== undefined) {
+    const quality = object(v.qualities); fields(quality, ['id', 'current'], 'string');
+    if (!Array.isArray(quality.options)) throw new NativeError(502, 'Invalid audio qualities');
+    for (const entry of quality.options) {
+      const option = object(entry); fields(option, ['id', 'name'], 'string');
+      if (!audioQualities.some(id => id === option.id)) throw new NativeError(502, 'Invalid audio quality');
     }
   }
-  if(v.accounts !== undefined) {
-    if(!Array.isArray(v.accounts))throw new NativeError(502,'Invalid accounts');
-    for(const value of v.accounts){const account=object(value);for(const field of ['verifying','playlistsReady'])if(account[field]!==undefined)fields(account,[field],'boolean');}
-    for(const value of v.accounts){const account=object(value);fields(account,['name','user','error'],'string');fields(account,['connected'],'boolean');if(account.avatar!==undefined)fields(account,['avatar'],'string');if(!['kugou','netease','qq'].includes(account.platform as string))throw new NativeError(502,'Invalid account platform');}
-    for(const value of v.accounts){const account=object(value);if(account.membership!==undefined){const membership=object(account.membership);fields(membership,['name'],'string');if(membership.expiresAt!==undefined && (typeof membership.expiresAt!=='number' || !Number.isFinite(membership.expiresAt) || membership.expiresAt<=0 || membership.expiresAt>253402300799999))throw new NativeError(502,'Invalid membership expiry');}}
+  if (v.accounts !== undefined) {
+    if (!Array.isArray(v.accounts)) throw new NativeError(502, 'Invalid accounts');
+    for (const value of v.accounts) { const account = object(value); for (const field of ['verifying', 'playlistsReady']) if (account[field] !== undefined) fields(account, [field], 'boolean'); }
+    for (const value of v.accounts) { const account = object(value); fields(account, ['name', 'user', 'error'], 'string'); fields(account, ['connected'], 'boolean'); if (account.avatar !== undefined) fields(account, ['avatar'], 'string'); if (!['kugou', 'netease', 'qq'].includes(account.platform as string)) throw new NativeError(502, 'Invalid account platform'); }
+    for (const value of v.accounts) { const account = object(value); if (account.membership !== undefined) { const membership = object(account.membership); fields(membership, ['name'], 'string'); if (membership.expiresAt !== undefined && (typeof membership.expiresAt !== 'number' || !Number.isFinite(membership.expiresAt) || membership.expiresAt <= 0 || membership.expiresAt > 253402300799999)) throw new NativeError(502, 'Invalid membership expiry'); } }
   }
-  if(v.loginPlatform !== undefined && !['kugou','netease','qq'].includes(v.loginPlatform as string))throw new NativeError(502,'Invalid login platform');
-  if(v.pairing !== undefined) {
-    const pairing=object(v.pairing);
-    if(!['idle','starting','waiting','verifying','importing','completed','failed','expired'].includes(pairing.status as string))
-      throw new NativeError(502,'Invalid pairing status');
-    if(pairing.mode !== undefined && !['','multi','single'].includes(pairing.mode as string))
-      throw new NativeError(502,'Invalid pairing mode');
-    if(pairing.platforms !== undefined && (!Array.isArray(pairing.platforms) || pairing.platforms.length>3 || pairing.platforms.some(p=>!['kugou','netease','qq'].includes(p as string))))
-      throw new NativeError(502,'Invalid pairing platforms');
-    for(const key of ['qr','code','computerName','error'])if(pairing[key]!==undefined)fields(pairing,[key],'string');
-    if(pairing.expiresAt!==undefined && (typeof pairing.expiresAt!=='number' || !Number.isFinite(pairing.expiresAt) || pairing.expiresAt<0))
-      throw new NativeError(502,'Invalid pairing expiry');
-    if(pairing.results!==undefined) {
-      if(!Array.isArray(pairing.results) || pairing.results.length>3)throw new NativeError(502,'Invalid pairing results');
-      for(const row of pairing.results) {
-        const entry=object(row);
-        if(!['kugou','netease','qq'].includes(entry.platform as string))throw new NativeError(502,'Invalid pairing result platform');
-        fields(entry,['ok'],'boolean');
-        if(entry.user!==undefined)fields(entry,['user'],'string');
-        if(entry.error!==undefined)fields(entry,['error'],'string');
+  if (v.loginPlatform !== undefined && !['kugou', 'netease', 'qq'].includes(v.loginPlatform as string)) throw new NativeError(502, 'Invalid login platform');
+  if (v.pairing !== undefined) {
+    const pairing = object(v.pairing);
+    if (!['idle', 'starting', 'waiting', 'verifying', 'importing', 'completed', 'failed', 'expired'].includes(pairing.status as string))
+      throw new NativeError(502, 'Invalid pairing status');
+    if (pairing.mode !== undefined && !['', 'multi', 'single'].includes(pairing.mode as string))
+      throw new NativeError(502, 'Invalid pairing mode');
+    if (pairing.platforms !== undefined && (!Array.isArray(pairing.platforms) || pairing.platforms.length > 3 || pairing.platforms.some(p => !['kugou', 'netease', 'qq'].includes(p as string))))
+      throw new NativeError(502, 'Invalid pairing platforms');
+    for (const key of ['qr', 'code', 'computerName', 'error']) if (pairing[key] !== undefined) fields(pairing, [key], 'string');
+    if (pairing.expiresAt !== undefined && (typeof pairing.expiresAt !== 'number' || !Number.isFinite(pairing.expiresAt) || pairing.expiresAt < 0))
+      throw new NativeError(502, 'Invalid pairing expiry');
+    if (pairing.results !== undefined) {
+      if (!Array.isArray(pairing.results) || pairing.results.length > 3) throw new NativeError(502, 'Invalid pairing results');
+      for (const row of pairing.results) {
+        const entry = object(row);
+        if (!['kugou', 'netease', 'qq'].includes(entry.platform as string)) throw new NativeError(502, 'Invalid pairing result platform');
+        fields(entry, ['ok'], 'boolean');
+        if (entry.user !== undefined) fields(entry, ['user'], 'string');
+        if (entry.error !== undefined) fields(entry, ['error'], 'string');
       }
     }
   }
   const now = object(v.now); fields(now, ['name', 'artist', 'cover'], 'string');
   if (now.sourceTrackId !== undefined) fields(now, ['sourceTrackId'], 'string');
   validateMusicPlatforms(now, isExternalMusicPlatform(now.platform) ? now.platform : undefined, true);
-  if(now.liked !== undefined) fields(now, ['liked'], 'boolean');
-  if(now.canFavorite !== undefined) fields(now, ['canFavorite'], 'boolean');
+  if (now.liked !== undefined) fields(now, ['liked'], 'boolean');
+  if (now.canFavorite !== undefined) fields(now, ['canFavorite'], 'boolean');
   const menu = object(v.menu); fields(menu, ['id'], 'string'); fields(menu, ['liked', 'canFavorite'], 'boolean'); validateRows(menu.playlists);
-  if(menu.providers !== undefined) {
-    if(!Array.isArray(menu.providers) || menu.providers.length>3)throw new NativeError(502,'Invalid song menu providers');
-    const platforms=new Set();
-    for(const entry of menu.providers) {
-      const provider=object(entry);
-      if(!['kugou','netease','qq'].includes(provider.platform as string) || platforms.has(provider.platform))throw new NativeError(502,'Invalid song menu platform');
-      platforms.add(provider.platform);fields(provider,['liked','canFavorite'],'boolean');validateRows(provider.playlists);
+  if (menu.providers !== undefined) {
+    if (!Array.isArray(menu.providers) || menu.providers.length > 3) throw new NativeError(502, 'Invalid song menu providers');
+    const platforms = new Set();
+    for (const entry of menu.providers) {
+      const provider = object(entry);
+      if (!['kugou', 'netease', 'qq'].includes(provider.platform as string) || platforms.has(provider.platform)) throw new NativeError(502, 'Invalid song menu platform');
+      platforms.add(provider.platform); fields(provider, ['liked', 'canFavorite'], 'boolean'); validateRows(provider.playlists);
     }
   }
   const operation = object(v.operation); fields(operation, ['id', 'status', 'kind', 'error'], 'string');
@@ -293,12 +295,24 @@ export function parseLyrics(value: unknown): Lyrics {
   if (isExternalMusicPlatform(v.platform) && externalTrackPlatform(v.id as string) !== v.platform)
     throw new NativeError(502, 'Invalid external lyrics identity');
   if (!['', 'lrc-file', 'embedded', 'online', 'cache', 'matched'].includes(v.origin as string)) throw new NativeError(502, 'Invalid lyrics origin');
-  if (v.offsetMs !== undefined && (!Number.isInteger(v.offsetMs) || Math.abs(v.offsetMs as number)>600000)) throw new NativeError(502, 'Invalid lyrics offset');
+  if (v.offsetMs !== undefined && (!Number.isInteger(v.offsetMs) || Math.abs(v.offsetMs as number) > 600000)) throw new NativeError(502, 'Invalid lyrics offset');
   if (!['synced', 'plain', 'none'].includes(v.kind as string)) throw new NativeError(502, 'Invalid lyrics kind');
   if (!Array.isArray(v.lines) || v.lines.length > 5000) throw new NativeError(502, 'Invalid lyrics lines');
+  let totalWords = 0;
   for (const entry of v.lines) {
     const line = object(entry); fields(line, ['timeMs'], 'number'); fields(line, ['text'], 'string');
     if (line.translation !== undefined) fields(line, ['translation'], 'string');
+    if (line.words !== undefined) {
+      if (!Array.isArray(line.words) || line.words.length > MAX_WORDS_PER_LINE) throw new NativeError(502, 'Invalid lyrics words');
+      for (const wordEntry of line.words) {
+        const w = object(wordEntry);
+        fields(w, ['textStart', 'textEnd', 'startTimeMs', 'endTimeMs'], 'number');
+      }
+      totalWords += line.words.length;
+      if (totalWords > 100000 || !isValidLineWords(line.text as string, line.words as LyricsWord[])) {
+        throw new NativeError(502, 'Invalid lyrics word timing');
+      }
+    }
   }
   if (v.translation !== undefined && !['available', 'none', 'unknown'].includes(v.translation as string)) throw new NativeError(502, 'Invalid lyrics translation');
   if (v.translationPending !== undefined) fields(v, ['translationPending'], 'boolean');
@@ -314,7 +328,7 @@ export function parseLyrics(value: unknown): Lyrics {
   }
   return value as Lyrics;
 }
-export const safeImage =(value: string) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : '';
+export const safeImage = (value: string) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : '';
 export function createLibraryClient(host: CefTransport) {
   let supportsPaging = true;
   async function getState(page = 1, signal?: AbortSignal, pagedQueue = false): Promise<LibraryState> {
@@ -380,15 +394,15 @@ export function createLibraryClient(host: CefTransport) {
       if (typeof value !== 'string') throw new NativeError(502, 'Invalid image'); return safeImage(value);
     },
     // Poll while status is 'pending'; discard replies whose id is no longer the current song.
-    async lyrics(source: LyricsSource, id: string, signal?: AbortSignal, retryTranslation=false) { return parseLyrics(await request(host, 'library.lyrics', { source, id, ...(retryTranslation?{retryTranslation:true}:{}) }, { signal })); },
+    async lyrics(source: LyricsSource, id: string, signal?: AbortSignal, retryTranslation = false) { return parseLyrics(await request(host, 'library.lyrics', { source, id, ...(retryTranslation ? { retryTranslation: true } : {}) }, { signal })); },
     async discover(platform: BuiltinMusicPlatform, kind: DiscoveryKind, token: string, signal?: AbortSignal): Promise<DiscoveryResult> {
-      const value = object(await request(host, 'library.discover', {platform, kind, token}, {signal}));
-      const {status, rows} = value;
+      const value = object(await request(host, 'library.discover', { platform, kind, token }, { signal }));
+      const { status, rows } = value;
       if (status !== 'pending' && status !== 'completed' && status !== 'failed') throw new NativeError(502, 'Invalid discovery status');
       validateRows(rows);
-      return {status, rows};
+      return { status, rows };
     },
-    playDiscovery: (platform: BuiltinMusicPlatform, id: string, signal?: AbortSignal) => dispatch('library.playDiscovery', {platform, id}, signal),
+    playDiscovery: (platform: BuiltinMusicPlatform, id: string, signal?: AbortSignal) => dispatch('library.playDiscovery', { platform, id }, signal),
     search: (keywords: string, page: number, signal?: AbortSignal, extensionId?: string) =>
       dispatch('library.search', { keywords, page, ...(extensionId ? { extensionId } : {}) }, signal),
     sourceCollections: (extensionId: string, signal?: AbortSignal) => dispatch('library.sourceCollections', { extensionId }, signal),
@@ -406,14 +420,14 @@ export function createLibraryClient(host: CefTransport) {
     queueNext: (source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string, signal?: AbortSignal) => dispatch('library.queueNext', { source, id }, signal),
     queueRemove: (id: string, signal?: AbortSignal) => dispatch('library.queueRemove', { id }, signal),
     queueClear: (signal?: AbortSignal) => dispatch('library.queueClear', {}, signal),
-    recentRemove: (id:string,signal?:AbortSignal) => dispatch('library.recentRemove',{id},signal),
-    recentClear: (signal?:AbortSignal) => dispatch('library.recentClear',{},signal),
+    recentRemove: (id: string, signal?: AbortSignal) => dispatch('library.recentRemove', { id }, signal),
+    recentClear: (signal?: AbortSignal) => dispatch('library.recentClear', {}, signal),
     skip: (delta: -1 | 1, signal?: AbortSignal) => dispatch('library.skip', { delta }, signal),
     menu: (id: string, signal?: AbortSignal) => dispatch('library.menu', { id }, signal),
-    favorite: (id: string, enabled: boolean, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.favorite', { id, enabled, ...(platform ? {platform} : {}) }, signal),
-    add: (id: string, playlistId: string, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.add', { id, playlistId, ...(platform ? {platform} : {}) }, signal),
-    login: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.login', platform ? {platform} : {}, signal),
-    logout: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.logout', platform ? {platform} : {}, signal),
+    favorite: (id: string, enabled: boolean, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.favorite', { id, enabled, ...(platform ? { platform } : {}) }, signal),
+    add: (id: string, playlistId: string, signal?: AbortSignal, platform?: MusicPlatform) => dispatch('library.add', { id, playlistId, ...(platform ? { platform } : {}) }, signal),
+    login: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.login', platform ? { platform } : {}, signal),
+    logout: (signal?: AbortSignal, platform?: BuiltinMusicPlatform) => dispatch('library.logout', platform ? { platform } : {}, signal),
     pairStart: (mode: 'multi' | 'single', platform?: BuiltinMusicPlatform, signal?: AbortSignal) =>
       dispatch('library.pairStart', mode === 'single' && platform ? { mode: 'single', platform } : { mode: 'multi' }, signal),
     pairStop: (signal?: AbortSignal) => dispatch('library.pairStop', {}, signal),
