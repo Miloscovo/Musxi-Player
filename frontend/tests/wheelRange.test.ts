@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { normalizeSeekMs } from '../src/composables/seekInteraction.ts';
 import { bindWheelRange } from '../src/composables/wheelRange.ts';
 
 let nextFrame = 0;
@@ -101,4 +102,143 @@ test('smooth preview waits for the native position instead of snapping back afte
     actual = null; advanceFrame(); assert.equal(draft, 15000);
     actual = 15000; advanceFrame(); assert.equal(draft, null);
   } finally { stop(); }
+});
+
+test('invert option increases value on scroll up and decreases on scroll down', async () => {
+  const input = Object.assign(new EventTarget(), { disabled: false, min: '0', max: '100', value: '50' });
+  let actual = 50; let draft: number | null = null; const calls: number[] = [];
+  const stop = bindWheelRange(
+    input as HTMLInputElement,
+    async value => { calls.push(value); },
+    value => { draft = value; },
+    () => actual,
+    5,
+    1,
+    { invert: true },
+  );
+  try {
+    input.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -120 }));
+    await new Promise(resolve => setTimeout(resolve, 110));
+    advanceFrame();
+    assert.deepEqual(calls, [55]);
+    assert.equal(draft, 55);
+    actual = 55; advanceFrame(); assert.equal(draft, null);
+
+    input.value = '55';
+    input.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: 120 }));
+    await new Promise(resolve => setTimeout(resolve, 110));
+    advanceFrame();
+    assert.deepEqual(calls, [55, 50]);
+    actual = 50; advanceFrame(); assert.equal(draft, null);
+  } finally { stop(); }
+});
+
+test('container option listens for wheel events dispatched on the outer wrapper', async () => {
+  const container = new EventTarget();
+  const input = Object.assign(new EventTarget(), { parentElement: container, disabled: false, min: '0', max: '100', value: '40' });
+  let actual = 40; let draft: number | null = null; const calls: number[] = [];
+  const stop = bindWheelRange(
+    input as unknown as HTMLInputElement,
+    async value => { calls.push(value); },
+    value => { draft = value; },
+    () => actual,
+    5,
+    1,
+    { invert: true, container },
+  );
+  try {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -120 });
+    container.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    await new Promise(resolve => setTimeout(resolve, 110));
+    advanceFrame();
+    assert.deepEqual(calls, [45]);
+    assert.equal(draft, 45);
+    actual = 45; advanceFrame(); assert.equal(draft, null);
+  } finally { stop(); }
+});
+
+test('onCancel callback fires on pointerdown, click, and teardown', () => {
+  const controls = new EventTarget();
+  const input = Object.assign(new EventTarget(), { parentElement: controls, disabled: false, min: '0', max: '100', value: '50' });
+  let cancelled = 0;
+  const stop = bindWheelRange(
+    input as unknown as HTMLInputElement,
+    async () => {},
+    () => {},
+    () => 50,
+    5,
+    1,
+    { onCancel: () => { cancelled += 1; } },
+  );
+  controls.dispatchEvent(new Event('pointerdown'));
+  assert.equal(cancelled, 1);
+  controls.dispatchEvent(new Event('click'));
+  assert.equal(cancelled, 2);
+  stop();
+  assert.equal(cancelled, 3);
+});
+
+test('cancelRef interrupts wheel seek at 24ms, 32ms, and 79ms with integer-only commits and no stale overwrite', async () => {
+  for (const interruptAtMs of [24, 32, 79]) {
+    const input = Object.assign(new EventTarget(), { disabled: false, min: '0', max: '180000', value: '30000' });
+    const calls: number[] = [];
+    let draft: number | null = null;
+    const cancelRef: { current: (() => void) | null } = { current: null };
+    const stop = bindWheelRange(
+      input as HTMLInputElement,
+      async value => { calls.push(value); },
+      value => { draft = value; },
+      () => calls.at(-1) ?? 30000,
+      5000,
+      1000,
+      { cancelRef },
+    );
+    try {
+      const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: 120 });
+      input.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true);
+      advanceFrame(interruptAtMs);
+      assert.ok(draft !== null && draft > 30000 && draft < 35000, `expected interpolated draft at ${interruptAtMs}ms, got ${draft}`);
+      assert.equal(typeof cancelRef.current, 'function');
+
+      const arrowTarget = normalizeSeekMs(draft - 5000, 180000);
+      cancelRef.current!();
+      assert.equal(draft, null);
+      calls.push(arrowTarget);
+
+      await new Promise(resolve => setTimeout(resolve, 110));
+      assert.deepEqual(calls, [arrowTarget]);
+      for (const value of calls) {
+        assert.equal(Number.isInteger(value) && value >= 0, true, `expected unsigned integer seek, got ${value}`);
+      }
+    } finally {
+      stop();
+      assert.equal(cancelRef.current, null);
+    }
+  }
+});
+
+test('integer-step wheel rounds target even when starting from a fractional input value', async () => {
+  const input = Object.assign(new EventTarget(), { disabled: false, min: '0', max: '180000', value: '30000.4' });
+  const calls: number[] = [];
+  let draft: number | null = null;
+  const stop = bindWheelRange(
+    input as HTMLInputElement,
+    async value => { calls.push(value); },
+    value => { draft = value; },
+    () => calls.at(-1) ?? 30000,
+    5000,
+    1000,
+  );
+  try {
+    input.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: 120 }));
+    await new Promise(resolve => setTimeout(resolve, 110));
+    advanceFrame();
+    assert.deepEqual(calls, [35000]);
+    assert.equal(Number.isInteger(calls[0]), true);
+    assert.equal(draft, null);
+  } finally {
+    stop();
+  }
 });

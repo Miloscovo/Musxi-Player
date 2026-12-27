@@ -5,11 +5,59 @@ export type Message = { text: string; error?: boolean; token?: string };
 type VisibleMessage = Message & { id: number };
 
 function TimedAlert({ message, onExpire }: { message: VisibleMessage; onExpire: (id: number) => void }) {
+  const toastRef = useRef<HTMLDivElement>(null);
+  const remainingRef = useRef(3000);
+  const startRef = useRef(0);
+  const timerRef = useRef<number | undefined>(undefined);
+  const pausedRef = useRef(false);
+
+  const startTimer = () => {
+    if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
+    startRef.current = performance.now();
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = undefined;
+      onExpire(message.id);
+    }, Math.max(0, remainingRef.current));
+  };
+
   useEffect(() => {
-    const timer = window.setTimeout(() => onExpire(message.id), 3000);
-    return () => window.clearTimeout(timer);
+    if (toastRef.current?.matches(':hover')) {
+      pausedRef.current = true;
+    } else {
+      pausedRef.current = false;
+      startTimer();
+    }
+    return () => {
+      if (timerRef.current !== undefined) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = undefined;
+      }
+    };
   }, [message.id, onExpire]);
-  return <Toast variant={message.error ? 'destructive' : 'default'} role={message.error ? 'alert' : 'status'}>
+
+  function handleMouseEnter() {
+    if (pausedRef.current) return;
+    pausedRef.current = true;
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+      remainingRef.current = Math.max(0, remainingRef.current - (performance.now() - startRef.current));
+    }
+  }
+
+  function handleMouseLeave() {
+    if (!pausedRef.current) return;
+    pausedRef.current = false;
+    startTimer();
+  }
+
+  return <Toast
+    ref={toastRef}
+    variant={message.error ? 'destructive' : 'default'}
+    role={message.error ? 'alert' : 'status'}
+    onMouseEnter={handleMouseEnter}
+    onMouseLeave={handleMouseLeave}
+  >
     <ToastDescription>{message.text}</ToastDescription>
   </Toast>;
 }

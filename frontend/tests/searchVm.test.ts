@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { settleSearch } from '../src/composables/useSearchResults.ts';
+import { resolveSearchRequest, settleSearch } from '../src/composables/useSearchResults.ts';
 import { createDemoLibrary, demoSongs } from '../src/demo/data.ts';
 import { createOperationGate } from '../src/viewmodels/searchVm.ts';
 
@@ -55,6 +55,7 @@ test('settleSearch preserves pending boundary and clears operation cleanly on co
     operation: { ...baseState.operation, status: 'completed' },
   });
   assert.equal(completed.operation, null);
+  assert.equal(completed.status, 'completed');
   assert.equal(completed.more, true);
   assert.deepEqual(completed.rows, [songA]);
 
@@ -64,6 +65,42 @@ test('settleSearch preserves pending boundary and clears operation cleanly on co
     operation: { ...baseState.operation, status: 'failed' },
   });
   assert.equal(failed.operation, null);
+  assert.equal(failed.status, 'failed');
   assert.equal(failed.more, false);
   assert.deepEqual(failed.rows, []);
+
+  const cancelled = settleSearch(request, {
+    ...baseState,
+    operation: { ...baseState.operation, status: 'cancelled' },
+  });
+  assert.equal(cancelled.operation, null);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.more, false);
+  assert.deepEqual(cancelled.rows, []);
+});
+
+test('resolveSearchRequest marks missing operation id as failed and keeps valid id pending', () => {
+  const baseRequest = {
+    query: 'test',
+    source: '',
+    page: 1,
+    rows: [],
+    more: true,
+    before: '',
+    operation: '',
+    status: 'pending' as const,
+  };
+
+  const failed = resolveSearchRequest(baseRequest, null, 'op-1');
+  assert.equal(failed.operation, null);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.more, false);
+  assert.equal(failed.before, 'op-1');
+  assert.equal(!!failed && failed.operation !== null, false);
+
+  const pending = resolveSearchRequest(baseRequest, 'op-2', 'op-1');
+  assert.equal(pending.operation, 'op-2');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.before, 'op-1');
+  assert.equal(!!pending && pending.operation !== null, true);
 });
