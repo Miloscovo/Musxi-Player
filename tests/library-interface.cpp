@@ -926,5 +926,47 @@ int main(int argc,char** argv) try {
         require(offReply.at("mode")=="off" && sleepTimerMode==SleepTimerMode::Off,
             "sleepTimer off mode invalid");
     }
+    {
+        // Codex audit regressions: 64-bit integer narrowing, no-op queueMove, idle exclusiveMode, EndOfTrack track change.
+        playbackQueue.replace(Json::array({
+            {{"id","local:rg1"},{"name","R1"}},
+            {{"id","local:rg2"},{"name","R2"}}
+        }));
+        playbackQueue.select(0);
+        const auto version=Json::parse(invoke("library.getState").json).at("queueVersion").get<std::string>();
+        require(invoke("library.queueMove",{{"fromIndex",4294967296LL},{"toIndex",1},{"version",version}}).code==400,
+            "queueMove narrowed 64-bit fromIndex");
+        require(cloudQueue[0]["id"]=="local:rg1" && cloudQueue[1]["id"]=="local:rg2",
+            "queueMove overflow mutated queue");
+        const auto noopReply=invoke("library.queueMove",{{"fromIndex",0},{"toIndex",0},{"version",version}});
+        require(noopReply.code==0 && Json::parse(noopReply.json).at("version").get<std::string>()==version,
+            "queueMove no-op changed version");
+        require(invoke("library.setSleepTimer",{{"mode","minutes"},{"minutes",4294967297LL}}).code==400,
+            "sleepTimer narrowed 64-bit minutes");
+        require(invoke("library.setEqualizer",{{"gains",Json::array({4294967308LL,0,0})}}).code==400,
+            "EQ narrowed 64-bit gain");
+        require(playbackEqualizer==musxi::EqualizerGains{0,0,0},"EQ overflow mutated gains");
+        playbackExclusive=true;
+        const auto idleInfo=Json::parse(invoke("library.getAudioInfo").json);
+        require(idleInfo.at("sampleRate").get<int>()==0 && idleInfo.at("exclusiveMode").get<bool>()==false,
+            "idle audio info reported exclusiveMode active");
+        playbackExclusive=false;
+        opened=true;audioTrackId="local:rg1";
+        require(invoke("library.setSleepTimer",{{"mode","end_of_track"}}).code==0,"arm end_of_track failed");
+        require(sleepTimerMode==SleepTimerMode::EndOfTrack && sleepTimerArmedOpened,"end_of_track not bound to opened track");
+        onSleepTimerTrackChanged("local:rg2");
+        require(sleepTimerMode==SleepTimerMode::Off && !sleepTimerArmedOpened,"end_of_track survived manual track change");
+        opened=false;audioTrackId.clear();
+        // ST-R01: EndOfTrack armed while idle binds when a pending track is adopted, then clears on manual switch.
+        require(invoke("library.setSleepTimer",{{"mode","end_of_track"}}).code==0,"arm idle end_of_track failed");
+        require(sleepTimerMode==SleepTimerMode::EndOfTrack && !sleepTimerArmedOpened,"idle end_of_track unexpectedly bound");
+        opened=true;audioTrackId="local:rg1";
+        commitPlaybackSelection({"local:rg1",*playbackQueue.entryAt(0)},cloudQueue[0],false);
+        require(sleepTimerArmedOpened && sleepTimerTrackId=="local:rg1","end_of_track did not bind on adopted track");
+        onSleepTimerTrackChanged("local:rg2");
+        require(sleepTimerMode==SleepTimerMode::Off && !sleepTimerArmedOpened,"adopted end_of_track survived manual track change");
+        ordinaryOutput.reset();opened=false;audioTrackId.clear();
+        playbackQueue.clear();
+    }
     std::cout<<"PASS library boundary, pagination, operation lifecycle and redaction\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

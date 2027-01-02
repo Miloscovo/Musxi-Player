@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { native } from '../../native/client';
+import { useEffect, useState } from 'react';
+import { formatUserError } from '../../lib/formatUserError';
 import type { SleepTimerState } from '../../native/library';
+import { usePlayerMeta } from '../../stores/playerStore';
+import { sleepTimerStore, useSleepTimer, type SleepTimerParams } from '../../stores/sleepTimerStore';
 import PlayerControl from '../PlayerControl';
 import { Button } from '../ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
@@ -24,66 +26,47 @@ export default function SleepTimerButton({
   onNotice?: (text: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [timer, setTimer] = useState<SleepTimerState | null>(null);
-  const [supported, setSupported] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  const loadTimer = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const next = await native.library.getSleepTimer(signal);
-      if (signal?.aborted) return;
-      if (next === null) {
-        setSupported(false);
-        return;
-      }
-      setSupported(true);
-      setTimer(next);
-    } catch {
-      // Ignore transient poll errors.
-    }
-  }, []);
+  const { timer, supported, busy } = useSleepTimer();
+  const trackKey = usePlayerMeta(meta => `${meta.state?.trackId || ''}:${meta.state?.playing ? '1' : '0'}`);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadTimer(controller.signal);
-    return () => controller.abort();
-  }, [loadTimer]);
-
-  useEffect(() => {
-    if (!open && timer?.mode !== 'minutes') return;
+    if (!open && timer?.mode !== 'minutes' && timer?.mode !== 'end_of_track') return;
     const interval = window.setInterval(() => {
-      void loadTimer();
+      void sleepTimerStore.refresh();
     }, open ? 5000 : 15000);
     return () => window.clearInterval(interval);
-  }, [open, timer?.mode, loadTimer]);
+  }, [open, timer?.mode]);
+
+  useEffect(() => {
+    if (timer?.mode !== 'end_of_track') return;
+    const controller = new AbortController();
+    void sleepTimerStore.refresh(controller.signal);
+    return () => controller.abort();
+  }, [trackKey, timer?.mode]);
 
   if (!supported) return null;
 
   const active = timer !== null && timer.mode !== 'off';
   const badge = timer ? formatRemaining(timer) : '';
 
-  const apply = async (
-    params: { mode: 'off' } | { mode: 'end_of_track' } | { mode: 'minutes'; minutes: number },
-    message: string,
-  ) => {
+  const apply = async (params: SleepTimerParams, message: string) => {
     if (busy) return;
-    setBusy(true);
     try {
-      const next = await native.library.setSleepTimer(params);
-      if (next === null) {
-        setSupported(false);
+      const result = await sleepTimerStore.setTimer(params);
+      if (result.status === 'busy') return;
+      if (result.status === 'unsupported') {
+        onNotice?.('当前版本不支持定时关闭');
         return;
       }
-      setTimer(next);
       setOpen(false);
       onNotice?.(message);
-    } finally {
-      setBusy(false);
+    } catch (error) {
+      onNotice?.(formatUserError(error, '设置定时关闭失败', 96));
     }
   };
 
   return (
-    <Popover open={open} onOpenChange={next => { setOpen(next); if (next) void loadTimer(); }}>
+    <Popover open={open} onOpenChange={next => { setOpen(next); if (next) void sleepTimerStore.refresh(); }}>
       <PopoverTrigger asChild>
         <PlayerControl
           variant="unstyled"

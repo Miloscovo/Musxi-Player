@@ -31,10 +31,19 @@ const EQ_BANDS: readonly { index: 0 | 1 | 2; label: string; freq: string }[] = [
   { index: 2, label: '高音', freq: '6 kHz' },
 ];
 
+const EQ_ADJUST_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
+]);
+
+function eqEqual(a: EqualizerGains, b: EqualizerGains): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
 export default function PlaybackSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draftEq, setDraftEq] = useState<EqualizerGains | null>(null);
   const draftEqRef = useRef<EqualizerGains | null>(null);
+  const confirmedEqRef = useRef<EqualizerGains | null>(null);
   draftEqRef.current = draftEq;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,8 +54,11 @@ export default function PlaybackSettings() {
     const controller = new AbortController();
     native.library.getPlaybackSettings(controller.signal).then(next => {
       if (!controller.signal.aborted && mountedRef.current) {
+        const eq = next.equalizer ?? null;
+        confirmedEqRef.current = eq;
+        draftEqRef.current = eq;
         setSettings(next);
-        setDraftEq(next.equalizer ?? null);
+        setDraftEq(eq);
       }
     }).catch(e => {
       if (!controller.signal.aborted && mountedRef.current) setError(formatUserError(e, '读取播放设置失败', 96));
@@ -63,11 +75,19 @@ export default function PlaybackSettings() {
     try {
       const next = await request();
       if (mountedRef.current) {
+        const eq = next.equalizer ?? null;
+        confirmedEqRef.current = eq;
+        draftEqRef.current = eq;
         setSettings(next);
-        setDraftEq(next.equalizer ?? null);
+        setDraftEq(eq);
       }
     } catch (e) {
-      if (mountedRef.current) setError(formatUserError(e, fallbackError, 96));
+      if (mountedRef.current) {
+        const confirmed = confirmedEqRef.current;
+        draftEqRef.current = confirmed;
+        setDraftEq(confirmed);
+        setError(formatUserError(e, fallbackError, 96));
+      }
     } finally {
       inflightRef.current = false;
       if (mountedRef.current) setBusy(false);
@@ -134,9 +154,16 @@ export default function PlaybackSettings() {
         const activeEq = draftEq ?? settings.equalizer;
         const isFlat = activeEq[0] === 0 && activeEq[1] === 0 && activeEq[2] === 0;
         const commitEq = (gains: EqualizerGains) => {
+          if (inflightRef.current || busy) return;
+          if (confirmedEqRef.current && eqEqual(gains, confirmedEqRef.current)) return;
           draftEqRef.current = gains;
           setDraftEq(gains);
           void update(() => native.library.setEqualizer(gains), '保存均衡器失败');
+        };
+        const revertEq = () => {
+          const confirmed = confirmedEqRef.current;
+          draftEqRef.current = confirmed;
+          setDraftEq(confirmed);
         };
         return <SettingsCard title="三段均衡器" description="调整低/中/高频段增益（-12 至 +12 dB），切换歌曲后自动保持。">
           <div className="eq-presets" role="group" aria-label="均衡器预设">
@@ -164,7 +191,11 @@ export default function PlaybackSettings() {
                     setDraftEq(next);
                   }}
                   onPointerUp={() => commitEq(draftEqRef.current ?? activeEq)}
-                  onKeyUp={() => commitEq(draftEqRef.current ?? activeEq)}
+                  onPointerCancel={revertEq}
+                  onBlur={() => commitEq(draftEqRef.current ?? activeEq)}
+                  onKeyUp={event => {
+                    if (EQ_ADJUST_KEYS.has(event.key)) commitEq(draftEqRef.current ?? activeEq);
+                  }}
                 />
                 <span className="eq-band-value">{value > 0 ? `+${value}` : value} dB</span>
               </div>;

@@ -104,10 +104,11 @@ class FfmpegBackend final:public IAudioBackend {
                 if(request.path.empty()) {
                     outputInfo_={};
                 } else {
-                    outputInfo_.sampleRate=output.format.sampleRate;
-                    outputInfo_.channels=output.format.channels;
+                    // A default PCM format or a completed track does not imply a live stream.
+                    outputInfo_.sampleRate=output.capacityFrames?output.format.sampleRate:0;
+                    outputInfo_.channels=output.capacityFrames?output.format.channels:0;
                     outputInfo_.outputDeviceId=output.outputDeviceId;
-                    outputInfo_.exclusive=request.exclusive;
+                    outputInfo_.exclusive=output.exclusive;
                     outputInfo_.underruns=output.underruns;
                 }
                 // Seek and device restarts reopen the decoder for the same adopted source.
@@ -123,6 +124,7 @@ class FfmpegBackend final:public IAudioBackend {
                 source=request.source;preparedSeek=seek=request.seek;intent=request.intent;
                 if(released){activePath_.clear();inflightPath_.clear();preparedPath_.clear();inflightNextPath_.clear();}
                 if(request.revision==desired_.revision) {
+                    if(released)outputInfo_={};
                     state_.playing=false;state_.pending=false;state_.phase="failed";state_.error=e.what();
                     events_.push_back({AudioEventKind::Error,state_.generation,{AudioError::BackendFailure,0}});
                 }

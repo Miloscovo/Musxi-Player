@@ -410,7 +410,7 @@ export function createLibraryClient(host: CefTransport) {
       try {
         return parseAudioInfo(await request(host, 'library.getAudioInfo', {}, { signal }));
       } catch (error) {
-        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        if (error instanceof NativeError && error.code === 404) return null;
         throw error;
       }
     },
@@ -418,7 +418,7 @@ export function createLibraryClient(host: CefTransport) {
       try {
         return parseSleepTimer(await request(host, 'library.getSleepTimer', {}, { signal }));
       } catch (error) {
-        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        if (error instanceof NativeError && error.code === 404) return null;
         throw error;
       }
     },
@@ -426,7 +426,7 @@ export function createLibraryClient(host: CefTransport) {
       try {
         return parseSleepTimer(await request(host, 'library.setSleepTimer', params, { signal }));
       } catch (error) {
-        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        if (error instanceof NativeError && error.code === 404) return null;
         throw error;
       }
     },

@@ -53,12 +53,46 @@ export function createDemoTransport(): CefTransport {
   });
   const platformLikes = new Map<MusicPlatform,Set<string>>();
   const listeners = new Map<number, (reply: string) => void>();
+  const libraryChangeListeners = new Map<number, (reply: string) => void>();
+  let libraryChangeRevision = 0;
   let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }], replayGain: false, exclusiveMode: false, equalizer: [0, 0, 0] as [number, number, number] };
   let queueRevision = 1;
+  const bumpQueueRevision = () => { queueRevision++; };
   let sleepTimer: { mode: 'off' | 'minutes' | 'end_of_track'; deadlineMs: number; targetEpochMs: number } = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
-  const sleepTimerView = () => sleepTimer.mode === 'minutes'
-    ? { mode: 'minutes', remainingMs: Math.max(0, sleepTimer.deadlineMs - Date.now()), targetEpochMs: sleepTimer.targetEpochMs }
-    : { mode: sleepTimer.mode, remainingMs: 0, targetEpochMs: 0 };
+  let sleepDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearSleepDeadlineTimer = () => {
+    if (sleepDeadlineTimer !== undefined) {
+      clearTimeout(sleepDeadlineTimer);
+      sleepDeadlineTimer = undefined;
+    }
+  };
+  const emitLibraryChanged = () => {
+    const reply = JSON.stringify({ version: 1, event: 'library.changed', revision: ++libraryChangeRevision });
+    for (const listener of libraryChangeListeners.values()) listener(reply);
+  };
+  const expireCountdownSleepTimer = () => {
+    if (sleepTimer.mode !== 'minutes') return;
+    clearSleepDeadlineTimer();
+    sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+    if (player.opened) {
+      player.playing = false;
+      player.requestedPlaying = false;
+      player.phase = 'paused';
+      library.notice = '定时关闭时间已到，已暂停播放';
+    } else {
+      library.notice = '定时关闭时间已到';
+    }
+    emit('player.stateChanged');
+    emitLibraryChanged();
+  };
+  const sleepTimerView = () => {
+    if (sleepTimer.mode === 'minutes' && Date.now() >= sleepTimer.deadlineMs) {
+      expireCountdownSleepTimer();
+    }
+    return sleepTimer.mode === 'minutes'
+      ? { mode: 'minutes', remainingMs: Math.max(0, sleepTimer.deadlineMs - Date.now()), targetEpochMs: sleepTimer.targetEpochMs }
+      : { mode: sleepTimer.mode, remainingMs: 0, targetEpochMs: 0 };
+  };
   const queueVersionStr = () => `demo-${queueRevision}`;
   let requestId = 0, operationId = 0;
   let localId = 0;
@@ -91,23 +125,29 @@ export function createDemoTransport(): CefTransport {
         const now = Date.now(); player.positionMs = Math.min(player.durationMs, player.positionMs + now - lastTick); lastTick = now;
         if (player.positionMs >= player.durationMs) {
           if (sleepTimer.mode === 'end_of_track') {
+            clearSleepDeadlineTimer();
             sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
             player.playing = false; player.requestedPlaying = false; player.phase = 'paused';
             library.notice = '本曲播放结束，已暂停播放';
+            emitLibraryChanged();
           } else if (library.playbackOrder === 'repeat-one') player.positionMs = 0;
           else if (queue().length) skip(1);
           else { player.playing = false; player.requestedPlaying = false; player.phase = 'ended'; }
         }
         if (sleepTimer.mode === 'minutes' && Date.now() >= sleepTimer.deadlineMs) {
-          sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
-          player.playing = false; player.requestedPlaying = false; player.phase = 'paused';
-          library.notice = '定时关闭时间已到，已暂停播放';
+          expireCountdownSleepTimer();
+          return;
         }
         emit('player.positionChanged');
       }, 250);
     } else if ((!player.playing || !listeners.size) && timer) { clearInterval(timer); timer = undefined; }
   }
-  function enqueue(song: Track) { if (!queue().some(row => row.id === song.id)) queue().push({ ...song }); }
+  function enqueue(song: Track) {
+    if (!queue().some(row => row.id === song.id)) {
+      queue().push({ ...song });
+      bumpQueueRevision();
+    }
+  }
   function play(song: Track) {
     const recent:Track={...song,platform:song.id.startsWith('local:')?'':song.platform || 'kugou'};
     const key=(row:Track)=>JSON.stringify([row.name,row.artist,row.album || ''].map(value=>value.trim().toLowerCase()));
@@ -225,7 +265,7 @@ export function createDemoTransport(): CefTransport {
         channels: player.opened ? 2 : 0,
         outputDeviceId: playbackSettings.outputDevice,
         outputDeviceName: playbackSettings.outputDevice ? '演示音频设备' : '系统默认',
-        exclusiveMode: playbackSettings.exclusiveMode,
+        exclusiveMode: player.opened ? playbackSettings.exclusiveMode : false,
         replayGain: playbackSettings.replayGain,
         equalizerActive: eq[0] !== 0 || eq[1] !== 0 || eq[2] !== 0,
         equalizer: [...eq],
@@ -234,12 +274,18 @@ export function createDemoTransport(): CefTransport {
     }
     if (command === 'library.getSleepTimer') return sleepTimerView();
     if (command === 'library.setSleepTimer') {
-      if (p.mode === 'off') sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
-      else if (p.mode === 'end_of_track') sleepTimer = { mode: 'end_of_track', deadlineMs: 0, targetEpochMs: 0 };
-      else if (p.mode === 'minutes' && Number.isInteger(p.minutes) && p.minutes >= 1 && p.minutes <= 480) {
+      if (p.mode === 'off') {
+        clearSleepDeadlineTimer();
+        sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+      } else if (p.mode === 'end_of_track') {
+        clearSleepDeadlineTimer();
+        sleepTimer = { mode: 'end_of_track', deadlineMs: 0, targetEpochMs: 0 };
+      } else if (p.mode === 'minutes' && Number.isInteger(p.minutes) && p.minutes >= 1 && p.minutes <= 480) {
+        clearSleepDeadlineTimer();
         const ms = Number(p.minutes) * 60000;
         const target = Date.now() + ms;
         sleepTimer = { mode: 'minutes', deadlineMs: target, targetEpochMs: target };
+        sleepDeadlineTimer = setTimeout(expireCountdownSleepTimer, ms);
       } else fail('无效定时关闭参数', 400);
       return sleepTimerView();
     }
@@ -310,7 +356,11 @@ export function createDemoTransport(): CefTransport {
       case 'library.playPlaylist': {
         const rows = p.id === 'musxi:cloud-favorites' ? favoriteRows() : p.id === 'musxi:local' ? songs.filter(song => song.id.startsWith('local:')) : lists.get(p.id);
         const available = rows || fail('演示歌单不存在');
-        if (!available.length) return fail('演示歌单为空'); available.forEach(enqueue); play(available[0]); break;
+        if (!available.length) return fail('演示歌单为空');
+        const prevRev = queueRevision;
+        available.forEach(enqueue);
+        if (queueRevision === prevRev) bumpQueueRevision();
+        play(available[0]); break;
       }
       case 'library.importLocal':
         if (!lists.has('local-folder:demo')) {
@@ -327,7 +377,9 @@ export function createDemoTransport(): CefTransport {
         const removed=new Set((lists.get(p.id) || []).map(song=>song.id));
         lists.delete(p.id);library.localPlaylists=library.localPlaylists!.filter(list=>list.id!==p.id);
         for(let index=songs.length-1;index>=0;index--)if(removed.has(songs[index].id))songs.splice(index,1);
+        const prevQueueLen=queue().length;
         library.queue=queue().filter(song=>!removed.has(song.id));
+        if(library.queue.length!==prevQueueLen)bumpQueueRevision();
         if(library.playlistId===p.id){library.playlistId='musxi:local';library.playlistName='本地歌曲整合';}
         library.notice='已移除音乐文件夹，磁盘文件未删除。';break;
       }
@@ -337,7 +389,9 @@ export function createDemoTransport(): CefTransport {
         for(const list of scopes){const rows=(lists.get(list.id) || []).filter(song=>song.id!==p.id);lists.set(list.id,rows);list.count=rows.length;}
         if(!library.localPlaylists!.some(list=>lists.get(list.id)?.some(song=>song.id===p.id))) {
           const index=songs.findIndex(song=>song.id===p.id);if(index>=0)songs.splice(index,1);
+          const prevQueueLen=queue().length;
           library.queue=queue().filter(song=>song.id!==p.id);
+          if(library.queue.length!==prevQueueLen)bumpQueueRevision();
         }
         library.notice='已从歌单移除歌曲，磁盘文件未删除。';break;
       }
@@ -350,17 +404,17 @@ export function createDemoTransport(): CefTransport {
         if (from !== to) {
           const [moved] = rows.splice(from, 1);
           rows.splice(to, 0, moved);
-          queueRevision++;
+          bumpQueueRevision();
         }
         return { id: String(++operationId), version: queueVersionStr(), currentIndex: rows.findIndex(row => row.id === player.trackId) };
       }
       case 'library.queueNext': {
         const song = track(p.id); if (song.id === player.trackId) fail('歌曲正在播放');
         library.queue = queue().filter(row => row.id !== p.id);
-        queue().splice(queue().findIndex(row => row.id === player.trackId) + 1, 0, { ...song }); queueRevision++; break;
+        queue().splice(queue().findIndex(row => row.id === player.trackId) + 1, 0, { ...song }); bumpQueueRevision(); break;
       }
-      case 'library.queueRemove': library.queue = queue().filter(row => row.id !== p.id); queueRevision++; break;
-      case 'library.queueClear': library.queue = []; queueRevision++; break;
+      case 'library.queueRemove': library.queue = queue().filter(row => row.id !== p.id); bumpQueueRevision(); break;
+      case 'library.queueClear': library.queue = []; bumpQueueRevision(); break;
       case 'library.recentRemove': library.recent=library.recent!.filter(row=>row.id!==p.id);break;
       case 'library.recentClear': library.recent=[];break;
       case 'library.skip': skip(p.delta); break;
@@ -428,11 +482,12 @@ export function createDemoTransport(): CefTransport {
         const { version, command, params } = JSON.parse(query.request);
         if (version !== 1) fail('无效协议版本', 400);
         if (command === 'player.subscribe' && query.persistent) { listeners.set(id, query.onSuccess); emit(); }
+        else if (command === 'changes.subscribe' && query.persistent && params?.domain === 'library') { libraryChangeListeners.set(id, query.onSuccess); }
         else if (command === 'desktopLyrics.subscribe') { desktopListeners.set(id, query.onSuccess); query.onSuccess(JSON.stringify({ version: 1, event: 'desktopLyrics.changed', state: desktop })); }
         else query.onSuccess(JSON.stringify({ version: 1, result: run(command, params || {}) }));
       } catch (error) { query.onFailure(error instanceof NativeError ? error.code : 400, error instanceof Error ? error.message : '演示请求失败'); }
       return id;
     },
-    cefQueryCancel(id) { listeners.delete(id); desktopListeners.delete(id); emit(); }
+    cefQueryCancel(id) { listeners.delete(id); libraryChangeListeners.delete(id); desktopListeners.delete(id); emit(); }
   };
 }

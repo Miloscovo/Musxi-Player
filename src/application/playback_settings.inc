@@ -3,13 +3,27 @@ bool playbackReplayGain=false,playbackExclusive=false;
 musxi::EqualizerGains playbackEqualizer{0,0,0};
 bool validAudioQuality(const std::string& quality) {return quality=="128" || quality=="320" || quality=="flac" || quality=="netease:hires" || quality=="netease:jyeffect" || quality=="kugou:high";}
 bool validDefaultQuality(const std::string& quality) {return quality=="128" || quality=="320" || quality=="flac" || quality=="best";}
+bool parseJsonIntInRange(const Json& value,int minVal,int maxVal,int& out) {
+    if(value.is_number_unsigned()) {
+        const auto u=value.get<std::uint64_t>();
+        if((minVal>0 && u<static_cast<std::uint64_t>(minVal)) || maxVal<0 || u>static_cast<std::uint64_t>(maxVal))return false;
+        out=static_cast<int>(u);
+        return true;
+    }
+    if(value.is_number_integer()) {
+        const auto s=value.get<std::int64_t>();
+        if(s<minVal || s>maxVal)return false;
+        out=static_cast<int>(s);
+        return true;
+    }
+    return false;
+}
 bool parseEqualizerGains(const Json& value,musxi::EqualizerGains& out) {
     if(!value.is_array() || value.size()!=3)return false;
     musxi::EqualizerGains next{};
     for(size_t i=0;i<3;++i) {
-        if(!value[i].is_number_integer())return false;
-        const int db=value[i].get<int>();
-        if(db<-12 || db>12)return false;
+        int db=0;
+        if(!parseJsonIntInRange(value[i],-12,12,db))return false;
         next[i]=db;
     }
     out=next;return true;

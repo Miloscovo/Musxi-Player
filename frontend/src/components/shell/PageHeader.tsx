@@ -128,7 +128,6 @@ export default function PageHeader({
             variant="unstyled"
             className="playlist-play-button"
             disabled={syncLibraryDisabled}
-            aria-label="同步歌单"
             onClick={onSyncLibrary}
           >
             {syncLibraryDisabled ? '同步中…' : '同步歌单'}

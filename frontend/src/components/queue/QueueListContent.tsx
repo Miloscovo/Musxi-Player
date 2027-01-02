@@ -10,6 +10,13 @@ import CoverImage from '../CoverImage';
 import { Button } from '../ui/button';
 
 const COVER_ROOT_MARGIN = '120px 0px';
+const QUEUE_DRAG_MIME = 'application/x-musxi-queue-row';
+
+interface DragSession {
+  index: number;
+  rowKey: string;
+  version: string;
+}
 
 function formatQueueDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -33,8 +40,9 @@ export default function QueueListContent({
 }: QueueListContentProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; position: 'before' | 'after' } | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<{ targetIndex: number; entryId?: string; trackId: string } | null>(null);
   const isPlaying = usePlayerMeta(meta => !!meta.state?.playing);
   const queue = useQueueVm({ library, open });
   const {
@@ -44,6 +52,7 @@ export default function QueueListContent({
     currentIndex,
     currentPage,
     pageStart,
+    pageSize,
     listKey,
     snapshot,
     tracks,
@@ -53,6 +62,7 @@ export default function QueueListContent({
     canReorder,
     pending,
     currentId,
+    queueVersion,
     isCurrentRow,
     canPlayRow,
     goToPage,
@@ -92,6 +102,39 @@ export default function QueueListContent({
   }, [open]);
 
   useEffect(() => () => resetPageSelection(), [resetPageSelection]);
+
+  useEffect(() => {
+    if (!open) setPendingFocus(null);
+    setDragSession(null);
+    setDropTarget(null);
+  }, [open, listKey, queueVersion]);
+
+  useEffect(() => {
+    if (!dragSession) return;
+    const clearDrag = () => {
+      setDragSession(null);
+      setDropTarget(null);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, [dragSession]);
+
+  useEffect(() => {
+    if (!pendingFocus || !tracks?.length) return;
+    const row = listRef.current?.querySelector<HTMLElement>(`li.queue-row[data-queue-index="${pendingFocus.targetIndex}"]`);
+    if (!row) return;
+    const rowEntryId = row.getAttribute('data-queue-entry-id') || undefined;
+    const rowTrackId = row.getAttribute('data-track-id') || '';
+    if (pendingFocus.entryId ? rowEntryId !== pendingFocus.entryId : rowTrackId !== pendingFocus.trackId) return;
+    setPendingFocus(null);
+    const control = row.querySelector<HTMLButtonElement>('.queue-play') ?? row.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    control?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }, [pendingFocus, tracks, page, listKey]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -188,20 +231,24 @@ export default function QueueListContent({
             <li
               key={rowKey}
               ref={current ? currentRow : undefined}
-              className={`queue-row${current ? ' current' : ''}${dragIndex === globalIndex ? ' dragging' : ''}`}
+              className={`queue-row${current ? ' current' : ''}${dragSession?.index === globalIndex && dragSession.version === queueVersion ? ' dragging' : ''}`}
               draggable={canReorder}
+              data-queue-index={globalIndex}
+              data-track-id={track.id}
               data-drop-position={dropTarget?.index === globalIndex ? dropTarget.position : undefined}
               data-queue-entry-id={sourceSlot.entryId}
               data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
               data-unavailable={cannotPlay ? 'true' : undefined}
               onDragStart={event => {
-                if (!canReorder) return;
-                setDragIndex(globalIndex);
+                if (!canReorder || !queueVersion) return;
+                setDragSession({ index: globalIndex, rowKey, version: queueVersion });
                 event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData(QUEUE_DRAG_MIME, JSON.stringify({ index: globalIndex, version: queueVersion }));
                 event.dataTransfer.setData('text/plain', String(globalIndex));
               }}
               onDragOver={event => {
-                if (!canReorder || dragIndex === null || dragIndex === globalIndex) return;
+                const validType = !event.dataTransfer.types.length || event.dataTransfer.types.includes(QUEUE_DRAG_MIME);
+                if (!canReorder || !dragSession || !validType || dragSession.version !== queueVersion || dragSession.index === globalIndex) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -209,30 +256,41 @@ export default function QueueListContent({
                 setDropTarget(prev => (prev?.index === globalIndex && prev.position === position ? prev : { index: globalIndex, position }));
               }}
               onDrop={event => {
-                if (!canReorder || dragIndex === null) return;
+                const validType = !event.dataTransfer.types.length || event.dataTransfer.types.includes(QUEUE_DRAG_MIME);
+                if (!canReorder || !dragSession || !validType) return;
                 event.preventDefault();
                 const rect = event.currentTarget.getBoundingClientRect();
                 const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
                 const rawTarget = position === 'after' ? globalIndex + 1 : globalIndex;
-                const toIndex = dragIndex < rawTarget ? rawTarget - 1 : rawTarget;
-                const fromIndex = dragIndex;
-                setDragIndex(null);
+                const toIndex = dragSession.index < rawTarget ? rawTarget - 1 : rawTarget;
+                const { index: fromIndex, version: expectedVersion } = dragSession;
+                setDragSession(null);
                 setDropTarget(null);
-                if (fromIndex !== toIndex) void moveTrack(fromIndex, toIndex);
+                if (expectedVersion !== queueVersion) return;
+                if (fromIndex !== toIndex) void moveTrack(fromIndex, toIndex, expectedVersion);
               }}
               onDragEnd={() => {
-                setDragIndex(null);
+                setDragSession(null);
                 setDropTarget(null);
               }}
               onKeyDown={event => {
                 if (!canReorder || !event.altKey) return;
-                if (event.key === 'ArrowUp' && globalIndex > 0) {
-                  event.preventDefault();
-                  void moveTrack(globalIndex, globalIndex - 1);
-                } else if (event.key === 'ArrowDown' && globalIndex < count - 1) {
-                  event.preventDefault();
-                  void moveTrack(globalIndex, globalIndex + 1);
-                }
+                let targetIndex = -1;
+                if (event.key === 'ArrowUp' && globalIndex > 0) targetIndex = globalIndex - 1;
+                else if (event.key === 'ArrowDown' && globalIndex < count - 1) targetIndex = globalIndex + 1;
+                if (targetIndex < 0) return;
+                event.preventDefault();
+                const capturedVersion = queueVersion;
+                const movedEntryId = sourceSlot.entryId;
+                const movedTrackId = track.id;
+                void moveTrack(globalIndex, targetIndex, capturedVersion).then(ok => {
+                  if (!ok) return;
+                  setPendingFocus({ targetIndex, entryId: movedEntryId, trackId: movedTrackId });
+                  if (snapshot) {
+                    const targetPage = 1 + Math.floor(targetIndex / pageSize);
+                    if (targetPage !== page) goToPage(targetPage);
+                  }
+                });
               }}
             >
               <span className="queue-song-cover" data-queue-cover-key={rowKey}>

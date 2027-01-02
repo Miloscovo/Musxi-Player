@@ -55,7 +55,7 @@ function SignalChainCard({
         {borrowedTooltip && <div><dt>换源说明</dt><dd>{borrowedTooltip}</dd></div>}
         <div><dt>当前音质</dt><dd>{qualityLabel}</dd></div>
         {formatText && <div><dt>输出格式</dt><dd>{formatText}</dd></div>}
-        {audioInfo && <div><dt>输出模式</dt><dd>{audioInfo.exclusiveMode ? 'WASAPI 独占' : 'WASAPI 共享'}</dd></div>}
+        {audioInfo && audioInfo.sampleRate > 0 && <div><dt>输出模式</dt><dd>{audioInfo.exclusiveMode ? 'WASAPI 独占' : 'WASAPI 共享'}</dd></div>}
         {audioInfo && <div><dt>音频处理</dt><dd>{formatAudioProcessing(audioInfo)}</dd></div>}
         {audioInfo && <div><dt>输出设备</dt><dd>{audioInfo.outputDeviceName}</dd></div>}
         {queuePosition && <div><dt>队列位置</dt><dd>{queuePosition}</dd></div>}

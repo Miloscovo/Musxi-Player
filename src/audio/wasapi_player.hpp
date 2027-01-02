@@ -21,6 +21,7 @@ struct OutputSnapshot {
     bool metadataReady=false;
     std::uint64_t transitionToken=0;
     std::wstring sourcePath;
+    bool exclusive=false;
 };
 struct OutputEvent {
     bool ended=false;

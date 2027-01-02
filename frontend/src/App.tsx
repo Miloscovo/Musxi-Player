@@ -26,8 +26,9 @@ import { useWallpaper } from './composables/useWallpaper';
 import { useWindow } from './composables/useWindow';
 import { AppShellProvider } from './contexts/AppShellContext';
 import { resolvePlaybackIdentity } from './native/adapter/identity';
-import { native } from './native/client';
+import { formatUserError } from './lib/formatUserError';
 import { playerStore, usePlayerMeta } from './stores/playerStore';
+import { sleepTimerStore, useSleepTimer, type SleepTimerParams } from './stores/sleepTimerStore';
 import { QUEUE_DRAWER_OVERLAY_BREAKPOINT } from './styles/breakpoints';
 import LibraryView, { type LibraryCommandRequest } from './views/LibraryView';
 import LyricsView from './views/LyricsView';
@@ -40,6 +41,7 @@ export default function App() {
   const updates = useAppUpdates();
   const overlay = useFullscreenAppOverlay();
   const shortcuts = useShortcuts(overlay.state.enabled);
+  const sleepTimer = useSleepTimer();
   const [showUpdates, setShowUpdates] = useState(0);
   const { state, error, loading, connected } = usePlayerMeta(meta => ({
     state: meta.state,
@@ -296,6 +298,23 @@ export default function App() {
     sendLibraryCommand({ kind: 'search', query });
   }, [sendLibraryCommand]);
 
+  const handleSleepTimerCommand = useCallback(async (params: SleepTimerParams, message: string) => {
+    try {
+      const result = await sleepTimerStore.setTimer(params);
+      if (result.status === 'busy') {
+        showActionNotice('正在更新定时关闭，请稍后重试');
+        return;
+      }
+      if (result.status === 'unsupported') {
+        showActionNotice('当前版本不支持定时关闭');
+        return;
+      }
+      showActionNotice(message);
+    } catch (error) {
+      showActionNotice(formatUserError(error, '设置定时关闭失败', 96));
+    }
+  }, [showActionNotice]);
+
   const commandItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       { id: 'cmd:toggle-play', group: '播放', title: wantsPlay ? '暂停播放' : '继续播放', keywords: ['play', 'pause', 'space'], run: handleLyricsTogglePlay },
@@ -303,10 +322,12 @@ export default function App() {
       { id: 'cmd:next', group: '播放', title: '下一首', keywords: ['next', 'skip'], run: handleLyricsNext },
       { id: 'cmd:lyrics', group: '播放', title: lyricsOpen ? '收起沉浸歌词' : '展开沉浸歌词', keywords: ['lyrics', 'gc'], run: () => { void toggleLyrics(); } },
       { id: 'cmd:queue', group: '播放', title: drawerOpen ? '关闭播放列表' : '打开播放列表', keywords: ['queue', 'playlist'], run: handleToggleQueue },
-      { id: 'cmd:sleep-15', group: '定时关闭', title: '定时关闭 · 15 分钟', keywords: ['sleep', 'timer', '15'], run: () => { void native.library.setSleepTimer({ mode: 'minutes', minutes: 15 }).then(() => showActionNotice('已设置 15 分钟后暂停播放')); } },
-      { id: 'cmd:sleep-30', group: '定时关闭', title: '定时关闭 · 30 分钟', keywords: ['sleep', 'timer', '30'], run: () => { void native.library.setSleepTimer({ mode: 'minutes', minutes: 30 }).then(() => showActionNotice('已设置 30 分钟后暂停播放')); } },
-      { id: 'cmd:sleep-end', group: '定时关闭', title: '定时关闭 · 播完当前曲停止', keywords: ['sleep', 'timer', 'end'], run: () => { void native.library.setSleepTimer({ mode: 'end_of_track' }).then(() => showActionNotice('将在本曲播放结束后暂停')); } },
-      { id: 'cmd:sleep-off', group: '定时关闭', title: '取消定时关闭', keywords: ['sleep', 'cancel', 'off'], run: () => { void native.library.setSleepTimer({ mode: 'off' }).then(() => showActionNotice('已取消定时关闭')); } },
+      ...(sleepTimer.supported ? [
+        { id: 'cmd:sleep-15', group: '定时关闭' as const, title: '定时关闭 · 15 分钟', keywords: ['sleep', 'timer', '15'], run: () => { void handleSleepTimerCommand({ mode: 'minutes', minutes: 15 }, '已设置 15 分钟后暂停播放'); } },
+        { id: 'cmd:sleep-30', group: '定时关闭' as const, title: '定时关闭 · 30 分钟', keywords: ['sleep', 'timer', '30'], run: () => { void handleSleepTimerCommand({ mode: 'minutes', minutes: 30 }, '已设置 30 分钟后暂停播放'); } },
+        { id: 'cmd:sleep-end', group: '定时关闭' as const, title: '定时关闭 · 播完当前曲停止', keywords: ['sleep', 'timer', 'end'], run: () => { void handleSleepTimerCommand({ mode: 'end_of_track' }, '将在本曲播放结束后暂停'); } },
+        { id: 'cmd:sleep-off', group: '定时关闭' as const, title: '取消定时关闭', keywords: ['sleep', 'cancel', 'off'], run: () => { void handleSleepTimerCommand({ mode: 'off' }, '已取消定时关闭'); } },
+      ] : []),
       { id: 'nav:discovery', group: '导航', title: '前往发现', keywords: ['discover', 'home'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'discovery-home' } }) },
       { id: 'nav:library-created', group: '导航', title: '前往音乐库 · 自建歌单', keywords: ['library', 'created'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'library-collections', section: 'created' } }) },
       { id: 'nav:library-saved', group: '导航', title: '前往音乐库 · 收藏歌单', keywords: ['library', 'saved'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'library-collections', section: 'saved' } }) },
@@ -362,9 +383,10 @@ export default function App() {
     return items;
   }, [
     wantsPlay, handleLyricsTogglePlay, handleLyricsPrev, handleLyricsNext, lyricsOpen, drawerOpen,
-    handleToggleQueue, sendLibraryCommand, shell, playerLayoutPreference, setPlayerLayoutPreference,
-    lowPowerMode, setLowPowerMode, library.state?.connected, library.state?.favoritesCount,
-    library.state?.favoritesCountKnown, library.state?.playlists, library.state?.localPlaylists,
+    handleToggleQueue, handleSleepTimerCommand, sleepTimer.supported, sendLibraryCommand, shell,
+    playerLayoutPreference, setPlayerLayoutPreference, lowPowerMode, setLowPowerMode,
+    library.state?.connected, library.state?.favoritesCount, library.state?.favoritesCountKnown,
+    library.state?.playlists, library.state?.localPlaylists,
   ]);
   return <main className={`app-shell${compact ? ' compact-player' : ''}${showWallpaper ? ' has-wallpaper' : ''}${dynamicShowing ? ' has-dynamic-wallpaper' : ''}${showAmbientAurora ? ' has-ambient-aurora' : ''}`} data-player-layout={effectivePlayerLayout}
     style={{

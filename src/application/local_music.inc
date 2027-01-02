@@ -327,6 +327,8 @@ void playLocal(int index,bool resetFailures=true) {
     if(!replace && !closeAudio()) {if(generation==cloudGeneration)failPlayback("无法释放上一首歌曲，请重试");return;}
     if(generation!=cloudGeneration)return;
     if(entry && playbackQueue.findEntry(*entry)<0) {failPlayback("歌曲已不在当前列表中，请刷新后重试");return;}
+    onSleepTimerTrackChanged(id);
+    if(sleepTimerArmedOpened)sleepTimerEntry=entry;
     playbackQueue.select(-1);
     playbackIntent.retarget(id);
     if(!loadAudioSource(path,id)) {

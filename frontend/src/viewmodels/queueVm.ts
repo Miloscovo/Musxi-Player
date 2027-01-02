@@ -77,6 +77,7 @@ export interface QueueVm {
   readonly loading: boolean;
   readonly identity: PlaybackIdentity;
   readonly currentId: string;
+  readonly queueVersion: string;
   readonly selectionKey: string;
   readonly canClear: boolean;
   readonly canReorder: boolean;
@@ -88,7 +89,7 @@ export interface QueueVm {
   retryLoad(): void;
   playTrack(trackId: string): Promise<void>;
   removeTrack(trackId: string): Promise<void>;
-  moveTrack(fromIndex: number, toIndex: number): Promise<void>;
+  moveTrack(fromIndex: number, toIndex: number, expectedVersion?: string): Promise<boolean>;
   clearQueue(): Promise<void>;
 }
 
@@ -183,9 +184,10 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
   const canReorder = count > 1 && !!queueVersion && !library.pending;
 
   const moveTrack = useCallback(
-    async (fromIndex: number, toIndex: number) => {
-      if (!queueVersion || fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= count || toIndex >= count) return;
-      await library.queueMove(fromIndex, toIndex, queueVersion);
+    async (fromIndex: number, toIndex: number, expectedVersion?: string): Promise<boolean> => {
+      const targetVersion = expectedVersion ?? queueVersion;
+      if (!targetVersion || fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= count || toIndex >= count) return false;
+      return library.queueMove(fromIndex, toIndex, targetVersion);
     },
     [library, queueVersion, count],
   );
@@ -207,6 +209,7 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     loading: awaitingPagedTracks && !loaded,
     identity,
     currentId,
+    queueVersion,
     selectionKey,
     canClear: count > 0 && !library.pending,
     canReorder,
