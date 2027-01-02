@@ -463,7 +463,7 @@ main.app-shell.has-ambient-aurora:is(:has([data-theme=dark]),:has([data-theme=gl
 
 /* CEF windowless rendering composites these backgrounds with the desktop.
    Only background colors use alpha; never fade the element or its children. */
-html,body,#app,main.app-shell { background:transparent!important }
+:is(html:not([data-demo-browser="true"]),body,#app,main.app-shell) { background:transparent!important }
 .library-content { background:var(--surface-alpha) }
 .library-shell[data-theme=glass-light] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 52% + 14%),transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
 .library-shell[data-theme=glass] :is(.welcome,.collection-search) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 54% + 12%),transparent); border:1px solid var(--border-subtle); backdrop-filter:blur(8px) }
@@ -1078,7 +1078,7 @@ body:has([data-slot="popover-content"],[data-slot="context-menu-content"]) .comp
 .player[data-player-layout="floating"] .player-progress { will-change:transform }
 .player-time { flex:none; min-width:40px; color:var(--muted); font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; letter-spacing:.2px }
 .player-time.elapsed { text-align:right }
-.player-time.total { height:18px; padding:0 2px; border:0; border-radius:4px; background:transparent; color:var(--muted); font:inherit; font-size:11px; text-align:left; cursor:pointer; transition:color var(--dur-fast) var(--ease-standard),transform var(--dur-fast) var(--ease-spring-snappy) }
+.player-time.total { height:16px; padding:0 2px; border:0; border-radius:4px; background:transparent; color:var(--muted); font:inherit; font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; text-align:left; cursor:pointer; transition:color var(--dur-fast) var(--ease-standard),transform var(--dur-fast) var(--ease-spring-snappy) }
 .player-time.total:hover { color:var(--ink) }
 .player-time.total:active:enabled { transform:scale(.94) }
 .seek-track { position:relative; flex:1; min-width:0; height:22px; display:flex; align-items:center }
