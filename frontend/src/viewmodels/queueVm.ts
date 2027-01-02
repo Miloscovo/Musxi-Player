@@ -66,6 +66,8 @@ export interface QueueVm {
   readonly count: number;
   readonly page: number;
   readonly pages: number;
+  readonly currentIndex: number;
+  readonly currentPage: number;
   readonly pageStart: number;
   readonly pageSize: number;
   readonly listKey: string;
@@ -112,7 +114,7 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     selection,
     retry,
   });
-  const { count, page, pages, pageStart, pageSize, selectionKey, listKey } = metrics;
+  const { count, page, pages, currentIndex, currentPage, pageStart, pageSize, selectionKey, listKey } = metrics;
   const version = snapshot?.version;
   const loaded = result?.key === listKey ? result : undefined;
   const tracks = snapshot ? loaded?.tracks : library.state?.queue;
@@ -181,6 +183,8 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     count,
     page,
     pages,
+    currentIndex,
+    currentPage,
     pageStart,
     pageSize,
     listKey,

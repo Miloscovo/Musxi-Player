@@ -1,5 +1,6 @@
 import type { Appearance, AppearanceMode, AppearanceTone } from '../composables/appearance';
 import { Button } from './ui/button';
+import { SegmentedControl } from './ui/segmented-control';
 import { SettingsCard } from './ui/settings-card';
 import { Slider } from './ui/slider';
 import { Switch } from './ui/switch';
@@ -40,50 +41,69 @@ export default function AppearanceSettings({ appearance, onAppearance, transpare
     <SettingsCard title="主题与色调">
       <div className="appearance-mode">
         <h3 id="appearance-mode-label">外观模式</h3>
-        <div className="appearance-segments" role="group" aria-labelledby="appearance-mode-label">
-          {modes.map(mode => <Button key={mode.id} variant="unstyled" className="appearance-segment"
-            disabled={wallpaper?.busy} aria-pressed={appearance.mode === mode.id} onClick={() => onAppearance({ ...appearance, mode: mode.id })}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={mode.path}/></svg>{mode.label}
-          </Button>)}
-        </div>
+        <SegmentedControl
+          ariaLabelledBy="appearance-mode-label"
+          value={appearance.mode}
+          disabled={wallpaper?.busy}
+          onChange={mode => onAppearance({ ...appearance, mode })}
+          options={modes.map(mode => ({
+            id: mode.id,
+            label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={mode.path}/></svg>{mode.label}</>,
+          }))}
+        />
       </div>
       <div className="appearance-tone appearance-mode">
         <h3 id="appearance-tone-label">色调</h3>
-        <div className="appearance-segments" role="group" aria-labelledby="appearance-tone-label">
-          {tones.map(tone => <Button key={tone.id} variant="unstyled" className="appearance-segment"
-            disabled={wallpaper?.busy} aria-pressed={appearance.tone === tone.id} onClick={() => onAppearance({ ...appearance, tone: tone.id })}>
-            <span className="appearance-tone-dot" style={{ background: tone.color }} aria-hidden="true"/>{tone.label}
-          </Button>)}
-        </div>
+        <SegmentedControl
+          ariaLabelledBy="appearance-tone-label"
+          value={appearance.tone}
+          disabled={wallpaper?.busy}
+          onChange={tone => onAppearance({ ...appearance, tone })}
+          options={tones.map(tone => ({
+            id: tone.id,
+            label: <><span className="appearance-tone-dot" style={{ background: tone.color }} aria-hidden="true"/>{tone.label}</>,
+          }))}
+        />
       </div>
     </SettingsCard>
     <SettingsCard title="界面与播控">
       <div className="appearance-tone appearance-mode">
         <h3 id="player-style-label">播放器样式</h3>
-        <div className="appearance-segments" role="group" aria-labelledby="player-style-label">
-          {(['vinyl', 'square', 'none'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
-            aria-pressed={playerStyle === value} onClick={() => setPlayerStyle(value)}>
-            {value === 'vinyl' ? '液体彩胶' : value === 'square' ? '方形封面' : '不显示'}
-          </Button>)}
-        </div>
+        <SegmentedControl
+          ariaLabelledBy="player-style-label"
+          value={playerStyle}
+          onChange={setPlayerStyle}
+          options={[
+            { id: 'vinyl', label: '液体彩胶' },
+            { id: 'square', label: '方形封面' },
+            { id: 'none', label: '不显示' },
+          ]}
+        />
       </div>
       <div className="appearance-tone appearance-mode">
         <h3 id="player-layout-label">播控栏形态</h3>
-        <div className="appearance-segments" role="group" aria-labelledby="player-layout-label">
-          {(['floating', 'topbar'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
-            aria-pressed={playerLayout === value} onClick={() => setPlayerLayout(value)}>
-            {value === 'floating' ? '悬浮底栏' : '经典顶栏'}
-          </Button>)}
-        </div>
+        <SegmentedControl
+          ariaLabelledBy="player-layout-label"
+          value={playerLayout}
+          onChange={setPlayerLayout}
+          options={[
+            { id: 'floating', label: '悬浮底栏' },
+            { id: 'topbar', label: '经典顶栏' },
+          ]}
+        />
       </div>
       <div className="appearance-tone appearance-mode">
         <h3 id="lyrics-background-label">歌词界面背景</h3>
-        <div className="appearance-segments" role="group" aria-labelledby="lyrics-background-label">
-          {(['main', 'cover', 'aurora'] as const).map(value => <Button key={value} variant="unstyled" className="appearance-segment"
-            aria-pressed={lyricsBackground === value} onClick={() => setLyricsBackground(value)}>
-            {value === 'main' ? '跟随主界面' : value === 'cover' ? '模糊歌曲封面' : '氛围流光'}
-          </Button>)}
-        </div>
+        <SegmentedControl
+          ariaLabelledBy="lyrics-background-label"
+          value={lyricsBackground}
+          onChange={setLyricsBackground}
+          options={[
+            { id: 'main', label: '跟随主界面' },
+            { id: 'cover', label: '模糊歌曲封面' },
+            { id: 'aurora', label: '氛围流光' },
+          ]}
+        />
       </div>
     </SettingsCard>
     <SettingsCard title="透明与玻璃">

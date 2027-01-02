@@ -6,17 +6,43 @@ import { matchesActiveShortcut } from '../../composables/useShortcuts';
 import { bindWheelRange } from '../../composables/wheelRange';
 import { playerStore, usePlayerMeta, usePlayerPosition } from '../../stores/playerStore';
 
-export default memo(function PlayerSeekBar() {
-  const { hasState, opened, durationMs, trackId, rawTrackId, pending, connected } = usePlayerMeta(meta => ({
-    hasState: meta.state !== null,
-    opened: !!meta.state?.opened,
-    durationMs: meta.state?.durationMs ?? 0,
-    trackId: meta.state?.opened ? meta.state.trackId : '',
-    rawTrackId: meta.state?.trackId,
-    pending: !!meta.state?.pending,
-    connected: meta.connected,
+export interface PlayerSeekBarProps {
+  variant?: 'dock' | 'inline';
+  trackId?: string;
+  externalPositionMs?: number;
+  durationMs?: number;
+  canSeek?: boolean;
+  onSeek?: (positionMs: number) => void | Promise<void>;
+}
+
+export default memo(function PlayerSeekBar({
+  variant = 'dock',
+  trackId: externalTrackId,
+  externalPositionMs,
+  durationMs: externalDurationMs,
+  canSeek: externalCanSeek,
+  onSeek: externalOnSeek,
+}: PlayerSeekBarProps = {}) {
+  const isInline = variant === 'inline';
+  const meta = usePlayerMeta(m => ({
+    hasState: m.state !== null,
+    opened: !!m.state?.opened,
+    durationMs: m.state?.durationMs ?? 0,
+    trackId: m.state?.opened ? m.state.trackId : '',
+    rawTrackId: m.state?.trackId,
+    pending: !!m.state?.pending,
+    connected: m.connected,
   }));
-  const positionMs = usePlayerPosition();
+  const storePositionMs = usePlayerPosition(externalPositionMs === undefined);
+  const hasState = isInline ? true : meta.hasState;
+  const opened = isInline ? !!(externalTrackId ?? meta.trackId) : meta.opened;
+  const durationMs = externalDurationMs ?? meta.durationMs;
+  const trackId = externalTrackId ?? meta.trackId;
+  const rawTrackId = externalTrackId ?? meta.rawTrackId;
+  const pending = isInline ? false : meta.pending;
+  const connected = isInline ? true : meta.connected;
+  const positionMs = externalPositionMs ?? storePositionMs;
+
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
   const [inputGeneration, setInputGeneration] = useState(0);
@@ -36,6 +62,8 @@ export default memo(function PlayerSeekBar() {
   const displayedPositionRef = useRef(0);
   const canSeekRef = useRef(false);
   const commitSeekRef = useRef<(value: number, clearDraft?: boolean) => Promise<void>>(async () => {});
+  const externalOnSeekRef = useRef(externalOnSeek);
+  externalOnSeekRef.current = externalOnSeek;
   const controllerRef = useRef<ReturnType<typeof createSeekBarController> | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = createSeekBarController({
@@ -127,7 +155,8 @@ export default memo(function PlayerSeekBar() {
     const seq = ++seekSeqRef.current;
     const normalized = normalizeSeekMs(value, seekMaxRef.current);
     try {
-      await playerStore.seek(normalized);
+      if (externalOnSeekRef.current) await externalOnSeekRef.current(normalized);
+      else await playerStore.seek(normalized);
     } finally {
       if (clearDraft && seekSeqRef.current === seq && trackIdRef.current === originTrack) {
         setSeekDraft(null);
@@ -153,7 +182,7 @@ export default memo(function PlayerSeekBar() {
   const progressRatio = seekMax > 0 ? Math.min(1, Math.max(0, displayedPosition / seekMax)) : 0;
   const progressPercent = progressRatio * 100;
   const times = playbackTimes(opened, durationMs, displayedPosition);
-  const canSeek = connected && opened && durationMs > 0;
+  const canSeek = externalCanSeek ?? (connected && opened && durationMs > 0);
   displayedPositionRef.current = displayedPosition;
   canSeekRef.current = canSeek;
 
@@ -162,7 +191,7 @@ export default memo(function PlayerSeekBar() {
     rectRef.current = { left: box.left, width: box.width };
   }
 
-  return <div className="player-progress">
+  return <div className={isInline ? 'player-progress lyrics-inline-seek-unified' : 'player-progress'}>
     <span className="player-time elapsed" aria-label="已播放">{times.elapsed}</span>
     <div
       ref={trackRef}

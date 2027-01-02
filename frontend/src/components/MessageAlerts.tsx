@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button } from './ui/button';
 import { Toast, ToastDescription } from './ui/toast';
 
-export type Message = { text: string; error?: boolean; token?: string };
+export type MessageAction = { label: string; onClick: () => void };
+export type Message = { text: string; error?: boolean; token?: string; action?: MessageAction };
 type VisibleMessage = Message & { id: number };
 
 function TimedAlert({ message, onExpire }: { message: VisibleMessage; onExpire: (id: number) => void }) {
   const toastRef = useRef<HTMLDivElement>(null);
-  const remainingRef = useRef(3000);
+  const remainingRef = useRef(message.action ? 6000 : 3000);
   const startRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   const pausedRef = useRef(false);
@@ -58,7 +60,22 @@ function TimedAlert({ message, onExpire }: { message: VisibleMessage; onExpire: 
     onMouseEnter={handleMouseEnter}
     onMouseLeave={handleMouseLeave}
   >
-    <ToastDescription>{message.text}</ToastDescription>
+    <ToastDescription className="message-alert-body">
+      <span>{message.text}</span>
+      {message.action && (
+        <Button
+          variant="unstyled"
+          type="button"
+          className="message-alert-action"
+          onClick={() => {
+            message.action?.onClick();
+            onExpire(message.id);
+          }}
+        >
+          {message.action.label}
+        </Button>
+      )}
+    </ToastDescription>
   </Toast>;
 }
 

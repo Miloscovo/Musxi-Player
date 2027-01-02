@@ -30,6 +30,7 @@ export interface LibraryCollectionsViewProps {
   removeFoldersOpen: boolean;
   onRemoveFoldersOpenChange: (open: boolean) => void;
   onOpenPlaylist: (id: string) => void;
+  onPlayPlaylist?: (id: string) => void;
   onImportLocal: () => void;
   onRemoveLocalFolder: (id: string) => void;
   onLoadSourceCollections: (sourceId: string) => void;
@@ -51,6 +52,7 @@ export default function LibraryCollectionsView({
   removeFoldersOpen,
   onRemoveFoldersOpenChange,
   onOpenPlaylist,
+  onPlayPlaylist,
   onImportLocal,
   onRemoveLocalFolder,
   onLoadSourceCollections,
@@ -149,6 +151,7 @@ export default function LibraryCollectionsView({
           playlistsLoading={playlistsLoading}
           skeletonCount={skeletonCount}
           open={onOpenPlaylist}
+          onPlayPlaylist={onPlayPlaylist}
           signIn={onOpenSignIn}
         />
       </>}

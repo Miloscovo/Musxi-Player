@@ -1549,6 +1549,7 @@ async function verifyShellAndReload(prefix: string) {
         await waitFor(()=>document.querySelector('#volume')?.textContent===`${expected}%`, 'Volume button wheel did not change native volume');
         await waitFor(()=>Number(slider.value)===expected, 'Volume button wheel preview did not settle');
       }
+      await waitFor(()=>!mute.disabled);
       mute.click();
       await waitFor(()=>document.querySelector('#volume')?.textContent==='0%' && mute.getAttribute('aria-pressed')==='true' && !mute.disabled);
       if(!mute.querySelector('path[d="m16 9 6 6m0-6-6 6"]'))throw new Error('Muted speaker cross is missing');

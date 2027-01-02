@@ -90,15 +90,21 @@ export default function PlaybackSettings() {
         </div>
       </SettingsCard>
       {(settings.exclusiveMode !== undefined || settings.replayGain !== undefined) && <SettingsCard title="音频增强">
-        {settings.exclusiveMode !== undefined && <div className="playback-setting appearance-setting-row">
-          <h3 id="exclusive-mode-label">WASAPI 独占模式</h3>
-          <Switch className="appearance-switch" checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
-            onCheckedChange={next => void update(() => native.library.setExclusiveMode(next))} />
+        {settings.exclusiveMode !== undefined && <div className="playback-setting">
+          <div className="appearance-setting-row">
+            <h3 id="exclusive-mode-label">WASAPI 独占模式</h3>
+            <Switch className="appearance-switch" checked={settings.exclusiveMode} aria-labelledby="exclusive-mode-label" disabled={busy}
+              onCheckedChange={next => void update(() => native.library.setExclusiveMode(next))} />
+          </div>
+          <p>绕过系统混音器以原采样率输出，独占期间其他应用将静音。</p>
         </div>}
-        {settings.replayGain !== undefined && <div className="playback-setting appearance-setting-row">
-          <h3 id="replay-gain-label">响度均衡</h3>
-          <Switch className="appearance-switch" checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
-            onCheckedChange={next => void update(() => native.library.setReplayGain(next))} />
+        {settings.replayGain !== undefined && <div className="playback-setting">
+          <div className="appearance-setting-row">
+            <h3 id="replay-gain-label">响度均衡</h3>
+            <Switch className="appearance-switch" checked={settings.replayGain} aria-labelledby="replay-gain-label" disabled={busy}
+              onCheckedChange={next => void update(() => native.library.setReplayGain(next))} />
+          </div>
+          <p>读取音轨 ReplayGain 信息，平衡不同歌曲间的音量差异。</p>
         </div>}
       </SettingsCard>}
     </> : !error && <p className="playback-settings-loading">正在读取播放设置…</p>}

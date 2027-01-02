@@ -43,12 +43,17 @@ const WordSyncedLine = memo(function WordSyncedLine({
   const spanRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const lastStateRef = useRef<string[]>([]);
   const lastProgressRef = useRef<number[]>([]);
+  const lastActiveIndexRef = useRef(-1);
 
   const activeWordMode = active && animate && words.length > 0;
 
   const paintAt = (positionMs: number) => {
     const { index, progress } = sampleWordProgress(words, positionMs);
-    for (let i = 0; i < words.length; i++) {
+    const prevIndex = lastActiveIndexRef.current;
+    const incremental = prevIndex >= 0 && index >= prevIndex;
+    const start = incremental ? Math.max(0, prevIndex) : 0;
+    const end = incremental ? Math.min(words.length - 1, Math.max(prevIndex, index)) : words.length - 1;
+    for (let i = start; i <= end; i++) {
       const el = spanRefs.current[i];
       if (!el) continue;
       const visual = wordVisualAtIndex(i, index, progress);
@@ -61,12 +66,14 @@ const WordSyncedLine = memo(function WordSyncedLine({
         el.style.setProperty('--wp', String(visual.progress));
       }
     }
+    lastActiveIndexRef.current = index;
   };
 
   useLayoutEffect(() => {
     spanRefs.current.length = words.length;
     lastStateRef.current = [];
     lastProgressRef.current = [];
+    lastActiveIndexRef.current = -1;
     if (!activeWordMode || frozen) return;
     paintAt(
       positionSource

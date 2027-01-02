@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
+import { isLocalTrackId } from '../../native/adapter/platformRegistry';
 import type { useLibrary } from '../../composables/useLibrary';
+import type { MessageAction } from '../MessageAlerts';
 import { usePlayerMeta } from '../../stores/playerStore';
 import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
@@ -20,12 +22,14 @@ export interface QueueListContentProps {
   library: ReturnType<typeof useLibrary>;
   open: boolean;
   onClose?: () => void;
+  onNotice?: (notice: string | { text: string; action?: MessageAction }) => void;
 }
 
 export default function QueueListContent({
   library,
   open,
   onClose,
+  onNotice,
 }: QueueListContentProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
@@ -35,6 +39,8 @@ export default function QueueListContent({
     count,
     page,
     pages,
+    currentIndex,
+    currentPage,
     pageStart,
     listKey,
     snapshot,
@@ -43,6 +49,7 @@ export default function QueueListContent({
     loading,
     canClear,
     pending,
+    currentId,
     isCurrentRow,
     canPlayRow,
     goToPage,
@@ -52,6 +59,28 @@ export default function QueueListContent({
     removeTrack,
     clearQueue,
   } = queue;
+  const locatePendingRef = useRef(false);
+  const canLocateCurrent = count > 0 && (!!currentId || currentIndex >= 0);
+
+  const locateCurrent = useCallback(() => {
+    if (!canLocateCurrent) return;
+    if (snapshot && page !== currentPage) {
+      locatePendingRef.current = true;
+      goToPage(currentPage);
+      return;
+    }
+    const current = listRef.current?.querySelector<HTMLElement>('li.queue-row.current');
+    current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [canLocateCurrent, snapshot, page, currentPage, goToPage]);
+
+  useEffect(() => {
+    if (!locatePendingRef.current || !tracks?.length) return;
+    const current = listRef.current?.querySelector<HTMLElement>('li.queue-row.current');
+    if (current) {
+      locatePendingRef.current = false;
+      current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [tracks, page]);
 
   // Polling can replace the tracks array without changing the selected row.
   const currentRow = useCallback((row: HTMLLIElement | null) => {
@@ -94,6 +123,21 @@ export default function QueueListContent({
     <>
       <div className="queue-panel-header">
         <h2>播放列表 ({count})</h2>
+        {canLocateCurrent && (
+          <Button
+            variant="unstyled"
+            className="queue-action queue-locate"
+            aria-label="定位到正在播放"
+            title="定位到正在播放"
+            onClick={locateCurrent}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="7" />
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+              <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+            </svg>
+          </Button>
+        )}
         <Button
           variant="unstyled"
           className="queue-action"
@@ -207,7 +251,33 @@ export default function QueueListContent({
                   className="queue-action queue-remove"
                   aria-label={`从播放列表移除 ${track.name}`}
                   disabled={pending}
-                  onClick={() => void removeTrack(track.id)}
+                  onClick={() => {
+                    const state = library.state;
+                    const reAddSource: 'recent' | 'local' | 'library' | 'search' | null =
+                      state?.recent?.some(item => item.id === track.id)
+                        ? 'recent'
+                        : isLocalTrackId(track.id)
+                          ? 'local'
+                          : state?.tracks?.some(item => item.id === track.id)
+                            ? 'library'
+                            : state?.search?.some(item => item.id === track.id)
+                              ? 'search'
+                              : null;
+                    void removeTrack(track.id).then(() => {
+                      if (!onNotice) return;
+                      if (reAddSource) {
+                        onNotice({
+                          text: `已从队列移除「${track.name}」`,
+                          action: {
+                            label: '重新加入下一首',
+                            onClick: () => { void library.queueNext(reAddSource, track.id); },
+                          },
+                        });
+                      } else {
+                        onNotice(`已从队列移除「${track.name}」`);
+                      }
+                    });
+                  }}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="m6 6 12 12M18 6 6 18" />

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useCoverImage } from '../composables/useCoverImage';
 import type { CoverSize } from '../native/library';
 
@@ -11,8 +12,79 @@ function PlaceholderNote() {
   );
 }
 
-export default function CoverImage({ url, alt = '', animateLoading = false, size = 1200, fallbackImage = '' }: { url: string; alt?: string; animateLoading?: boolean; size?: CoverSize; fallbackImage?: string }) {
+function prefersInstantCoverSwap(): boolean {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return true;
+  if (document.documentElement.dataset.lowPower === 'true') return true;
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
+export default function CoverImage({
+  url,
+  alt = '',
+  animateLoading = false,
+  size = 1200,
+  fallbackImage = '',
+  crossfade = false,
+}: {
+  url: string;
+  alt?: string;
+  animateLoading?: boolean;
+  size?: CoverSize;
+  fallbackImage?: string;
+  crossfade?: boolean;
+}) {
   const { image, loading } = useCoverImage(url, size);
+  const currentSrc = image || fallbackImage;
   const animated = animateLoading && loading;
-  return image || fallbackImage ? <img className="cover" src={image || fallbackImage} alt={alt} /> : <span className={`cover placeholder${animated ? ' cover-loading' : ''}`} aria-hidden="true">{animated ? null : <PlaceholderNote />}</span>;
+  const [prevSrc, setPrevSrc] = useState('');
+  const [entering, setEntering] = useState(false);
+  const lastSrcRef = useRef(currentSrc);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const previous = lastSrcRef.current;
+    if (previous === currentSrc) return;
+    lastSrcRef.current = currentSrc;
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+    if (!crossfade || !previous || !currentSrc || prefersInstantCoverSwap()) {
+      setPrevSrc('');
+      setEntering(false);
+      return;
+    }
+    setPrevSrc(previous);
+    setEntering(true);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = undefined;
+      setPrevSrc('');
+      setEntering(false);
+    }, 300);
+    return () => {
+      if (timerRef.current !== undefined) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = undefined;
+      }
+    };
+  }, [currentSrc, crossfade]);
+
+  if (!currentSrc) {
+    return (
+      <span className={`cover placeholder${animated ? ' cover-loading' : ''}`} aria-hidden="true">
+        {animated ? null : <PlaceholderNote />}
+      </span>
+    );
+  }
+
+  if (crossfade && prevSrc && entering) {
+    return (
+      <span className="cover cover-crossfade">
+        <img className="cover cover-crossfade-prev" src={prevSrc} alt="" aria-hidden="true" />
+        <img className="cover cover-crossfade-next" src={currentSrc} alt={alt} />
+      </span>
+    );
+  }
+
+  return <img className="cover" src={currentSrc} alt={alt} />;
 }
