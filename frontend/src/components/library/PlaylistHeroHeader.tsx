@@ -189,6 +189,8 @@ export default function PlaylistHeroHeader({
                     </svg>
                   </Button>
                   <input
+                    id="playlist-inline-search"
+                    name="playlistSearch"
                     value={searchValue}
                     onChange={event => onSearchChange(event.currentTarget.value)}
                     maxLength={120}

@@ -44,14 +44,14 @@ main.app-shell.has-ambient-aurora :is(.sidebar,.app-body:where(:not([data-queue-
 :root:is([data-theme=light],[data-theme=glass-light]) main.app-shell.has-ambient-aurora :is(.sidebar,.app-body:where(:not([data-queue-overlay])) > .queue-drawer):not(:has(> .liquid-glass-surface)) { background:color-mix(in srgb,var(--surface-shell) calc(var(--background-opacity,1) * 78%),transparent) }
 @media (prefers-reduced-motion:reduce) { .app-ambient-layer,.app-ambient-blob { transition:none; animation:none; will-change:auto } }
 /* Unified 6px invisible trackless macOS scrollbars across scrollable containers. */
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol) { scrollbar-width:thin; scrollbar-color:transparent transparent }
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol):is(:hover,.scrollbar-visible) { scrollbar-color:var(--scrollbar-thumb) transparent }
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol)::-webkit-scrollbar { width:6px; height:6px; background:transparent }
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol)::-webkit-scrollbar-track,
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol)::-webkit-scrollbar-button,
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol)::-webkit-scrollbar-corner { display:none; background:transparent }
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol)::-webkit-scrollbar-thumb { border:0; border-radius:999px; background:transparent; transition:background-color 180ms var(--ease-standard) }
-:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol):is(:hover,.scrollbar-visible)::-webkit-scrollbar-thumb { background:var(--scrollbar-thumb) }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame) { scrollbar-width:thin; scrollbar-color:transparent transparent }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame):is(:hover,.scrollbar-visible) { scrollbar-color:var(--scrollbar-thumb) transparent }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame)::-webkit-scrollbar { width:6px; height:6px; background:transparent }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame)::-webkit-scrollbar-track,
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame)::-webkit-scrollbar-button,
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame)::-webkit-scrollbar-corner { display:none; background:transparent }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame)::-webkit-scrollbar-thumb { border:0; border-radius:999px; background:transparent; transition:background-color 180ms var(--ease-standard) }
+:is(.library-content,.song-scroll,.page-scroll,.sidebar-sublist,.queue-panel-list,.local-folder-options,.lyrics-match-results ul,.lyrics-match-preview ol,.command-palette-list,.lyrics-share-lines,.lyrics-share-preview-frame):is(:hover,.scrollbar-visible)::-webkit-scrollbar-thumb { background:var(--scrollbar-thumb) }
 .sidebar { display:flex; flex-direction:column; width:var(--sidebar-width); min-height:0; overflow:hidden; padding:34px 10px 14px; background:var(--side) }
 .window-bar { background:transparent }
 .wallpaper-preview-bar [data-variant=default] { --tw-primary-contrast:#fff }
@@ -319,7 +319,7 @@ main.app-shell[data-player-layout="floating"]:not(.compact-player) { --floating-
 }
 .player-surface {
   position:relative; z-index:1; pointer-events:auto; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-  align-items:center; gap:14px; width:min(1040px,100%); height:84px; padding:10px 20px 26px;
+  align-items:center; gap:14px; width:min(1040px,100%); height:84px; padding:8px 20px 28px;
   border:1px solid color-mix(in srgb,var(--ink) 9%,transparent); border-radius:18px;
   background:color-mix(in srgb,var(--opaque-dock) calc(var(--player-background-opacity,var(--background-opacity,1))*94%),transparent);
   color:var(--ink);
@@ -776,7 +776,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
 .lyrics-mode-btn:hover { background:var(--hover-surface); color:var(--ink) }
 .lyrics-mode-btn[aria-pressed=true] { background:var(--selection-surface); color:var(--ink) }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-mode-btn[aria-pressed=true] { background:rgba(255,255,255,.20); color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.18) }
-.lyrics-player-expand { position:absolute; left:50%; bottom:12px; display:grid; place-items:center; width:36px; height:32px; padding:0; border-radius:8px; background:transparent; color:var(--ink); transform:translateX(-50%); -webkit-app-region:no-drag }
+.lyrics-player-expand { position:absolute; left:50%; bottom:10px; display:grid; place-items:center; width:36px; height:32px; padding:0; border-radius:8px; background:transparent; color:var(--ink); transform:translateX(-50%); -webkit-app-region:no-drag }
 .lyrics-player-expand:hover { background:var(--hover-surface) }
 .lyrics-player-expand svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .lyrics-dock-collapse { display:grid; place-items:center; width:32px; height:32px; padding:4px; background:transparent; color:var(--ink); opacity:.76; cursor:pointer; border-radius:var(--radius-sm); transition:background-color var(--dur-fast) var(--ease-standard),color var(--dur-fast) var(--ease-standard),opacity var(--dur-fast) var(--ease-standard),transform var(--dur-fast) var(--ease-spring-snappy) }
@@ -879,7 +879,7 @@ main.app-shell:has(.lyrics-page:is([data-cover-background],[data-aurora-backgrou
   .lyrics-close { top:32px; left:10px }
 }
 @media (min-width:861px) {
-  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:18px; justify-items:center; padding-block:44px 28px }
+  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:18px; justify-items:center; padding-block:44px 52px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-track { flex-direction:row; justify-content:center; align-items:center; gap:14px; max-width:min(100%,640px); text-align:left }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) :is(.vinyl-cover,.lyrics-square-cover) { width:56px; height:56px }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .vinyl-disc .cover { font-size:18px; box-shadow:0 0 0 2px #100b1b99 }
@@ -1073,7 +1073,7 @@ main.app-shell:has(> .player[data-lyrics-collapsed]) .floating-notice-layer { bo
 .compact-player .app-wallpaper-layer { top:16px }
 .compact-player .player :is(button,input,.track) { -webkit-app-region:no-drag }
 body:has([data-slot="popover-content"],[data-slot="context-menu-content"]) .compact-player .player { -webkit-app-region:no-drag }
-.player-progress { position:absolute; top:auto; bottom:5px; left:20px; right:20px; display:flex; align-items:center; gap:10px; height:22px; z-index:2 }
+.player-progress { position:absolute; top:auto; bottom:6px; left:20px; right:20px; display:flex; align-items:center; gap:10px; height:22px; z-index:2 }
 /* Isolate the moving thumb and its shadow so CEF can upload just the progress strip. */
 .player[data-player-layout="floating"] .player-progress { will-change:transform }
 .player-time { flex:none; min-width:40px; color:var(--muted); font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; letter-spacing:.2px }
@@ -1701,6 +1701,9 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 .message-alert-action:hover { background:var(--hover-surface) }
 @media (prefers-reduced-motion:reduce) { .lyrics-share-btn,.lyrics-share-line-item,.command-palette-item,.message-alert-action { transition:none } }
 :root[data-low-power="true"] :is(.lyrics-share-btn,.lyrics-share-line-item,.command-palette-item,.message-alert-action) { transition:none }
+/* Browser demo preview backdrop for transparent glass themes (never set inside native CEF). */
+:root[data-demo-browser="true"][data-theme="glass"] { background:#0c1018 }
+:root[data-demo-browser="true"][data-theme="glass-light"] { background:#e8eef4 }
 /* Active syllable gentle lift (no drop-shadow for CEF OSR performance). */
 .lyric-word[data-state="active"] {
   transform: translateY(calc(-1.5px * var(--wp, 0)));

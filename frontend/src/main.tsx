@@ -3,10 +3,15 @@ import App from './App';
 import TrayMenu from './TrayMenu';
 import FullscreenAppOverlay from './FullscreenAppOverlay';
 import { applyLowPowerToDocument, readLowPowerMode } from './composables/lowPowerMode';
+import { isDemoMode } from './demo/context';
 import './styles/tokens.css';
 import './style.css';
 import './shadcn.css';
 import './liquid-glass.css';
+
+if (isDemoMode()) {
+  document.documentElement.dataset.demoBrowser = 'true';
+}
 
 try {
   applyLowPowerToDocument(document, readLowPowerMode(localStorage));

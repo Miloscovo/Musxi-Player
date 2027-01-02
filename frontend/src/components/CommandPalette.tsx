@@ -81,6 +81,8 @@ export default function CommandPalette({
           </svg>
           <input
             ref={inputRef}
+            id="command-palette-input"
+            name="commandQuery"
             type="text"
             className="command-palette-input"
             value={query}
