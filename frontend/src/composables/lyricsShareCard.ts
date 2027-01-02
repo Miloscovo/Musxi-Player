@@ -187,6 +187,27 @@ export function renderLyricsShareCard(options: RenderShareCardOptions): string {
   } else {
     ctx.fillStyle = isPaper ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.12)';
     ctx.fillRect(coverX, coverY, coverSize, coverSize);
+    ctx.save();
+    ctx.translate(coverX + coverSize / 2, coverY + coverSize / 2);
+    const noteColor = isPaper ? 'rgba(24, 26, 31, 0.48)' : 'rgba(248, 250, 252, 0.68)';
+    ctx.strokeStyle = noteColor;
+    ctx.fillStyle = noteColor;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4, 10);
+    ctx.lineTo(-4, -14);
+    ctx.lineTo(14, -18);
+    ctx.lineTo(14, 6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-9, 10, 6, 4.5, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(9, 6, 6, 4.5, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
 

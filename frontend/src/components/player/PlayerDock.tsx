@@ -96,7 +96,7 @@ export default function PlayerDock({
             <div className="track" key={trackId || 'empty'} data-track-animated={trackId ? 'true' : undefined}>
               <div className="playback-title">
                 <MarqueeText as="h2" id="playback" text={currentTrack?.name || '尚未选择歌曲'} title={currentTrack?.name} />
-                <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''} popoverSide={popoverSide} />
+                <PlaybackPlatform library={library} currentId={currentTrack ? trackId : ''} popoverSide={popoverSide} queueOpen={queueOpen} />
               </div>
               <MarqueeText as="p" text={currentTrack?.artist || status} title={currentTrack?.artist || undefined} />
             </div>

@@ -192,6 +192,8 @@ export default function PageHeader({
               </svg>
             </Button>
             <input
+              id="collection-search-input"
+              name="q"
               value={searchValue}
               onChange={event => onSearchChange(event.currentTarget.value)}
               maxLength={120}

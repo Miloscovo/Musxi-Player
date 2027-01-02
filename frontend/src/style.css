@@ -86,6 +86,7 @@ main.app-shell.has-ambient-aurora:is(:has([data-theme=dark]),:has([data-theme=gl
 .sidebar-subitem-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .library-content { --content-pad-top:32px; --content-pad-x:34px; flex:1; min-width:0; overflow:auto; overflow-anchor:none; padding:var(--content-pad-top) var(--content-pad-x) 30px; container-type:inline-size; container-name:library-content }
 .library-content>header { position:sticky; top:var(--content-pad-top); z-index:var(--z-page-header); display:flex; align-items:center; min-height:48px; margin-bottom:14px; gap:18px; background:transparent }
+.library-content:not(.fixed-page-header)>header { position:relative; top:0 }
 .library-content.fixed-page-header { display:flex; flex-direction:column; overflow:hidden; padding-bottom:0 }
 .fixed-page-header>header { position:relative; top:0; flex-shrink:0; margin-bottom:6px }
 .fixed-page-header>.demo-notice { flex-shrink:0; margin:0 0 8px }
@@ -252,6 +253,7 @@ main.app-shell.has-ambient-aurora:is(:has([data-theme=dark]),:has([data-theme=gl
 .shortcut-group+.shortcut-group { margin-top:16px; padding-top:16px; border-top:1px solid var(--line) }
 .shortcut-row { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:58px; font-size:14px }
 .shortcut-binding-actions { display:flex; align-items:center; gap:8px; flex-shrink:0 }
+.shortcut-binding-actions button:disabled { opacity:.42 }
 .shortcut-binding { min-width:154px; height:auto; min-height:36px; white-space:normal; overflow-wrap:anywhere }
 .shortcut-binding[aria-pressed=true] { background:var(--appearance-selected); border:1px solid var(--accent); color:var(--appearance-ink) }
 .shortcut-hint { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--muted); font-size:13px }
@@ -1355,9 +1357,9 @@ html:has(.desktop-lyrics),html:has(.desktop-lyrics) body,html:has(.desktop-lyric
 .library-shell[data-theme=glass] :is(.update-status,.update-download-progress,.lyrics-preview,.extension-page input) { background:color-mix(in srgb,var(--surface-elevated) calc(var(--background-opacity,1) * 42% + 12%),transparent); border-color:rgba(255,255,255,.1); transition:none }
 .library-shell[data-theme=glass-light] :is(.wallpaper-selection,.wallpaper-preview-bar) { background:color-mix(in srgb,var(--surface-modal) calc(var(--background-opacity,1) * 42% + 44%),transparent); transition:none }
 .library-shell[data-theme=glass] :is(.wallpaper-selection,.wallpaper-preview-bar) { background:color-mix(in srgb,var(--surface-modal) calc(var(--background-opacity,1) * 46% + 40%),transparent); transition:none }
-:root:is([data-theme=glass],[data-theme=glass-light]) :is(.song-context-menu,.close-dialog,.music-tooltip,.extension-page-notice) { background:color-mix(in srgb,var(--surface-modal) 90%,transparent) }
+:root:is([data-theme=glass],[data-theme=glass-light]) :is(.song-context-menu,.close-dialog:not(.lyrics-share-dialog),.music-tooltip,.extension-page-notice) { background:color-mix(in srgb,var(--surface-modal) 90%,transparent) }
 .settings-card-header { margin-bottom:16px }
-.settings-card-title { font-size:13px; font-weight:600; letter-spacing:.02em; color:var(--muted) }
+.settings-card-title { font-size:13px; font-weight:600; letter-spacing:.02em; color:color-mix(in srgb,var(--ink) 88%,var(--muted)) }
 .settings-card-description { margin:4px 0 0; font-size:12px; color:var(--muted); opacity:1 }
 .settings-card-body { display:flex; flex-direction:column; gap:18px }
 .settings-card-body>.appearance-tone { margin-top:0 }
@@ -1594,6 +1596,7 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 :root[data-low-power="true"] .vinyl-tonearm { display:none }
 @media (min-width:861px) {
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines-wrap { width:min(100%,760px) }
+  .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines { max-width:100%; margin-inline:auto }
   .lyrics-page[data-lyrics-layout="centered"]:not([data-player-style="none"]) .lyrics-lines > li > button { justify-content:center }
 }
 @media (max-width:860px) {
@@ -1630,26 +1633,27 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 }
 /* Library playlist card hover zoom & quick-play floating button (sibling button, zero nesting). */
 .library-playlist-card { position:relative; display:flex; min-width:0 }
-.library-playlist-card > .playlist { flex:1; min-width:0; overflow:hidden }
+.library-playlist-card > .playlist { flex:1; min-width:0; overflow:hidden; padding-right:48px }
 .library-playlist-card > .playlist .cover { transition:transform var(--dur-normal) var(--ease-standard) }
 .library-playlist-card:hover > .playlist:enabled .cover { transform:scale(1.04) }
 .library-playlist-play {
-  position:absolute; left:70px; bottom:22px; transform:translateY(6px) scale(.9);
+  position:absolute; right:14px; left:auto; top:50%; bottom:auto; transform:translateY(-50%) scale(.9);
   display:grid; place-items:center; width:34px; height:34px; padding:0; border-radius:50%;
   background:var(--accent-fill); color:var(--tw-primary-contrast,#fff);
   box-shadow:0 6px 16px rgba(0,0,0,.28); opacity:0; pointer-events:none;
   transition:opacity var(--dur-normal) var(--ease-standard),transform var(--dur-normal) var(--ease-spring-snappy),filter var(--dur-fast) var(--ease-standard)
 }
 .library-playlist-play svg { width:15px; height:15px; fill:currentColor }
-.library-playlist-card:is(:hover,:focus-within) .library-playlist-play { opacity:1; pointer-events:auto; transform:translateY(0) scale(1) }
-.library-playlist-play:hover:enabled { filter:brightness(1.08); transform:translateY(0) scale(1.06) }
-.library-playlist-play:active:enabled { transform:translateY(0) scale(.94) }
+.library-playlist-card:is(:hover,:focus-within) .library-playlist-play { opacity:1; pointer-events:auto; transform:translateY(-50%) scale(1) }
+.library-playlist-play:hover:enabled { filter:brightness(1.08); transform:translateY(-50%) scale(1.06) }
+.library-playlist-play:active:enabled { transform:translateY(-50%) scale(.94) }
 /* Locate-current buttons in playlist hero and queue header. */
 .playlist-locate-btn svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .queue-locate svg { fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round }
 @media (prefers-reduced-motion:reduce) {
   .play-controls .player-favorite[data-pop="true"] svg,.player-track .track[data-track-animated="true"],.marquee-text[data-overflow="true"]:is(:hover,:focus-within) .marquee-text-inner { animation:none }
-  .library-playlist-card > .playlist .cover,.library-playlist-play { transition:none; transform:none }
+  .library-playlist-card > .playlist .cover { transition:none; transform:none }
+  .library-playlist-play { transition:none; transform:translateY(-50%) }
 }
 :root[data-low-power="true"] :is(.play-controls .player-favorite[data-pop="true"] svg,.player-track .track[data-track-animated="true"],.marquee-text[data-overflow="true"]:is(:hover,:focus-within) .marquee-text-inner) { animation:none }
 :root[data-low-power="true"] :is(.library-playlist-card > .playlist .cover,.library-playlist-play) { transition:none }
@@ -1660,14 +1664,17 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 .lyrics-share-btn:active:enabled { transform:scale(.96) }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-share-btn { background:rgba(12,16,26,.5); border-color:rgba(255,255,255,.15); color:#fff }
 .lyrics-page:is([data-cover-background],[data-aurora-background]) .lyrics-share-btn:hover:enabled { background:rgba(255,255,255,.16) }
-.lyrics-share-dialog { width:min(860px,calc(100vw - 32px)); max-height:calc(100dvh - 40px); overflow:auto; color:var(--ink); -webkit-app-region:no-drag }
+.close-dialog-overlay:has(+ .lyrics-share-dialog) { background:rgba(0,0,0,.62) }
+.lyrics-share-dialog { width:min(860px,calc(100vw - 32px)); max-height:calc(100dvh - 40px); overflow:auto; background:var(--surface-modal); color:var(--ink); -webkit-app-region:no-drag }
+.lyrics-share-close { flex:none; margin-top:-2px; color:var(--muted) }
+.lyrics-share-close:hover:enabled { color:var(--ink) }
 .lyrics-share-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px }
 .lyrics-share-head h2 { margin:0 0 4px; font-size:18px }
 .lyrics-share-head p { margin:0; color:var(--muted); font-size:12.5px }
 .lyrics-share-body { display:grid; grid-template-columns:minmax(240px,1fr) minmax(260px,1.05fr); gap:20px; align-items:start }
 .lyrics-share-controls { display:flex; flex-direction:column; gap:14px; min-width:0 }
 .lyrics-share-trans { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--ink); cursor:pointer }
-.lyrics-share-lines { display:flex; flex-direction:column; gap:4px; max-height:300px; overflow:auto; padding:4px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--surface-input) }
+.lyrics-share-lines { display:flex; flex-direction:column; gap:4px; max-height:300px; overflow:auto; padding:4px 4px 12px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--surface-input) }
 .lyrics-share-line-item { display:flex; align-items:flex-start; gap:10px; width:100%; padding:8px 10px; border-radius:8px; background:transparent; color:var(--ink); text-align:left; font:inherit; cursor:pointer; transition:background-color var(--dur-fast) var(--ease-standard) }
 .lyrics-share-line-item:hover:enabled { background:var(--hover-surface) }
 .lyrics-share-line-item[aria-pressed="true"] { background:var(--selection-surface) }
@@ -1707,6 +1714,9 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 .playback-chain-card dt { color:var(--muted); flex:none }
 .playback-chain-card dd { margin:0; text-align:right; font-weight:500; overflow-wrap:anywhere }
 .playback-chain-divider { height:1px; margin:6px 4px; background:var(--border-subtle) }
+.playback-chain-section-label { padding:2px 8px 4px; font-size:11px; font-weight:600; color:var(--muted); letter-spacing:.02em }
+.playback-chain-option { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100% }
+.playback-chain-check { font-size:12px; font-weight:700; color:var(--accent) }
 /* Optional inline action button inside Toast alerts (e.g. queue remove re-add). */
 .message-alert-body { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
 .message-alert-action { flex:none; padding:2px 9px; border:1px solid var(--border-modal); border-radius:6px; background:var(--surface-input); color:var(--accent-text); font:inherit; font-size:12px; font-weight:600; cursor:pointer; transition:background-color var(--dur-fast) var(--ease-standard) }

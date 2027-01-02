@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LyricsLine } from '../../native/library';
 import {
   defaultShareSelection,
@@ -59,12 +59,18 @@ export default function LyricsShareDialog({
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [feedback, setFeedback] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setSelected(defaultShareSelection(lines, activeIndex));
     setShowTranslation(defaultShowTranslation);
     setFeedback('');
+    const raf = requestAnimationFrame(() => {
+      const selectedItem = listRef.current?.querySelector<HTMLElement>('.lyrics-share-line-item[aria-pressed="true"]');
+      selectedItem?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [open, activeIndex, defaultShowTranslation, lines]);
 
   useEffect(() => {
@@ -141,7 +147,11 @@ export default function LyricsShareDialog({
             <DialogTitle>歌词分享卡片</DialogTitle>
             <DialogDescription>选择 1～{SHARE_CARD_MAX_LINES} 句歌词生成高清图片，纯本地渲染。</DialogDescription>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>关闭</Button>
+          <Button variant="ghost" size="icon-sm" className="lyrics-share-close" aria-label="关闭" title="关闭" onClick={() => onOpenChange(false)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </Button>
         </div>
         <div className="lyrics-share-body">
           <div className="lyrics-share-controls">
@@ -168,15 +178,16 @@ export default function LyricsShareDialog({
                 <span>同时显示译文</span>
               </label>
             )}
-            <div className="lyrics-share-lines" role="group" aria-label="选择歌词行">
+            <div ref={listRef} className="lyrics-share-lines" role="group" aria-label="选择歌词行">
               {lines.map((line, index) => {
                 const text = line.text.trim();
                 if (!text) return null;
                 const checked = selected.includes(index);
                 const disabled = !checked && selected.length >= SHARE_CARD_MAX_LINES;
                 return (
-                  <button
+                  <Button
                     key={index}
+                    variant="unstyled"
                     type="button"
                     className="lyrics-share-line-item"
                     aria-pressed={checked}
@@ -188,7 +199,7 @@ export default function LyricsShareDialog({
                       <strong>{text}</strong>
                       {hasTranslation && line.translation && <small>{line.translation}</small>}
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>

@@ -7,6 +7,19 @@ import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 
 const labels = { netease: '网易云', kugou: '酷狗', qq: 'QQ', local: '本地' };
 
+const qualityLabels: Record<string, string> = {
+  '128': '标准 · 128 kbps',
+  '320': '高品质 · 320 kbps',
+  flac: '无损 · FLAC',
+  'netease:hires': 'Hi-Res 无损',
+  'netease:jyeffect': '高清环绕声',
+  'kugou:high': '高品音质',
+};
+
+function formatQualityLabel(id: string): string {
+  return qualityLabels[id] ?? id;
+}
+
 function SignalChainCard({
   originLabel,
   actualLabel,
@@ -34,11 +47,12 @@ function SignalChainCard({
   );
 }
 
-export default function PlaybackPlatform({ library, currentId, popoverSide = 'top' }: {
-  library: ReturnType<typeof useLibrary>; currentId: string; popoverSide?: 'top' | 'bottom';
+export default function PlaybackPlatform({ library, currentId, popoverSide = 'top', queueOpen = false }: {
+  library: ReturnType<typeof useLibrary>; currentId: string; popoverSide?: 'top' | 'bottom'; queueOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [currentId]);
+  useEffect(() => { if (queueOpen) setOpen(false); }, [queueOpen]);
   if (!currentId) return null;
 
   const state = library.state;
@@ -56,7 +70,7 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
 
   const qualities = state?.qualities;
   const activeQuality = qualities && (!qualities.id || qualities.id === currentId)
-    ? qualities.options.find(opt => opt.id === qualities.current)?.name || qualities.current
+    ? qualities.options.find(opt => opt.id === qualities.current)?.name || (qualities.current ? formatQualityLabel(qualities.current) : '')
     : '';
   const queueTotal = state?.queueSnapshot?.count ?? state?.queue?.length ?? 0;
   const queueIdx = state?.queueSelection?.index
@@ -101,7 +115,7 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
         <PopoverContent side={popoverSide} sideOffset={16} className="player-action-menu playback-chain-popover" aria-label="播放链路信息">
           <SignalChainCard
             originLabel={localLabel}
-            actualLabel="本地解码直出"
+            actualLabel="本地文件解码"
             qualityLabel="原始文件"
             queuePosition={queuePosition}
           />
@@ -134,11 +148,13 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
           queuePosition={queuePosition}
         />
         <div className="playback-chain-divider" aria-hidden="true" />
+        <div className="playback-chain-section-label">切换音源</div>
         {(['netease', 'kugou', 'qq'] as BuiltinMusicPlatform[]).filter(target => target === platform || state?.now.platforms?.includes(target)).map(target => {
           const connected = state?.accounts?.find(account => account.platform === target)?.connected ?? (target === 'kugou' && state?.connected);
-          return <Button key={target} variant="unstyled" aria-pressed={platform === target} disabled={busy || !connected}
+          return <Button key={target} variant="unstyled" className="playback-chain-option" aria-pressed={platform === target} disabled={busy || !connected}
             onClick={() => { if (target !== platform) void library.setPlatform(currentId, target); setOpen(false); }}>
-            {platformNames[target]}{!connected && '（未登录）'}
+            <span>{platformNames[target]}{!connected && '（未登录）'}</span>
+            {platform === target && <span className="playback-chain-check" aria-hidden="true">✓</span>}
           </Button>;
         })}
       </PopoverContent>
