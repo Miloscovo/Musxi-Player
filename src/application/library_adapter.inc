@@ -100,6 +100,72 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             }
             return reply(playbackSettingsSnapshot());
         }
+        if(name=="library.setEqualizer") {
+            if(p.size()!=1 || !p.contains("gains"))return {400,"无效均衡器参数",{}};
+            musxi::EqualizerGains gains{};
+            if(!parseEqualizerGains(p["gains"],gains))return {400,"均衡器频段增益须为 -12 至 +12 的整数",{}};
+            if(!savePlaybackSettings(cloud::dataDir()/L"playback-settings.json",defaultAudioQuality,preferredOutputDevice,playbackReplayGain,playbackExclusive,gains))
+                return {500,"均衡器设置保存失败",{}};
+            playbackEqualizer=gains;
+            audioBackend().setEqualizer(gains);
+            return reply(playbackSettingsSnapshot());
+        }
+        if(name=="library.getAudioInfo") {
+            if(!p.empty())return {400,"无效音频链路参数",{}};
+            const auto info=audioBackend().outputInfo();
+            std::string deviceName="系统默认";
+            if(!info.outputDeviceId.empty()) {
+                deviceName="不可用输出设备";
+                for(const auto& device:musxi::audioOutputDevices()) {
+                    if(device.id==info.outputDeviceId){deviceName=utf8(device.name);break;}
+                }
+            }
+            const bool eqActive=playbackEqualizer[0]!=0 || playbackEqualizer[1]!=0 || playbackEqualizer[2]!=0;
+            return reply({
+                {"sampleRate",info.sampleRate},
+                {"channels",info.channels},
+                {"outputDeviceId",utf8(info.outputDeviceId)},
+                {"outputDeviceName",deviceName},
+                {"exclusiveMode",info.sampleRate>0?info.exclusive:false},
+                {"replayGain",playbackReplayGain},
+                {"equalizerActive",eqActive},
+                {"equalizer",Json::array({playbackEqualizer[0],playbackEqualizer[1],playbackEqualizer[2]})},
+                {"underruns",info.underruns}
+            });
+        }
+        if(name=="library.getSleepTimer") {
+            if(!p.empty())return {400,"无效定时关闭参数",{}};
+            return reply(sleepTimerSnapshot());
+        }
+        if(name=="library.setSleepTimer") {
+            if(!p.contains("mode") || !p["mode"].is_string())return {400,"无效定时关闭模式",{}};
+            const auto mode=p["mode"].get<std::string>();
+            if(mode=="off") {
+                if(p.size()!=1)return {400,"无效定时关闭参数",{}};
+                clearSleepTimer();
+            } else if(mode=="end_of_track") {
+                if(p.size()!=1)return {400,"无效定时关闭参数",{}};
+                sleepTimerMode=SleepTimerMode::EndOfTrack;
+                sleepTimerDeadlineMs=0;
+                sleepTimerTargetEpochMs=0;
+                sleepTimerArmedOpened=opened;
+                sleepTimerTrackId=opened?audioTrackId:"";
+                sleepTimerEntry=opened?playbackQueue.entryAt(cloudCurrent):std::nullopt;
+                cancelGapless();
+            } else if(mode=="minutes") {
+                if(p.size()!=2 || !p.contains("minutes") || !p["minutes"].is_number_integer())return {400,"无效定时关闭时长",{}};
+                int minutes=0;
+                if(!parseJsonIntInRange(p["minutes"],1,480,minutes))return {400,"定时关闭时长须在 1 至 480 分钟之间",{}};
+                const auto durationMs=static_cast<ULONGLONG>(minutes)*60000ULL;
+                const auto epochMs=std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count()+static_cast<std::int64_t>(durationMs);
+                clearSleepTimer();
+                sleepTimerMode=SleepTimerMode::Countdown;
+                sleepTimerDeadlineMs=GetTickCount64()+durationMs;
+                sleepTimerTargetEpochMs=epochMs;
+            } else return {400,"无效定时关闭模式",{}};
+            return reply(sleepTimerSnapshot());
+        }
         if(name=="library.setPlaybackOrder") {
             if(p.size()!=1)return {400,"无效播放顺序参数",{}};
             const auto order=requiredText(p,"order");
@@ -313,7 +379,7 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
                 {"playlistId",visiblePlaylistId()},{"trackSnapshot",trackSnapshot()},{"playlistName",localView?localName:utf8(cloudPlaylistName)},
                 {"search",publicRows(searchTracks,0,searchTracks.size())},{"keywords",searchQuery},{"searchPage",searchPage},
                 {"searchMore",searchMore},{"searchTotal",searchTotal},
-                {"queue",publicRows(cloudQueue,0,lazy?0:cloudQueue.size())},{"queueCurrentId",opened?audioTrackId:""},
+                {"queue",publicRows(cloudQueue,0,lazy?0:cloudQueue.size())},{"queueCurrentId",opened?audioTrackId:""},{"queueVersion",queueVersion()},
                 {"recent",publicRows(recentTracks,0,500)},
                 {"playbackOrder",playbackOrder},
                 {"qualities",{{"id",libraryQualities.value("id","")},{"current",opened?currentQuality:""},{"options",libraryQualities.value("options",Json::array())}}},
@@ -427,13 +493,34 @@ static LibraryReply runLibraryCommand(const std::string& name,const std::string&
             if(result.code!=0)playbackQueue.truncate(previousSize);
             return result;
         }
+        if(name=="library.queueMove") {
+            gaplessAdopt();
+            if(p.size()!=3 || !p.contains("fromIndex") || !p.contains("toIndex") || !p.contains("version") ||
+               !p["fromIndex"].is_number_integer() || !p["toIndex"].is_number_integer() || !p["version"].is_string())
+                return {400,"无效队列排序参数",{}};
+            if(!libraryNextPlay.is_null())return {409,"正在准备播放，请稍后重试",{}};
+            if(p["version"].get<std::string>()!=queueVersion())return {409,"播放队列已更新，请重试",{}};
+            const int count=static_cast<int>(cloudQueue.size());
+            int fromIndex=0,toIndex=0;
+            if(count<=0 || !parseJsonIntInRange(p["fromIndex"],0,count-1,fromIndex) ||
+               !parseJsonIntInRange(p["toIndex"],0,count-1,toIndex))return {400,"队列索引超出范围",{}};
+            if(fromIndex==toIndex)
+                return reply({{"id",std::to_string(libraryOperationId)},{"version",queueVersion()},{"currentIndex",cloudCurrent}});
+            if(!playbackQueue.move(fromIndex,toIndex))return {400,"队列移动失败",{}};
+            cancelGapless();
+            requestPlaybackSave(cloud::dataDir()/L"playback-history.json");
+            return reply({{"id",std::to_string(libraryOperationId)},{"version",queueVersion()},{"currentIndex",cloudCurrent}});
+        }
         if(name=="library.queueNext" || name=="library.queueRemove" || name=="library.queueClear") {
             gaplessAdopt();
             if(name=="library.queueClear") {
                 if(!p.empty())return {400,"无效清空参数",{}};
             } else if(p.size()!=(name=="library.queueNext"?2:1))return {400,"无效队列参数",{}};
             if(!libraryNextPlay.is_null())return {409,"正在准备播放，请稍后重试",{}};
-            if(name=="library.queueClear") {playbackQueue.clear();deferredAdvance.reset();cancelUnplayableSkip();}
+            if(name=="library.queueClear") {
+                if(sleepTimerArmedOpened)onSleepTimerTrackChanged({});
+                playbackQueue.clear();deferredAdvance.reset();cancelUnplayableSkip();
+            }
             else {
                 const auto id=requiredText(p,"id");
                 if(name=="library.queueRemove") {

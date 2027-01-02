@@ -1,4 +1,5 @@
 #pragma once
+#include "pcm_dsp.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -9,6 +10,12 @@ struct AudioResult {
     AudioError error=AudioError::None;
     std::uint32_t nativeCode=0;
     explicit operator bool() const { return error==AudioError::None; }
+};
+struct AudioOutputInfo {
+    int sampleRate=0, channels=0;
+    std::wstring outputDeviceId;
+    bool exclusive=false;
+    std::uint32_t underruns=0;
 };
 struct AudioState {
     bool opened=false, playing=false;
@@ -38,7 +45,9 @@ public:
     virtual AudioResult seek(std::uint32_t positionMs)=0;
     virtual AudioResult setVolume(int percent)=0;
     virtual void setReplayGain(bool) {}
+    virtual void setEqualizer(EqualizerGains) {}
     virtual void setExclusiveMode(bool) {}
+    virtual AudioOutputInfo outputInfo() const { return {}; }
     virtual AudioResult unload()=0;
     virtual AudioResult prepareNext(const std::wstring&,std::uint64_t) {return {AudioError::NotReady,0};}
     virtual AudioResult cancelNext() {return {};}

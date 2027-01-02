@@ -705,6 +705,7 @@ async function verifyLibraryFixtures(library: LibraryState) {
     setPlatform: async (id,platform) => { actions.push(`platform:${id}:${platform}`); },
     queueNext: async (source, id) => { actions.push(`next:${source}:${id}`); },
     queueRemove: async id => { actions.push(`remove:${id}`); },
+    queueMove: async (fromIndex, toIndex) => { actions.push(`move:${fromIndex}:${toIndex}`); return true; },
     queueClear: async () => { actions.push('clearQueue'); },
     recentRemove: async id=>{actions.push(`recentRemove:${id}`);},
     recentClear: async ()=>{actions.push('recentClear');},
@@ -1549,6 +1550,7 @@ async function verifyShellAndReload(prefix: string) {
         await waitFor(()=>document.querySelector('#volume')?.textContent===`${expected}%`, 'Volume button wheel did not change native volume');
         await waitFor(()=>Number(slider.value)===expected, 'Volume button wheel preview did not settle');
       }
+      await waitFor(()=>!mute.disabled);
       mute.click();
       await waitFor(()=>document.querySelector('#volume')?.textContent==='0%' && mute.getAttribute('aria-pressed')==='true' && !mute.disabled);
       if(!mute.querySelector('path[d="m16 9 6 6m0-6-6 6"]'))throw new Error('Muted speaker cross is missing');

@@ -193,6 +193,7 @@ void gaplessTick() {
         if(audioBackend().snapshot().transitionToken!=audio.transitionToken)return;
     }
     if(gapless.token) {gaplessPrepareOutput();return;}
+    if(sleepTimerMode==SleepTimerMode::EndOfTrack)return;
     if(cloudBusy() && changesPlaybackSession(cloudOperation))return;
     if(applicationClosing || blockedAudioOpen || !audio.opened || !audio.playing || audio.pending || audio.phase=="failed" ||
        !libraryNextPlay.is_null() || cloudAudioInFlight() || !platformRollback.path.empty() || unplayableSkipAt ||

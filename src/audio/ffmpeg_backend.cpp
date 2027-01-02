@@ -22,6 +22,8 @@ class FfmpegBackend final:public IAudioBackend {
     std::condition_variable wake_;
     bool exiting_=false;
     AudioState state_;
+    AudioOutputInfo outputInfo_;
+    EqualizerGains equalizer_{0,0,0};
     std::vector<AudioEvent> events_;
     std::wstring activePath_,inflightPath_,preferredDevice_,preparedPath_,inflightNextPath_;
     WasapiPlayer player_;
@@ -99,6 +101,16 @@ class FfmpegBackend final:public IAudioBackend {
                 state_.phase=request.path.empty()?"empty":failed?"failed":state_.pending?(request.seek!=seek?"seeking":"buffering"):
                     output.phase==OutputPhase::Playing?"playing":output.phase==OutputPhase::Ended?"ended":"paused";
                 state_.error=output.error;
+                if(request.path.empty()) {
+                    outputInfo_={};
+                } else {
+                    // A default PCM format or a completed track does not imply a live stream.
+                    outputInfo_.sampleRate=output.capacityFrames?output.format.sampleRate:0;
+                    outputInfo_.channels=output.capacityFrames?output.format.channels:0;
+                    outputInfo_.outputDeviceId=output.outputDeviceId;
+                    outputInfo_.exclusive=output.exclusive;
+                    outputInfo_.underruns=output.underruns;
+                }
                 // Seek and device restarts reopen the decoder for the same adopted source.
                 // Only an explicit load/unload resets its identity.
                 if(crossed)state_.transitionToken=output.transitionToken;
@@ -112,6 +124,7 @@ class FfmpegBackend final:public IAudioBackend {
                 source=request.source;preparedSeek=seek=request.seek;intent=request.intent;
                 if(released){activePath_.clear();inflightPath_.clear();preparedPath_.clear();inflightNextPath_.clear();}
                 if(request.revision==desired_.revision) {
+                    if(released)outputInfo_={};
                     state_.playing=false;state_.pending=false;state_.phase="failed";state_.error=e.what();
                     events_.push_back({AudioEventKind::Error,state_.generation,{AudioError::BackendFailure,0}});
                 }
@@ -167,6 +180,12 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);desired_.volume=value;changed();return {};
     }
     void setReplayGain(bool enabled) override {player_.setReplayGain(enabled);}
+    void setEqualizer(EqualizerGains gains) override {
+        for(auto& db:gains)db=std::clamp(db,-12,12);
+        {std::lock_guard<std::mutex> lock(mutex_);equalizer_=gains;}
+        player_.setEqualizer(gains);
+    }
+    AudioOutputInfo outputInfo() const override {std::lock_guard<std::mutex> lock(mutex_);return outputInfo_;}
     AudioResult unload() override {
         std::lock_guard<std::mutex> lock(mutex_);clearNext();desired_.path.clear();++desired_.source;++desired_.intent;desired_.seek=0;desired_.play=false;
         state_.transitionToken=0;

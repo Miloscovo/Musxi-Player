@@ -174,6 +174,7 @@ export interface PageHeaderSpec {
   showClearRecent: boolean;
   showPlayPlaylist: boolean;
   showRescanLocal: boolean;
+  showSyncLibrary: boolean;
   searchMode: 'none' | 'discovery' | 'collection';
   attachExtensionActionsRef: boolean;
 }
@@ -203,6 +204,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: false,
         showRescanLocal: false,
+        showSyncLibrary: false,
         searchMode: 'discovery',
         attachExtensionActionsRef: false,
       };
@@ -218,6 +220,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: true,
         showRescanLocal: false,
+        showSyncLibrary: false,
         searchMode: 'collection',
         attachExtensionActionsRef: false,
       };
@@ -233,6 +236,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: false,
         showRescanLocal: false,
+        showSyncLibrary: route.section === 'created' || route.section === 'saved',
         searchMode: 'none',
         attachExtensionActionsRef: false,
       };
@@ -249,6 +253,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: true,
         showRescanLocal: isLocal,
+        showSyncLibrary: false,
         searchMode: 'collection',
         attachExtensionActionsRef: false,
       };
@@ -265,6 +270,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: true,
         showPlayPlaylist: false,
         showRescanLocal: false,
+        showSyncLibrary: false,
         searchMode: 'collection',
         attachExtensionActionsRef: false,
       };
@@ -280,6 +286,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: false,
         showRescanLocal: false,
+        showSyncLibrary: false,
         searchMode: 'none',
         attachExtensionActionsRef: true,
       };
@@ -295,6 +302,7 @@ export function resolvePageHeaderSpec(
         showClearRecent: false,
         showPlayPlaylist: false,
         showRescanLocal: false,
+        showSyncLibrary: false,
         searchMode: 'none',
         attachExtensionActionsRef: false,
       };

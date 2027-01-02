@@ -866,5 +866,107 @@ int main(int argc,char** argv) try {
     require(nextSong["lines"][0]["timeMs"]==2000,"stale lyrics after switching songs");
     stopLyrics();fs::remove_all(lyricsFolder);localCatalog.replace(Json::array());
     }
+    {
+        // Stage 3: PlaybackQueue::move cursor tracking and versioned library.queueMove.
+        playbackQueue.replace(Json::array({
+            {{"id","local:mv1"},{"name","A"}},
+            {{"id","local:mv2"},{"name","B"}},
+            {{"id","local:mv3"},{"name","C"}}
+        }));
+        playbackQueue.select(1);
+        require(!playbackQueue.move(-1,0) && !playbackQueue.move(0,3),"queue move accepted out-of-range index");
+        require(playbackQueue.move(1,2),"queue move 1->2 failed");
+        require(cloudQueue[0]["id"]=="local:mv1" && cloudQueue[1]["id"]=="local:mv3" && cloudQueue[2]["id"]=="local:mv2" &&
+            playbackQueue.selection()==2,"queue move 1->2 wrong order or cursor");
+        require(playbackQueue.move(0,2),"queue move 0->2 failed");
+        require(cloudQueue[0]["id"]=="local:mv3" && cloudQueue[1]["id"]=="local:mv2" && cloudQueue[2]["id"]=="local:mv1" &&
+            playbackQueue.selection()==1,"queue move 0->2 wrong order or cursor");
+        const auto beforeState=Json::parse(invoke("library.getState").json);
+        const auto version=beforeState.at("queueVersion").get<std::string>();
+        require(invoke("library.queueMove",{{"fromIndex",0},{"toIndex",1},{"version","stale-version"}}).code==409,
+            "queueMove accepted stale version");
+        const auto movedReply=invoke("library.queueMove",{{"fromIndex",2},{"toIndex",0},{"version",version}});
+        require(movedReply.code==0,"queueMove failed");
+        const auto moved=Json::parse(movedReply.json);
+        require(moved.at("version").get<std::string>()!=version && moved.at("currentIndex").get<int>()==2 &&
+            cloudQueue[0]["id"]=="local:mv1" && cloudQueue[1]["id"]=="local:mv3" && cloudQueue[2]["id"]=="local:mv2",
+            "queueMove did not update version, cursor or order");
+        playbackQueue.clear();
+    }
+    {
+        // Stage 3: 3-band EQ validation/persistence & real audio info snapshot.
+        require(invoke("library.setEqualizer",{{"gains",Json::array({0,0})}}).code==400,"EQ accepted 2 bands");
+        require(invoke("library.setEqualizer",{{"gains",Json::array({13,0,0})}}).code==400,"EQ accepted +13 dB");
+        require(invoke("library.setEqualizer",{{"gains",Json::array({0,-13,0})}}).code==400,"EQ accepted -13 dB");
+        const auto eqReply=invoke("library.setEqualizer",{{"gains",Json::array({4,-2,3})}});
+        require(eqReply.code==0 && Json::parse(eqReply.json).at("equalizer")==Json::array({4,-2,3}),
+            "EQ valid gains not persisted");
+        const auto activeInfo=Json::parse(invoke("library.getAudioInfo").json);
+        require(activeInfo.contains("sampleRate") && activeInfo.contains("channels") &&
+            activeInfo.contains("outputDeviceName") && activeInfo.contains("exclusiveMode") &&
+            activeInfo.contains("replayGain") && activeInfo.contains("underruns") &&
+            activeInfo.at("equalizerActive")==true && activeInfo.at("equalizer")==Json::array({4,-2,3}),
+            "audio info snapshot missing fields or EQ state");
+        require(invoke("library.setEqualizer",{{"gains",Json::array({0,0,0})}}).code==0,"EQ reset failed");
+        const auto flatInfo=Json::parse(invoke("library.getAudioInfo").json);
+        require(flatInfo.at("equalizerActive")==false,"audio info still reports EQ active after reset");
+    }
+    {
+        // Stage 3: sleep timer validation and modes (minutes, end_of_track, off).
+        require(invoke("library.setSleepTimer",{{"mode","hours"}}).code==400,"sleepTimer accepted invalid mode");
+        require(invoke("library.setSleepTimer",{{"mode","minutes"},{"minutes",0}}).code==400,"sleepTimer accepted 0 minutes");
+        require(invoke("library.setSleepTimer",{{"mode","minutes"},{"minutes",481}}).code==400,"sleepTimer accepted 481 minutes");
+        const auto minReply=Json::parse(invoke("library.setSleepTimer",{{"mode","minutes"},{"minutes",15}}).json);
+        require(minReply.at("mode")=="minutes" && minReply.at("remainingMs").get<std::uint64_t>()>0,
+            "sleepTimer minutes mode invalid");
+        const auto eotReply=Json::parse(invoke("library.setSleepTimer",{{"mode","end_of_track"}}).json);
+        require(eotReply.at("mode")=="end_of_track" && sleepTimerMode==SleepTimerMode::EndOfTrack,
+            "sleepTimer end_of_track mode invalid");
+        const auto offReply=Json::parse(invoke("library.setSleepTimer",{{"mode","off"}}).json);
+        require(offReply.at("mode")=="off" && sleepTimerMode==SleepTimerMode::Off,
+            "sleepTimer off mode invalid");
+    }
+    {
+        // Codex audit regressions: 64-bit integer narrowing, no-op queueMove, idle exclusiveMode, EndOfTrack track change.
+        playbackQueue.replace(Json::array({
+            {{"id","local:rg1"},{"name","R1"}},
+            {{"id","local:rg2"},{"name","R2"}}
+        }));
+        playbackQueue.select(0);
+        const auto version=Json::parse(invoke("library.getState").json).at("queueVersion").get<std::string>();
+        require(invoke("library.queueMove",{{"fromIndex",4294967296LL},{"toIndex",1},{"version",version}}).code==400,
+            "queueMove narrowed 64-bit fromIndex");
+        require(cloudQueue[0]["id"]=="local:rg1" && cloudQueue[1]["id"]=="local:rg2",
+            "queueMove overflow mutated queue");
+        const auto noopReply=invoke("library.queueMove",{{"fromIndex",0},{"toIndex",0},{"version",version}});
+        require(noopReply.code==0 && Json::parse(noopReply.json).at("version").get<std::string>()==version,
+            "queueMove no-op changed version");
+        require(invoke("library.setSleepTimer",{{"mode","minutes"},{"minutes",4294967297LL}}).code==400,
+            "sleepTimer narrowed 64-bit minutes");
+        require(invoke("library.setEqualizer",{{"gains",Json::array({4294967308LL,0,0})}}).code==400,
+            "EQ narrowed 64-bit gain");
+        require(playbackEqualizer==musxi::EqualizerGains{0,0,0},"EQ overflow mutated gains");
+        playbackExclusive=true;
+        const auto idleInfo=Json::parse(invoke("library.getAudioInfo").json);
+        require(idleInfo.at("sampleRate").get<int>()==0 && idleInfo.at("exclusiveMode").get<bool>()==false,
+            "idle audio info reported exclusiveMode active");
+        playbackExclusive=false;
+        opened=true;audioTrackId="local:rg1";
+        require(invoke("library.setSleepTimer",{{"mode","end_of_track"}}).code==0,"arm end_of_track failed");
+        require(sleepTimerMode==SleepTimerMode::EndOfTrack && sleepTimerArmedOpened,"end_of_track not bound to opened track");
+        onSleepTimerTrackChanged("local:rg2");
+        require(sleepTimerMode==SleepTimerMode::Off && !sleepTimerArmedOpened,"end_of_track survived manual track change");
+        opened=false;audioTrackId.clear();
+        // ST-R01: EndOfTrack armed while idle binds when a pending track is adopted, then clears on manual switch.
+        require(invoke("library.setSleepTimer",{{"mode","end_of_track"}}).code==0,"arm idle end_of_track failed");
+        require(sleepTimerMode==SleepTimerMode::EndOfTrack && !sleepTimerArmedOpened,"idle end_of_track unexpectedly bound");
+        opened=true;audioTrackId="local:rg1";
+        commitPlaybackSelection({"local:rg1",*playbackQueue.entryAt(0)},cloudQueue[0],false);
+        require(sleepTimerArmedOpened && sleepTimerTrackId=="local:rg1","end_of_track did not bind on adopted track");
+        onSleepTimerTrackChanged("local:rg2");
+        require(sleepTimerMode==SleepTimerMode::Off && !sleepTimerArmedOpened,"adopted end_of_track survived manual track change");
+        ordinaryOutput.reset();opened=false;audioTrackId.clear();
+        playbackQueue.clear();
+    }
     std::cout<<"PASS library boundary, pagination, operation lifecycle and redaction\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

@@ -19,6 +19,8 @@ export interface PlaylistHeroHeaderProps {
   onRescanLocal?: () => void;
   rescanLocalDisabled?: boolean;
   rescanningLabel?: string;
+  showLocateCurrent?: boolean;
+  onLocateCurrent?: () => void;
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   onSearchSubmit?: () => void;
@@ -41,6 +43,8 @@ export default function PlaylistHeroHeader({
   onRescanLocal,
   rescanLocalDisabled = false,
   rescanningLabel = '重新扫描',
+  showLocateCurrent = false,
+  onLocateCurrent,
   searchValue = '',
   onSearchChange,
   onSearchSubmit,
@@ -105,7 +109,7 @@ export default function PlaylistHeroHeader({
               </svg>
             </div>
           ) : (
-            <CoverImage url={cover} size={300} fallbackImage={image || ''} animateLoading />
+            <CoverImage url={cover} size={300} fallbackImage={image || ''} animateLoading crossfade />
           )}
         </div>
         <div className="playlist-hero-body">
@@ -114,7 +118,7 @@ export default function PlaylistHeroHeader({
           {metaParts.length > 0 && (
             <p className="playlist-hero-meta">{metaParts.join(' · ')}</p>
           )}
-          {(showPlayPlaylist || showRescanLocal || onSearchChange) && (
+          {(showPlayPlaylist || showRescanLocal || showLocateCurrent || onSearchChange) && (
             <div className="playlist-hero-actions header-actions">
               {showPlayPlaylist && (
                 <Button
@@ -129,6 +133,22 @@ export default function PlaylistHeroHeader({
                     <path d="M8.5 5.5v13L19 12z" />
                   </svg>
                   <span>播放全部</span>
+                </Button>
+              )}
+              {showLocateCurrent && (
+                <Button
+                  variant="unstyled"
+                  className="playlist-play-button playlist-hero-secondary playlist-locate-btn"
+                  aria-label="定位当前歌曲"
+                  title="定位当前歌曲"
+                  onClick={onLocateCurrent}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="7" />
+                    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+                    <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+                  </svg>
+                  <span>定位当前</span>
                 </Button>
               )}
               {showRescanLocal && (
@@ -169,6 +189,8 @@ export default function PlaylistHeroHeader({
                     </svg>
                   </Button>
                   <input
+                    id="playlist-inline-search"
+                    name="playlistSearch"
                     value={searchValue}
                     onChange={event => onSearchChange(event.currentTarget.value)}
                     maxLength={120}

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../../composables/useLibrary';
 import { useLowPowerMode } from '../../composables/useLowPowerMode';
 import LiquidGlassSurface from '../LiquidGlassSurface';
+import type { MessageAction } from '../MessageAlerts';
 import QueueListContent from '../queue/QueueListContent';
 
 export interface QueueDrawerProps {
@@ -11,6 +12,7 @@ export interface QueueDrawerProps {
   onClose: () => void;
   library: ReturnType<typeof useLibrary>;
   liquidGlass?: boolean;
+  onNotice?: (notice: string | { text: string; action?: MessageAction }) => void;
 }
 
 const OTHER_OVERLAY_SELECTOR =
@@ -32,6 +34,7 @@ export default function QueueDrawer({
   onClose,
   library,
   liquidGlass,
+  onNotice,
 }: QueueDrawerProps) {
   const drawerRef = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
@@ -83,6 +86,9 @@ export default function QueueDrawer({
     lowPowerMode ||
     (typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    if (reducedMotion && drawerRef.current) delete drawerRef.current.dataset.animating;
+  }, [reducedMotion]);
   const transition = {
     duration: reducedMotion ? 0 : 0.22,
     ease: [0.22, 1, 0.36, 1] as const,
@@ -116,12 +122,19 @@ export default function QueueDrawer({
           animate={{ opacity: 1, x: 0 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28 }}
           transition={transition}
+          onAnimationStart={() => {
+            if (!reducedMotion && drawerRef.current) drawerRef.current.dataset.animating = 'true';
+          }}
+          onAnimationComplete={() => {
+            if (drawerRef.current) delete drawerRef.current.dataset.animating;
+          }}
         >
           {liquidGlass && <LiquidGlassSurface />}
           <QueueListContent
             library={library}
             open={open}
             onClose={restoreFocusAndClose}
+            onNotice={onNotice}
           />
         </DrawerSurface>
       )}

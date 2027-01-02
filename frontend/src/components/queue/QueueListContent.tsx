@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueRowKey } from '../../native/adapter/identity';
+import { isLocalTrackId } from '../../native/adapter/platformRegistry';
 import type { useLibrary } from '../../composables/useLibrary';
+import type { MessageAction } from '../MessageAlerts';
 import { usePlayerMeta } from '../../stores/playerStore';
 import { resolvePlaybackSourceSlot } from '../../viewmodels/playbackSourceVm';
 import { useQueueVm } from '../../viewmodels/queueVm';
@@ -8,6 +10,13 @@ import CoverImage from '../CoverImage';
 import { Button } from '../ui/button';
 
 const COVER_ROOT_MARGIN = '120px 0px';
+const QUEUE_DRAG_MIME = 'application/x-musxi-queue-row';
+
+interface DragSession {
+  index: number;
+  rowKey: string;
+  version: string;
+}
 
 function formatQueueDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -20,29 +29,40 @@ export interface QueueListContentProps {
   library: ReturnType<typeof useLibrary>;
   open: boolean;
   onClose?: () => void;
+  onNotice?: (notice: string | { text: string; action?: MessageAction }) => void;
 }
 
 export default function QueueListContent({
   library,
   open,
   onClose,
+  onNotice,
 }: QueueListContentProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
+  const [dragSession, setDragSession] = useState<DragSession | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ index: number; position: 'before' | 'after' } | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<{ targetIndex: number; entryId?: string; trackId: string } | null>(null);
   const isPlaying = usePlayerMeta(meta => !!meta.state?.playing);
   const queue = useQueueVm({ library, open });
   const {
     count,
     page,
     pages,
+    currentIndex,
+    currentPage,
     pageStart,
+    pageSize,
     listKey,
     snapshot,
     tracks,
     loadFailed,
     loading,
     canClear,
+    canReorder,
     pending,
+    currentId,
+    queueVersion,
     isCurrentRow,
     canPlayRow,
     goToPage,
@@ -50,8 +70,31 @@ export default function QueueListContent({
     retryLoad,
     playTrack,
     removeTrack,
+    moveTrack,
     clearQueue,
   } = queue;
+  const locatePendingRef = useRef(false);
+  const canLocateCurrent = count > 0 && (!!currentId || currentIndex >= 0);
+
+  const locateCurrent = useCallback(() => {
+    if (!canLocateCurrent) return;
+    if (snapshot && page !== currentPage) {
+      locatePendingRef.current = true;
+      goToPage(currentPage);
+      return;
+    }
+    const current = listRef.current?.querySelector<HTMLElement>('li.queue-row.current');
+    current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [canLocateCurrent, snapshot, page, currentPage, goToPage]);
+
+  useEffect(() => {
+    if (!locatePendingRef.current || !tracks?.length) return;
+    const current = listRef.current?.querySelector<HTMLElement>('li.queue-row.current');
+    if (current) {
+      locatePendingRef.current = false;
+      current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [tracks, page]);
 
   // Polling can replace the tracks array without changing the selected row.
   const currentRow = useCallback((row: HTMLLIElement | null) => {
@@ -59,6 +102,39 @@ export default function QueueListContent({
   }, [open]);
 
   useEffect(() => () => resetPageSelection(), [resetPageSelection]);
+
+  useEffect(() => {
+    if (!open) setPendingFocus(null);
+    setDragSession(null);
+    setDropTarget(null);
+  }, [open, listKey, queueVersion]);
+
+  useEffect(() => {
+    if (!dragSession) return;
+    const clearDrag = () => {
+      setDragSession(null);
+      setDropTarget(null);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, [dragSession]);
+
+  useEffect(() => {
+    if (!pendingFocus || !tracks?.length) return;
+    const row = listRef.current?.querySelector<HTMLElement>(`li.queue-row[data-queue-index="${pendingFocus.targetIndex}"]`);
+    if (!row) return;
+    const rowEntryId = row.getAttribute('data-queue-entry-id') || undefined;
+    const rowTrackId = row.getAttribute('data-track-id') || '';
+    if (pendingFocus.entryId ? rowEntryId !== pendingFocus.entryId : rowTrackId !== pendingFocus.trackId) return;
+    setPendingFocus(null);
+    const control = row.querySelector<HTMLButtonElement>('.queue-play') ?? row.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    control?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }, [pendingFocus, tracks, page, listKey]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -94,6 +170,21 @@ export default function QueueListContent({
     <>
       <div className="queue-panel-header">
         <h2>播放列表 ({count})</h2>
+        {canLocateCurrent && (
+          <Button
+            variant="unstyled"
+            className="queue-action queue-locate"
+            aria-label="定位到正在播放"
+            title="定位到正在播放"
+            onClick={locateCurrent}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="7" />
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+              <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+            </svg>
+          </Button>
+        )}
         <Button
           variant="unstyled"
           className="queue-action"
@@ -140,10 +231,67 @@ export default function QueueListContent({
             <li
               key={rowKey}
               ref={current ? currentRow : undefined}
-              className={`queue-row${current ? ' current' : ''}`}
+              className={`queue-row${current ? ' current' : ''}${dragSession?.index === globalIndex && dragSession.version === queueVersion ? ' dragging' : ''}`}
+              draggable={canReorder}
+              data-queue-index={globalIndex}
+              data-track-id={track.id}
+              data-drop-position={dropTarget?.index === globalIndex ? dropTarget.position : undefined}
               data-queue-entry-id={sourceSlot.entryId}
               data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
               data-unavailable={cannotPlay ? 'true' : undefined}
+              onDragStart={event => {
+                if (!canReorder || !queueVersion) return;
+                setDragSession({ index: globalIndex, rowKey, version: queueVersion });
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData(QUEUE_DRAG_MIME, JSON.stringify({ index: globalIndex, version: queueVersion }));
+                event.dataTransfer.setData('text/plain', String(globalIndex));
+              }}
+              onDragOver={event => {
+                const validType = !event.dataTransfer.types.length || event.dataTransfer.types.includes(QUEUE_DRAG_MIME);
+                if (!canReorder || !dragSession || !validType || dragSession.version !== queueVersion || dragSession.index === globalIndex) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                setDropTarget(prev => (prev?.index === globalIndex && prev.position === position ? prev : { index: globalIndex, position }));
+              }}
+              onDrop={event => {
+                const validType = !event.dataTransfer.types.length || event.dataTransfer.types.includes(QUEUE_DRAG_MIME);
+                if (!canReorder || !dragSession || !validType) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                const rawTarget = position === 'after' ? globalIndex + 1 : globalIndex;
+                const toIndex = dragSession.index < rawTarget ? rawTarget - 1 : rawTarget;
+                const { index: fromIndex, version: expectedVersion } = dragSession;
+                setDragSession(null);
+                setDropTarget(null);
+                if (expectedVersion !== queueVersion) return;
+                if (fromIndex !== toIndex) void moveTrack(fromIndex, toIndex, expectedVersion);
+              }}
+              onDragEnd={() => {
+                setDragSession(null);
+                setDropTarget(null);
+              }}
+              onKeyDown={event => {
+                if (!canReorder || !event.altKey) return;
+                let targetIndex = -1;
+                if (event.key === 'ArrowUp' && globalIndex > 0) targetIndex = globalIndex - 1;
+                else if (event.key === 'ArrowDown' && globalIndex < count - 1) targetIndex = globalIndex + 1;
+                if (targetIndex < 0) return;
+                event.preventDefault();
+                const capturedVersion = queueVersion;
+                const movedEntryId = sourceSlot.entryId;
+                const movedTrackId = track.id;
+                void moveTrack(globalIndex, targetIndex, capturedVersion).then(ok => {
+                  if (!ok) return;
+                  setPendingFocus({ targetIndex, entryId: movedEntryId, trackId: movedTrackId });
+                  if (snapshot) {
+                    const targetPage = 1 + Math.floor(targetIndex / pageSize);
+                    if (targetPage !== page) goToPage(targetPage);
+                  }
+                });
+              }}
             >
               <span className="queue-song-cover" data-queue-cover-key={rowKey}>
                 {coverVisible ? (
@@ -207,7 +355,33 @@ export default function QueueListContent({
                   className="queue-action queue-remove"
                   aria-label={`从播放列表移除 ${track.name}`}
                   disabled={pending}
-                  onClick={() => void removeTrack(track.id)}
+                  onClick={() => {
+                    const state = library.state;
+                    const reAddSource: 'recent' | 'local' | 'library' | 'search' | null =
+                      state?.recent?.some(item => item.id === track.id)
+                        ? 'recent'
+                        : isLocalTrackId(track.id)
+                          ? 'local'
+                          : state?.tracks?.some(item => item.id === track.id)
+                            ? 'library'
+                            : state?.search?.some(item => item.id === track.id)
+                              ? 'search'
+                              : null;
+                    void removeTrack(track.id).then(() => {
+                      if (!onNotice) return;
+                      if (reAddSource) {
+                        onNotice({
+                          text: `已从队列移除「${track.name}」`,
+                          action: {
+                            label: '重新加入下一首',
+                            onClick: () => { void library.queueNext(reAddSource, track.id); },
+                          },
+                        });
+                      } else {
+                        onNotice(`已从队列移除「${track.name}」`);
+                      }
+                    });
+                  }}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="m6 6 12 12M18 6 6 18" />

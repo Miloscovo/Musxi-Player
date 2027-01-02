@@ -131,7 +131,9 @@ struct WasapiPlayer::Impl {
         drain.reset();
         if(client && running)client->Stop();
         running=false;cancelDecode();
-        state.bufferedFrames=0;
+        state.bufferedFrames=state.capacityFrames=0;
+        state.exclusive=false;
+        state.format={};
         volume.Reset();clock.Reset();render.Reset();client.Reset();device.Reset();enumerator.Reset();
     }
     void failed(const std::string& message,std::int64_t code) {
@@ -207,6 +209,7 @@ struct WasapiPlayer::Impl {
         if(!frequency)throw OutputError("Invalid audio clock frequency",E_FAIL);
         applyVolume();deviceCheck=std::chrono::steady_clock::now();
         state.capacityFrames=state.format.sampleRate/2;
+        state.exclusive=exclusive;
     }
     void openShared() {
         CoMemory mix;check(client->GetMixFormat(reinterpret_cast<WAVEFORMATEX**>(&mix.value)),"Get device format");
@@ -446,7 +449,12 @@ struct WasapiPlayer::Impl {
                     if(running)check(client->Stop(),"Stop completed stream");running=false;wanted=false;
                     state.positionMs=static_cast<std::int64_t>((baseFrame+submitted-trackStart)*1000/state.format.sampleRate);
                     state.phase=OutputPhase::Ended;events.push_back({true,state.generation,{},0});
-                    if(exclusive)release();
+                    if(exclusive) {
+                        // Ended snapshots retain the completed track's negotiated format.
+                        const auto endedFormat=state.format;
+                        release();
+                        state.format=endedFormat;
+                    }
                 }
                 return;
             }

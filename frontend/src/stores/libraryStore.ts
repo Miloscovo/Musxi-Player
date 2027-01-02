@@ -43,6 +43,7 @@ export type LibraryTransport = Pick<
   | 'setPlatform'
   | 'queueNext'
   | 'queueRemove'
+  | 'queueMove'
   | 'queueClear'
   | 'recentRemove'
   | 'recentClear'
@@ -91,6 +92,7 @@ export interface LibraryStore {
   setPlatform(id: string, platform: MusicPlatform): Promise<void>;
   queueNext(source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string): Promise<void>;
   queueRemove(id: string): Promise<void>;
+  queueMove(fromIndex: number, toIndex: number, version: string): Promise<boolean>;
   queueClear(): Promise<void>;
   recentRemove(id: string): Promise<void>;
   recentClear(): Promise<void>;
@@ -309,10 +311,11 @@ export function createLibraryStore(
     scope: MutationScope,
     action: (signal: AbortSignal) => Promise<unknown>,
     onFailure?: () => void,
-  ): Promise<void> {
+    onError?: (error: unknown) => void,
+  ): Promise<boolean> {
     if (!active || pendingScopes.has(scope)) {
       onFailure?.();
-      return;
+      return false;
     }
     const controller = mutationController ?? new AbortController();
     mutationController = controller;
@@ -320,15 +323,18 @@ export function createLibraryStore(
     pendingScopes.add(scope);
     actionError = '';
     emitSnapshot();
+    let ok = false;
     try {
       await action(signal);
       if (active && !signal.aborted) {
         await refreshAfterAction(signal);
       }
+      ok = true;
     } catch (e) {
       if (active && !signal.aborted && !isAbortError(e)) {
         actionError = e instanceof Error ? e.message : String(e);
         emitSnapshot();
+        onError?.(e);
         onFailure?.();
       }
     } finally {
@@ -336,6 +342,7 @@ export function createLibraryStore(
         emitSnapshot();
       }
     }
+    return ok;
   }
 
   async function playback(action: (signal: AbortSignal) => Promise<unknown>): Promise<void> {
@@ -482,7 +489,7 @@ export function createLibraryStore(
       return id;
     },
     sourceCollections: (extensionId: string) =>
-      run('search', signal => transport.sourceCollections(extensionId, signal)),
+      run('search', signal => transport.sourceCollections(extensionId, signal)).then(() => undefined),
     open: async (id: string, onFailure?: () => void) => {
       if (!active) return;
       openController?.abort();
@@ -518,44 +525,48 @@ export function createLibraryStore(
       playback(signal => transport.play(source, id, signal)),
     playDiscovery: (platform: BuiltinMusicPlatform, id: string) =>
       playback(signal => transport.playDiscovery(platform, id, signal)),
-    playPlaylist: (id: string) => run('playlist', signal => transport.playPlaylist(id, signal)),
+    playPlaylist: (id: string) => run('playlist', signal => transport.playPlaylist(id, signal)).then(() => undefined),
     setPlaybackOrder: (order: PlaybackOrder) =>
-      run('playback', signal => transport.setPlaybackOrder(order, signal)),
-    qualities: (id: string) => run('playback', signal => transport.qualities(id, signal)),
+      run('playback', signal => transport.setPlaybackOrder(order, signal)).then(() => undefined),
+    qualities: (id: string) => run('playback', signal => transport.qualities(id, signal)).then(() => undefined),
     setQuality: (id: string, quality: AudioQuality) =>
-      run('playback', signal => transport.setQuality(id, quality, signal)),
+      run('playback', signal => transport.setQuality(id, quality, signal)).then(() => undefined),
     setPlatform: (id: string, platform: MusicPlatform) =>
-      run('playback', signal => transport.setPlatform(id, platform, signal)),
+      run('playback', signal => transport.setPlatform(id, platform, signal)).then(() => undefined),
     queueNext: (source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string) =>
-      run('queue', signal => transport.queueNext(source, id, signal)),
-    queueRemove: (id: string) => run('queue', signal => transport.queueRemove(id, signal)),
-    queueClear: () => run('queue', signal => transport.queueClear(signal)),
-    recentRemove: (id: string) => run('queue', signal => transport.recentRemove(id, signal)),
-    recentClear: () => run('queue', signal => transport.recentClear(signal)),
-    importLocal: () => run('local', signal => transport.importLocal(signal)),
+      run('queue', signal => transport.queueNext(source, id, signal)).then(() => undefined),
+    queueRemove: (id: string) => run('queue', signal => transport.queueRemove(id, signal)).then(() => undefined),
+    queueMove: (fromIndex: number, toIndex: number, version: string) =>
+      run('queue', signal => transport.queueMove(fromIndex, toIndex, version, signal), undefined, error => {
+        if ((error as { code?: number })?.code === 409) void refresh();
+      }),
+    queueClear: () => run('queue', signal => transport.queueClear(signal)).then(() => undefined),
+    recentRemove: (id: string) => run('queue', signal => transport.recentRemove(id, signal)).then(() => undefined),
+    recentClear: () => run('queue', signal => transport.recentClear(signal)).then(() => undefined),
+    importLocal: () => run('local', signal => transport.importLocal(signal)).then(() => undefined),
     rescanLocal: (id: string) =>
       run('local', async signal => {
         await transport.rescanLocal(id, signal);
         if (!signal.aborted) resetPages();
-      }),
+      }).then(() => undefined),
     removeLocalFolder: (id: string) =>
-      run('local', signal => transport.removeLocalFolder(id, signal)),
+      run('local', signal => transport.removeLocalFolder(id, signal)).then(() => undefined),
     removeLocalTrack: (id: string, playlistId: string) =>
-      run('local', signal => transport.removeLocalTrack(id, playlistId, signal)),
+      run('local', signal => transport.removeLocalTrack(id, playlistId, signal)).then(() => undefined),
     skip: (delta: -1 | 1) => playback(signal => transport.skip(delta, signal)),
-    menu: (id: string) => run('menu', signal => transport.menu(id, signal)),
+    menu: (id: string) => run('menu', signal => transport.menu(id, signal)).then(() => undefined),
     favorite: (id: string, enabled: boolean, platform?: MusicPlatform) =>
-      run('menu', signal => transport.favorite(id, enabled, signal, platform)),
+      run('menu', signal => transport.favorite(id, enabled, signal, platform)).then(() => undefined),
     add: (id: string, playlistId: string, platform?: MusicPlatform) =>
-      run('menu', signal => transport.add(id, playlistId, signal, platform)),
+      run('menu', signal => transport.add(id, playlistId, signal, platform)).then(() => undefined),
     login: (platform?: BuiltinMusicPlatform) =>
-      run('account', signal => transport.login(signal, platform)),
+      run('account', signal => transport.login(signal, platform)).then(() => undefined),
     logout: (platform?: BuiltinMusicPlatform) =>
-      run('account', signal => transport.logout(signal, platform)),
+      run('account', signal => transport.logout(signal, platform)).then(() => undefined),
     pairStart: (mode: 'multi' | 'single', platform?: BuiltinMusicPlatform) =>
-      run('account', signal => transport.pairStart(mode, platform, signal)),
+      run('account', signal => transport.pairStart(mode, platform, signal)).then(() => undefined),
     pairStop: () => playback(signal => transport.pairStop(signal)),
-    sync: () => run('playlist', signal => transport.sync(signal)),
+    sync: () => run('playlist', signal => transport.sync(signal)).then(() => undefined),
     cancel: () =>
       playback(signal => {
         cancelRead();

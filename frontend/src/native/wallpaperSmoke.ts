@@ -83,8 +83,12 @@ export async function verifyWallpaperUI() {
       button('.wallpaper-actions','预览效果').click();await waitFor(()=>!!document.querySelector('.wallpaper-preview-bar'));
     }
     const previousUrl=document.querySelector<HTMLImageElement>('.app-wallpaper-layer img')!.src;
-    await nextChoice('cancel');button('.wallpaper-actions','更换壁纸').click();await waitFor(()=>!!button('.wallpaper-actions','更换壁纸') && !button('.wallpaper-actions','更换壁纸').disabled);
-    await nextChoice('invalid');button('.wallpaper-actions','更换壁纸').click();
+    await nextChoice('cancel');button('.wallpaper-actions','更换壁纸').click();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    await waitFor(()=>!!button('.wallpaper-actions','更换壁纸') && !button('.wallpaper-actions','更换壁纸').disabled);
+    await nextChoice('invalid');
+    await waitFor(()=>!!button('.wallpaper-actions','更换壁纸') && !button('.wallpaper-actions','更换壁纸').disabled);
+    button('.wallpaper-actions','更换壁纸').click();
     await waitFor(()=>!!document.querySelector('.appearance-wallpaper [role=alert]'), 'Invalid image not rejected');
     if(document.querySelector<HTMLImageElement>('.app-wallpaper-layer img')!.src!==previousUrl)throw new Error('Invalid choice replaced a valid preview');
     button('.wallpaper-preview-bar','应用壁纸').click();await waitFor(()=>!document.querySelector('.wallpaper-preview-bar'));

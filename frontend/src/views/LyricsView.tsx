@@ -1,24 +1,29 @@
-import { useInlineSeek } from '../composables/useInlineSeek';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { animate, motion, useIsPresent } from 'motion/react';
 import { useLyricsDisplay } from '../composables/useLyricsDisplay';
+import { lyricFontWeightValue } from '../composables/lyricsDisplay';
 import { useLyricsBackground } from '../composables/useLyricsBackground';
 import {
   LYRICS_CENTERED_FALLBACK_BREAKPOINT,
   resolveEffectiveLyricsLayout,
 } from '../composables/lyricsLayout';
+import { detectLyricsInterlude, type LyricsInterlude } from '../composables/lyricsInterlude';
 import { useLyricsLayout } from '../composables/useLyricsLayout';
 import { useLowPowerMode } from '../composables/useLowPowerMode';
 import { useDocumentLowPower, useWordLyrics } from '../composables/useWordLyrics';
-import { playbackTimes } from '../composables/playbackTime';
+import { formatPlaybackTime } from '../composables/playbackTime';
 import { usePlayerStyle } from '../composables/usePlayerStyle';
 import { sampleAuroraPalette, type AuroraPalette } from '../composables/ambientAurora';
 import { sampleCoverColor } from '../composables/vinylColor';
 import LyricsMatchDialog from '../components/LyricsMatchDialog';
+import LyricsInterludeDots from '../components/lyrics/LyricsInterludeDots';
+import LyricsShareDialog from '../components/lyrics/LyricsShareDialog';
 import WordSyncedLine from '../components/lyrics/WordSyncedLine';
+import PlayerSeekBar from '../components/player/PlayerSeekBar';
 import VinylCover from '../components/VinylCover';
 import CoverImage from '../components/CoverImage';
 import { Button } from '../components/ui/button';
+import { SegmentedControl } from '../components/ui/segmented-control';
 import { useLyrics } from '../composables/useLyrics';
 import { activeLyricLine, lyricScrollTransition, observeLyricDragRegions } from '../composables/lyrics';
 import { useLyricsTranslation } from '../composables/lyricsTranslation';
@@ -28,6 +33,19 @@ import type { LibraryState } from '../native/library';
 import { usePlayerPosition, usePlayerPositionSelector } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
+const compactOrigins: Record<string, string> = { 'lrc-file': '本地', embedded: '内嵌', online: '在线', cache: '在线', matched: '指定' };
+
+function compactTranslationText(text: string): string {
+  if (!text) return '';
+  if (text.includes('网络') || text.includes('请求失败') || text.includes('获取翻译失败')) return '译文获取失败';
+  if (text.includes('超时')) return '译文超时';
+  if (text.includes('更新失败')) return '译文更新失败';
+  if (text.includes('暂无翻译')) return '暂无译文';
+  if (text.includes('暂不支持')) return '不支持翻译';
+  if (text.includes('版本不一致')) return '版本不一致';
+  if (text.includes('无法使用')) return '译文异常';
+  return text;
+}
 
 function createBlurredCoverDataUrl(image: HTMLImageElement): string {
   if (typeof document === 'undefined' || !image.naturalWidth || !image.naturalHeight) return '';
@@ -59,35 +77,15 @@ const LyricsInlineSeek = memo(function LyricsInlineSeek({
   durationMs: number;
   onSeek: (positionMs: number) => void | Promise<void>;
 }) {
-  const storePositionMs = usePlayerPosition(externalPositionMs === undefined);
-  const currentPositionMs = externalPositionMs ?? storePositionMs;
-  const { inlineSeekDraft, inlineSeekInput, updateDraft, cancelDraft } =
-    useInlineSeek(trackId, canSeek, durationMs, onSeek, true);
-
-  const displayedInlinePosition = inlineSeekDraft ?? currentPositionMs;
-  const inlineTimes = playbackTimes(!!trackId && durationMs > 0, durationMs, displayedInlinePosition);
-  const progressPercent = durationMs > 0 ? Math.min(100, Math.max(0, (displayedInlinePosition / durationMs) * 100)) : 0;
-
   return (
-    <div className="lyrics-inline-seek">
-      <span aria-label="已播放">{inlineTimes.elapsed}</span>
-      <input
-        ref={inlineSeekInput}
-        className="lyrics-inline-range"
-        type="range"
-        min={0}
-        max={Math.max(0, durationMs - 1)}
-        value={Math.min(Math.max(0, displayedInlinePosition), Math.max(0, durationMs - 1))}
-        disabled={!canSeek}
-        aria-label="歌曲进度"
-        style={{ '--progress': `${progressPercent}%` } as CSSProperties}
-        onInput={event => updateDraft(Number(event.currentTarget.value))}
-        onPointerCancel={cancelDraft}
-        onBlur={cancelDraft}
-        onChange={() => {}}
-      />
-      <span aria-label="总时长">{inlineTimes.total}</span>
-    </div>
+    <PlayerSeekBar
+      variant="inline"
+      trackId={trackId}
+      externalPositionMs={externalPositionMs}
+      canSeek={canSeek}
+      durationMs={durationMs}
+      onSeek={onSeek}
+    />
   );
 });
 
@@ -173,11 +171,14 @@ export default function LyricsView({
   useEffect(() => { if (!hint.transient) return; const timer = setTimeout(settleManual, 4000); return () => clearTimeout(timer); },
     [hint.transient, hint.text]);
   const [matching, setMatching] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [showTranslation, setShowTranslation] = useLyricsTranslation();
   const [wordLyricsEnabled] = useWordLyrics();
   const lowPower = useDocumentLowPower();
   const [display] = useLyricsDisplay();
   const [background] = useLyricsBackground();
+  const backgroundRef = useRef(background);
+  backgroundRef.current = background;
   const [playerStyle] = usePlayerStyle();
   const [lyricsLayout, setLyricsLayout] = useLyricsLayout();
   const [viewportWidth, setViewportWidth] = useState(() =>
@@ -201,7 +202,7 @@ export default function LyricsView({
     const element = title.current;
     if (!element) return;
     const measure = () => {
-      const button = element.querySelector<HTMLElement>(':scope>button[data-variant=secondary]');
+      const button = element.querySelector<HTMLElement>('.lyrics-match-btn');
       const style = button && getComputedStyle(button);
       setTitleHeight(element.getBoundingClientRect().height - (button ? button.getBoundingClientRect().height + parseFloat(style!.marginTop) + parseFloat(style!.marginBottom) : 0));
     };
@@ -222,12 +223,13 @@ export default function LyricsView({
     (url: string, color: string, image: string, element?: HTMLImageElement) => {
       if (element) coverElementRef.current = { url, image, element };
       const suppressHeavy = lowPowerModeRef.current;
+      const mode = backgroundRef.current;
       setCoverColor({
         url,
         color,
         image,
-        blurredImage: !suppressHeavy && element ? createBlurredCoverDataUrl(element) : '',
-        aurora: !suppressHeavy && element ? sampleAuroraPalette(element) : null,
+        blurredImage: !suppressHeavy && mode === 'cover' && element ? createBlurredCoverDataUrl(element) : '',
+        aurora: !suppressHeavy && mode === 'aurora' && element ? sampleAuroraPalette(element) : null,
       });
     },
     [],
@@ -237,12 +239,13 @@ export default function LyricsView({
       const url = now?.cover || '';
       const image = event.target.currentSrc;
       coverElementRef.current = { url, image, element: event.target };
+      const mode = backgroundRef.current;
       setCoverColor({
         url,
         color: sampleCoverColor(event.target),
         image,
-        blurredImage: lowPowerMode ? '' : createBlurredCoverDataUrl(event.target),
-        aurora: lowPowerMode ? null : sampleAuroraPalette(event.target),
+        blurredImage: !lowPowerMode && mode === 'cover' ? createBlurredCoverDataUrl(event.target) : '',
+        aurora: !lowPowerMode && mode === 'aurora' ? sampleAuroraPalette(event.target) : null,
       });
     }
   }
@@ -311,11 +314,11 @@ export default function LyricsView({
     };
   }, []);
   const isVisible = pageVisible && docVisible;
-  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && isVisible;
+  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && isVisible && hasFocus;
   const wasVisibleRef = useRef(isVisible);
   const animateStage = !lowPowerMode && playing && present && isVisible && hasFocus;
   const activeAurora = !lowPowerMode && auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
-  useEffect(() => { setMatching(false); }, [trackId]);
+  useEffect(() => { setMatching(false); setSharing(false); }, [trackId]);
   const sectionRef = useRef<HTMLElement>(null);
   const restoreFocusRef = useRef(false);
   const list = useRef<HTMLOListElement>(null);
@@ -352,6 +355,8 @@ export default function LyricsView({
     if (prev <= 0 && bottomOffset > 0) expandButton.current?.focus({ preventScroll: true });
   }, [bottomOffset]);
   const userScroll = useRef(0);
+  const scrollResetTimer = useRef<number | undefined>(undefined);
+  const [manualScrolling, setManualScrolling] = useState(false);
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const synced = lyrics?.kind === 'synced';
   const lines = lyrics?.lines || [];
@@ -360,9 +365,36 @@ export default function LyricsView({
     positionMs === undefined && synced,
   );
   const active = positionMs !== undefined ? (synced ? activeLyricLine(lines, positionMs) : -1) : storeActive;
+  const storeInterludeKey = usePlayerPositionSelector(
+    pos => {
+      if (!synced || !lines.length) return '';
+      const info = detectLyricsInterlude(lines, activeLyricLine(lines, pos), pos);
+      if (!info) return '';
+      const bucket = Math.round(info.progress * 20);
+      return `${info.kind}:${info.afterIndex}:${info.startMs}:${info.endMs}:${bucket}`;
+    },
+    positionMs === undefined && synced && isVisible,
+  );
+  const interlude: LyricsInterlude | null = (() => {
+    if (!synced || !lines.length) return null;
+    if (positionMs !== undefined) return detectLyricsInterlude(lines, active, positionMs);
+    if (!storeInterludeKey) return null;
+    const [kind, afterStr, startStr, endStr, bucketStr] = storeInterludeKey.split(':');
+    return {
+      active: true,
+      kind: kind as 'intro' | 'interlude',
+      afterIndex: Number(afterStr),
+      startMs: Number(startStr),
+      endMs: Number(endStr),
+      progress: Number(bucketStr) / 20,
+    };
+  })();
   const translated = synced && lines.some(line => line.translation);
   const dual = translated && showTranslation;
   useEffect(() => { closeButton.current?.focus({ focusVisible: false } as FocusOptions); }, []);
+  useEffect(() => () => {
+    if (scrollResetTimer.current !== undefined) window.clearTimeout(scrollResetTimer.current);
+  }, []);
   useEffect(() => {
     if (!present) return;
     function keyboard(event: KeyboardEvent) {
@@ -375,11 +407,16 @@ export default function LyricsView({
   }, [handleClose, present]);
   useLayoutEffect(() => {
     userScroll.current = 0;
+    setManualScrolling(false);
+    if (scrollResetTimer.current !== undefined) {
+      window.clearTimeout(scrollResetTimer.current);
+      scrollResetTimer.current = undefined;
+    }
     if (list.current) list.current.scrollTop = 0;
   }, [trackId]);
   useLayoutEffect(() => {
     const container = list.current;
-    const row = container?.children[Math.max(0, active)] as HTMLElement | undefined;
+    const row = container?.querySelector<HTMLElement>(`li[data-line-index="${Math.max(0, active)}"]`);
     const justShown = !wasVisibleRef.current && isVisible;
     wasVisibleRef.current = isVisible;
     if (!isVisible) {
@@ -412,8 +449,44 @@ export default function LyricsView({
       resize.disconnect();
       scrollAnimation.current?.stop(); scrollAnimation.current = null;
     };
-  }, [active, lines, dual, display.alignment, display.fontSize, effectiveLayout, reduced, isVisible, hasFocus]);
-  const markScrolled = () => { userScroll.current = Date.now(); scrollAnimation.current?.stop(); scrollAnimation.current = null; };
+  }, [active, lines, dual, display.alignment, display.fontSize, display.lyricWeight, display.translationWeight, effectiveLayout, reduced, isVisible, hasFocus]);
+  const clearManualScroll = useCallback(() => {
+    userScroll.current = 0;
+    setManualScrolling(false);
+    if (scrollResetTimer.current !== undefined) {
+      window.clearTimeout(scrollResetTimer.current);
+      scrollResetTimer.current = undefined;
+    }
+  }, []);
+  const markScrolled = () => {
+    userScroll.current = Date.now();
+    setManualScrolling(true);
+    if (scrollResetTimer.current !== undefined) window.clearTimeout(scrollResetTimer.current);
+    scrollResetTimer.current = window.setTimeout(() => {
+      scrollResetTimer.current = undefined;
+      setManualScrolling(false);
+    }, 3000);
+    scrollAnimation.current?.stop();
+    scrollAnimation.current = null;
+  };
+  const scrollToCurrentLine = () => {
+    clearManualScroll();
+    const container = list.current;
+    const row = container?.querySelector<HTMLElement>(`li[data-line-index="${Math.max(0, active)}"]`);
+    if (!container || !row) return;
+    const target = row.offsetTop + (row.clientHeight - container.clientHeight) / 2;
+    scrollAnimation.current?.stop();
+    if (reduced) {
+      container.scrollTop = target;
+      return;
+    }
+    const start = container.scrollTop;
+    scrollAnimation.current = animate(0, 1, {
+      ...lyricScrollTransition,
+      onUpdate: progress => { container.scrollTop = start + (target - start) * progress; },
+      onComplete: () => { scrollAnimation.current = null; },
+    });
+  };
   const message = !trackId ? '尚未播放歌曲' : loading ? '正在加载歌词…' : failed ? '歌词加载失败，请检查网络后重试' :
     !lines.length ? (lyrics?.platform && lyrics.platform !== 'local' ? '这首歌在平台上暂无歌词' : '暂无歌词') : '';
   useLayoutEffect(() => {
@@ -438,6 +511,8 @@ export default function LyricsView({
       data-aurora-background={auroraActive ? 'true' : undefined}
       style={{
         '--lyrics-font-size': `${display.fontSize}px`,
+        '--lyrics-weight': String(lyricFontWeightValue(display.lyricWeight)),
+        '--lyrics-translation-weight': String(lyricFontWeightValue(display.translationWeight)),
         ...(display.colorMode === 'cover' && now?.cover && coverColor.url === now.cover && coverColor.color
           ? { '--vinyl-color': coverColor.color, '--lyrics-color': 'var(--lyric-vinyl)' } : {}),
         ...(activeAurora
@@ -468,19 +543,37 @@ export default function LyricsView({
       <Button variant="unstyled" ref={closeButton} className="lyrics-close" aria-label="收起歌词页" title="收起" onClick={handleClose}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </Button>
-      {canToggleLayout && (
-        <div className="lyrics-mode-toggle" role="group" aria-label="沉浸歌词排版">
-          {(['split', 'centered'] as const).map(mode => (
+      {(canToggleLayout || lines.length > 0) && (
+        <div className="lyrics-top-actions">
+          {lines.length > 0 && (
             <Button
-              key={mode}
               variant="unstyled"
-              className="lyrics-mode-btn"
-              aria-pressed={lyricsLayout === mode}
-              onClick={() => setLyricsLayout(mode)}
+              className="lyrics-share-btn"
+              aria-label="生成歌词分享卡片"
+              title="歌词分享卡片"
+              onClick={() => setSharing(true)}
             >
-              {mode === 'split' ? '双栏沉浸' : '居中纯享'}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8 9h8M8 13h6M8 17h4" />
+              </svg>
+              <span>歌词卡片</span>
             </Button>
-          ))}
+          )}
+          {canToggleLayout && (
+            <SegmentedControl
+              className="lyrics-mode-toggle"
+              itemClassName="lyrics-mode-btn"
+              indicatorClassName="lyrics-mode-indicator"
+              ariaLabel="沉浸歌词排版"
+              value={lyricsLayout}
+              onChange={setLyricsLayout}
+              options={[
+                { id: 'split', label: '双栏沉浸' },
+                { id: 'centered', label: '居中纯享' },
+              ]}
+            />
+          )}
         </div>
       )}
       <div className="lyrics-track" style={{ '--compact-art-size': `${titleHeight}px` } as CSSProperties}>
@@ -490,50 +583,68 @@ export default function LyricsView({
             playing={animateStage}
             fallbackImage={fallbackCover}
             onColor={handleCoverColor}
+            showTonearm={!lowPowerMode && effectiveLayout === 'split' && viewportWidth > LYRICS_CENTERED_FALLBACK_BREAKPOINT}
+            crossfade
           />
         ) : (
-          <div className="lyrics-square-cover" hidden={playerStyle === 'none'} onLoadCapture={sampleCover}>
-            <CoverImage url={now?.cover || ''} fallbackImage={fallbackCover} animateLoading />
+          <div className="lyrics-square-cover" data-playing={playing ? 'true' : 'false'} hidden={playerStyle === 'none'} onLoadCapture={sampleCover}>
+            <CoverImage url={now?.cover || ''} fallbackImage={fallbackCover} animateLoading crossfade />
           </div>
         )}
         <div ref={title} className="lyrics-title">
-          <h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
-          <p>{now?.artist}</p>
-          {lyrics && origins[lyrics.origin] && <span className="lyrics-origin">{origins[lyrics.origin]}</span>}
-          {trackId.startsWith('local:') && (
-            <Button variant="secondary" size="sm" onClick={() => setMatching(true)}>
-              {lyrics?.kind === 'none' ? '搜索歌词' : '选择 / 替换歌词'}
-            </Button>
-          )}
-          {(translated || hint.text || hint.action) && (
-            <div className="lyrics-translation">
-              {translated && (
-                <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
-                  onClick={() => setShowTranslation(!showTranslation)}>
-                  <span aria-hidden="true" />显示翻译
-                </Button>
-              )}
-              {hint.action === 'recheck' && (
-                <TooltipProvider delayDuration={400}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
-                        data-pending={hint.pending || undefined} onClick={retryTranslation}>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></svg>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-              {hint.text && <span className={`lyrics-translation-status${hint.transient ? ' transient' : ''}`} role="status">{hint.text}</span>}
-              {hint.action === 'retry' && (
-                <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} onClick={retryTranslation}>
-                  {lyrics?.translation === 'available' ? '重试' : '重试获取翻译'}
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="lyrics-title-primary">
+            <h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
+            {lyrics && origins[lyrics.origin] && (
+              <span className="lyrics-origin" title={origins[lyrics.origin]}>
+                {effectiveLayout === 'centered' ? compactOrigins[lyrics.origin] : origins[lyrics.origin]}
+              </span>
+            )}
+          </div>
+          <div className="lyrics-title-secondary">
+            {now?.artist && <p title={now.artist}>{now.artist}</p>}
+            {trackId.startsWith('local:') && (
+              <Button variant="secondary" size="sm" className="lyrics-match-btn" onClick={() => setMatching(true)}>
+                {lyrics?.kind === 'none' ? '搜索歌词' : '替换歌词'}
+              </Button>
+            )}
+            {(translated || hint.text || hint.action) && (
+              <div className="lyrics-translation">
+                {translated && (
+                  <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
+                    onClick={() => setShowTranslation(!showTranslation)}>
+                    <span aria-hidden="true" />{effectiveLayout === 'centered' ? '译文' : '显示翻译'}
+                  </Button>
+                )}
+                {hint.action === 'recheck' && (
+                  <TooltipProvider delayDuration={400}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
+                          data-pending={hint.pending || undefined} onClick={retryTranslation}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></svg>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+                {hint.text && (
+                  <span
+                    className={`lyrics-translation-status${hint.transient ? ' transient' : ''}`}
+                    role="status"
+                    title={effectiveLayout === 'centered' ? hint.text : undefined}
+                  >
+                    {effectiveLayout === 'centered' ? compactTranslationText(hint.text) : hint.text}
+                  </span>
+                )}
+                {hint.action === 'retry' && (
+                  <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} title={hint.text || undefined} onClick={retryTranslation}>
+                    {effectiveLayout === 'centered' || lyrics?.translation === 'available' ? '重试' : '重试获取翻译'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         {bottomOffset > 0 && effectiveLayout === 'split' && onTogglePlay && (
           <div className="lyrics-inline-controls">
@@ -547,7 +658,7 @@ export default function LyricsView({
               />
             )}
             <div className="lyrics-inline-buttons">
-              <Button variant="unstyled" className="lyrics-inline-icon" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
+              <Button variant="unstyled" className="lyrics-inline-icon lyrics-skip-prev" aria-label="上一首" disabled={!onPrev} onClick={onPrev}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13" /><path d="M18.5 5.5v13L8 12z" /></svg>
               </Button>
               <Button variant="unstyled" className="lyrics-inline-play" aria-label={wantsPlay ? '暂停' : '播放'} disabled={!canControl} onClick={onTogglePlay}>
@@ -557,7 +668,7 @@ export default function LyricsView({
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L19 12z" /></svg>
                 )}
               </Button>
-              <Button variant="unstyled" className="lyrics-inline-icon" aria-label="下一首" disabled={!onNext} onClick={onNext}>
+              <Button variant="unstyled" className="lyrics-inline-icon lyrics-skip-next" aria-label="下一首" disabled={!onNext} onClick={onNext}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5v13" /><path d="M5.5 5.5v13L16 12z" /></svg>
               </Button>
             </div>
@@ -570,36 +681,68 @@ export default function LyricsView({
           {failed && <Button variant="ghost" onClick={retry}>重试</Button>}
         </div>
       ) : (
-        <ol ref={list} className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`} data-single-line={lines.length === 1 ? 'true' : undefined} onWheel={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled}>
-          {lines.map((line, index) => (
-            <li
-              key={index}
-              aria-current={index === active ? 'true' : undefined}
-              data-distance={synced && active >= 0 ? Math.min(4, Math.abs(index - active)) : undefined}
-              data-phase={synced && active >= 0 ? (index < active ? 'past' : index === active ? 'active' : 'future') : undefined}
+        <div className="lyrics-lines-wrap">
+          <ol
+            ref={list}
+            className={`lyrics-lines${synced ? ' synced' : ''}${dual ? ' dual' : ''}`}
+            data-single-line={lines.length === 1 ? 'true' : undefined}
+            data-blur-inactive={synced && display.blurInactive && !lowPowerMode ? 'true' : undefined}
+            data-user-scrolling={manualScrolling ? 'true' : undefined}
+            onWheel={markScrolled}
+            onPointerDown={markScrolled}
+            onKeyDown={markScrolled}
+          >
+            {interlude && interlude.kind === 'intro' && (
+              <li key="intro-dots" className="lyrics-interlude-row" aria-hidden="false">
+                <LyricsInterludeDots interlude={interlude} playing={playing} lowPower={lowPowerMode} />
+              </li>
+            )}
+            {lines.map((line, index) => (
+              <li
+                key={index}
+                data-line-index={index}
+                aria-current={index === active ? 'true' : undefined}
+                data-distance={synced && active >= 0 ? Math.min(4, Math.abs(index - active)) : undefined}
+                data-phase={synced && active >= 0 ? (index < active ? 'past' : index === active ? 'active' : 'future') : undefined}
+              >
+                {synced ? (
+                  <Button variant="unstyled" disabled={!canSeek} onClick={() => { clearManualScroll(); onSeek(line.timeMs); }}>
+                    <span className="lyric-line-body">
+                      {index === active && line.words?.length ? (
+                        <WordSyncedLine
+                          text={line.text}
+                          words={line.words}
+                          active
+                          playing={playing}
+                          animate={wordAnimate}
+                          externalPositionMs={positionMs}
+                        />
+                      ) : (
+                        line.text || '♪'
+                      )}
+                      {dual && line.translation && <small>{line.translation}</small>}
+                    </span>
+                    <span className="lyric-line-time" aria-hidden="true">{formatPlaybackTime(line.timeMs)}</span>
+                  </Button>
+                ) : (
+                  <span>{line.text || ' '}</span>
+                )}
+                {interlude && interlude.kind === 'interlude' && interlude.afterIndex === index && (
+                  <LyricsInterludeDots interlude={interlude} playing={playing} lowPower={lowPowerMode} />
+                )}
+              </li>
+            ))}
+          </ol>
+          {synced && manualScrolling && active >= 0 && (
+            <Button
+              variant="unstyled"
+              className="lyrics-back-to-current"
+              onClick={scrollToCurrentLine}
             >
-              {synced ? (
-                <Button variant="unstyled" disabled={!canSeek} onClick={() => { userScroll.current = 0; onSeek(line.timeMs); }}>
-                  {index === active && line.words?.length ? (
-                    <WordSyncedLine
-                      text={line.text}
-                      words={line.words}
-                      active
-                      playing={playing}
-                      animate={wordAnimate}
-                      externalPositionMs={positionMs}
-                    />
-                  ) : (
-                    line.text || '♪'
-                  )}
-                  {dual && line.translation && <small>{line.translation}</small>}
-                </Button>
-              ) : (
-                <span>{line.text || ' '}</span>
-              )}
-            </li>
-          ))}
-        </ol>
+              回到当前句
+            </Button>
+          )}
+        </div>
       )}
       {bottomOffset > 0 && (
         <Button variant="unstyled" ref={expandButton} className="lyrics-player-expand" aria-label="展开播放栏" title="展开播放栏" aria-expanded={false} onClick={onExpandPlayer}>
@@ -607,6 +750,19 @@ export default function LyricsView({
         </Button>
       )}
       {matching && <LyricsMatchModal key={trackId} id={trackId} externalPositionMs={positionMs} canSeek={canSeek} onSeek={onSeek} onClose={() => setMatching(false)} onSaved={retry} />}
+      <LyricsShareDialog
+        open={sharing}
+        onOpenChange={setSharing}
+        title={now?.name || ''}
+        artist={now?.artist || ''}
+        lines={lines}
+        activeIndex={active}
+        hasTranslation={translated}
+        defaultShowTranslation={showTranslation}
+        coverDataUrl={coverColor.image || fallbackCover || ''}
+        accentPrimary={activeAurora?.primary || coverColor.color}
+        accentSecondary={activeAurora?.secondary}
+      />
     </motion.section>
   );
 }

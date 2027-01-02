@@ -137,6 +137,44 @@ struct PlatformRollback {
 };
 PlatformRollback platformRollback;
 std::string playbackOrder="sequential";
+enum class SleepTimerMode { Off, Countdown, EndOfTrack };
+SleepTimerMode sleepTimerMode=SleepTimerMode::Off;
+ULONGLONG sleepTimerDeadlineMs=0;
+std::int64_t sleepTimerTargetEpochMs=0;
+bool sleepTimerArmedOpened=false;
+std::string sleepTimerTrackId;
+std::optional<QueueEntry> sleepTimerEntry;
+void clearSleepTimer() {
+    sleepTimerMode=SleepTimerMode::Off;
+    sleepTimerDeadlineMs=0;
+    sleepTimerTargetEpochMs=0;
+    sleepTimerArmedOpened=false;
+    sleepTimerTrackId.clear();
+    sleepTimerEntry.reset();
+}
+void bindSleepTimerTrack(const std::string& trackId) {
+    sleepTimerArmedOpened=true;
+    sleepTimerTrackId=trackId;
+    sleepTimerEntry=playbackQueue.entryAt(cloudCurrent);
+}
+void onSleepTimerTrackChanged(const std::string& nextTrackId) {
+    if(sleepTimerMode!=SleepTimerMode::EndOfTrack)return;
+    if(sleepTimerArmedOpened) {
+        clearSleepTimer();
+        pendingChanges.library=true;
+    } else if(!nextTrackId.empty())bindSleepTimerTrack(nextTrackId);
+}
+Json sleepTimerSnapshot() {
+    if(sleepTimerMode==SleepTimerMode::Countdown) {
+        const auto now=GetTickCount64();
+        const auto remaining=sleepTimerDeadlineMs>now?sleepTimerDeadlineMs-now:0;
+        return {{"mode","minutes"},{"remainingMs",remaining},{"targetEpochMs",sleepTimerTargetEpochMs}};
+    }
+    if(sleepTimerMode==SleepTimerMode::EndOfTrack) {
+        return {{"mode","end_of_track"},{"remainingMs",0},{"targetEpochMs",0}};
+    }
+    return {{"mode","off"},{"remainingMs",0},{"targetEpochMs",0}};
+}
 Json currentPlaybackTrack=nullptr;
 std::wstring retainedPlaybackCache;
 ULONGLONG playbackSaveAt=0;
@@ -252,6 +290,7 @@ std::unique_ptr<musxi::IAudioBackend>& audioBackendStorage() {
         backend=musxi::makeFfmpegAudioBackend();
         backend->setOutputDevicePreference(cloud::toWide(preferredOutputDevice));
         backend->setReplayGain(playbackReplayGain);
+        backend->setEqualizer(playbackEqualizer);
         backend->setExclusiveMode(playbackExclusive);
     }
     return backend;
@@ -313,6 +352,8 @@ void commitPlaybackSelection(PlaybackSelection selection,const Json& actual,bool
     if(index>=0 || !playbackQueue.detached())playbackQueue.select(index);
     const auto audio=audioBackend().snapshot();
     ordinaryOutput=AcceptedPlayback{std::move(selection),std::move(merged),audio.generation,audio.transitionToken,policy};
+    if(sleepTimerMode==SleepTimerMode::EndOfTrack && !sleepTimerArmedOpened && !audioTrackId.empty())
+        bindSleepTimerTrack(audioTrackId);
 }
 // An empty ID represents a retired choice. The actual source can belong to another row.
 std::string playingQueueId() {
@@ -351,6 +392,8 @@ bool closeAudio(const std::wstring& incomingPath={}) {
     cancelGapless();
     const auto result=audioBackend().unload();syncAudioView();
     if(!result) {notice(L"无法释放音频，请重试");return false;}
+    if(!libraryQualityChange && !libraryPlatformChange && incomingPath.empty() && sleepTimerArmedOpened)
+        onSleepTimerTrackChanged({});
     audioTrackId.clear();ordinaryOutput.reset();blockedAudioOpen=false;
     if (!cloudTempPath.empty()) {retiredAudioCaches.push_back(cloudTempPath);cloudTempPath.clear();collectAudioCaches(false,incomingPath);}
     return true;
@@ -437,6 +480,7 @@ void acceptSourceSwitch() {
     // Merge only once the decoder has accepted the candidate. A collision can retire two entries.
     if(platformRollback.selection && libraryPlatformChange)
         commitPlaybackSelection(*platformRollback.selection,currentPlaybackTrack,true,platformRollback.policy);
+    if(sleepTimerMode==SleepTimerMode::EndOfTrack && sleepTimerArmedOpened)bindSleepTimerTrack(audioTrackId);
     discardPlatformRollback();
 }
 void restorePlatformSource() {
@@ -546,11 +590,19 @@ void failPlayback(const std::string& error) {
 }
 void schedulePlayback(Json next,bool resetFailures=true) {
     auto entry=playbackQueue.entryAt(playbackQueue.find(next.value("id","")));
-    if(entry && playPreparedTrack(*entry))return;
+    if(entry && playPreparedTrack(*entry)) {
+        onSleepTimerTrackChanged(audioTrackId);
+        return;
+    }
     cancelGapless();
     discardPlatformRollback();
     const auto audio=audioBackend().snapshot();
     if(libraryOperationStatus=="pending" && libraryOperationKind=="audio" && audio.pending && playbackOwnsAudio(audio))closeAudio();
+    if(!libraryQualityChange && !libraryPlatformChange) {
+        onSleepTimerTrackChanged(next.value("id",""));
+        // The cursor still points to the previous output until the request is accepted.
+        if(sleepTimerArmedOpened)sleepTimerEntry=entry;
+    }
     ++cloudGeneration;libraryOperationId=++libraryReceiptSequence;libraryOperationKind="audio";
     libraryPlayPaused=false;libraryOperationStatus="pending";libraryOperationError.clear();
     playbackIntent.schedule(std::move(next),std::move(entry));deferredAdvance.reset();
@@ -626,8 +678,32 @@ void advancePlayback() {
         syncAudioView();
     } else skip(1);
 }
+bool pauseForEndOfTrackTimer() {
+    if(sleepTimerMode!=SleepTimerMode::EndOfTrack)return false;
+    const bool matchesArmedTrack=!sleepTimerArmedOpened ||
+        ((sleepTimerTrackId.empty() || sleepTimerTrackId==audioTrackId) &&
+         (!sleepTimerEntry || playbackQueue.entryAt(cloudCurrent)==sleepTimerEntry));
+    clearSleepTimer();
+    pendingChanges.library=true;
+    if(!matchesArmedTrack)return false;
+    libraryPlayPaused=true;
+    audioBackend().pause();
+    syncAudioView();
+    notice(L"本曲播放结束，已暂停播放");
+    return true;
+}
 void pollAudio() {
     audioBackend().poll();syncAudioView();
+    if(sleepTimerMode==SleepTimerMode::Countdown && GetTickCount64()>=sleepTimerDeadlineMs) {
+        clearSleepTimer();
+        pendingChanges.library=true;
+        if(opened) {
+            libraryPlayPaused=true;
+            audioBackend().pause();
+            syncAudioView();
+            notice(L"定时关闭时间已到，已暂停播放");
+        } else notice(L"定时关闭时间已到");
+    }
     gaplessTick();
     collectAudioCaches();
     const auto audio=audioBackend().snapshot();
@@ -667,6 +743,7 @@ void pollAudio() {
         if(event.kind==musxi::AudioEventKind::Ended) {
             if(eventAudio.phase!="ended" || !libraryNextPlay.is_null() || (cloudAudioInFlight() && !libraryQualityChange))continue;
             if(libraryPlayPaused)continue;
+            if(pauseForEndOfTrackTimer())continue;
             if(!cloudQueue.empty() && cloudBusy())
                 deferredAdvance=DeferredAdvance{cloudGeneration,eventAudio.generation,eventAudio.transitionToken};
             else advancePlayback();
@@ -1414,8 +1491,9 @@ void cloudTick(QueueResolution policy=QueueResolution::Merge) {
         deferredAdvance.reset();
         const auto audio=audioBackend().snapshot();
         if(ended.intent==cloudGeneration && ended.generation==audio.generation && ended.transition==audio.transitionToken &&
-           audio.opened && audio.phase=="ended" && !libraryPlayPaused && !blockedAudioOpen && libraryNextPlay.is_null())
-            advancePlayback();
+           audio.opened && audio.phase=="ended" && !libraryPlayPaused && !blockedAudioOpen && libraryNextPlay.is_null()) {
+            if(!pauseForEndOfTrackTimer())advancePlayback();
+        }
     }
     if(unplayableSkipAt && unplayableGeneration!=cloudGeneration)cancelUnplayableSkip();
     if(unplayableSkipAt && GetTickCount64()>=unplayableSkipAt && !cloudBusy() && libraryNextPlay.is_null()) {
@@ -1506,7 +1584,10 @@ void accountLogout() {
     libraryNowMenu=Json::object();
     libraryQualities=Json::object();currentQuality.clear();
     cloudStop();cloudInitialized=false;accountState.setConnected(false);deferredAdvance.reset();++cloudGeneration;
-    if(!localActive && opened) {closeAudio();playbackQueue.select(-1);}
+        if(!localActive && opened) {
+            if(sleepTimerArmedOpened)onSleepTimerTrackChanged({});
+            closeAudio();playbackQueue.select(-1);
+        }
     searchTracks=Json::array();
     cloudPlaylists=Json::array();resetCloudPlaylist();playbackQueue.clear();cloudUser.clear();cloudFavoritesCount=0;
     discoveryResponses.clear();discoveryRows.clear();

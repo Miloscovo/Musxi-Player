@@ -66,6 +66,7 @@ function createMockTransport(initial: LibraryState = makeState()) {
   let nextPlay: ((source: string, id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   let nextSkip: ((delta: -1 | 1, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   let nextQueueRemove: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
+  let nextQueueMove: ((fromIndex: number, toIndex: number, version: string, signal?: AbortSignal) => Promise<{ id: string; version: string; currentIndex: number }>) | null = null;
   let nextGetState: ((page?: number, signal?: AbortSignal) => Promise<LibraryState>) | null = null;
   let nextOpen: ((id: string, signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
   let nextSync: ((signal?: AbortSignal) => Promise<{ id: string }>) | null = null;
@@ -143,6 +144,14 @@ function createMockTransport(initial: LibraryState = makeState()) {
     setQuality: ok,
     setPlatform: ok,
     queueNext: ok,
+    async queueMove(from, to, version, signal) {
+      if (nextQueueMove) {
+        const handler = nextQueueMove;
+        nextQueueMove = null;
+        return handler(from, to, version, signal);
+      }
+      return { id: 'op-1', version, currentIndex: 0 };
+    },
     async queueRemove(id, signal) {
       if (nextQueueRemove) {
         const handler = nextQueueRemove;
@@ -226,6 +235,9 @@ function createMockTransport(initial: LibraryState = makeState()) {
     },
     setNextQueueRemove(handler: typeof nextQueueRemove) {
       nextQueueRemove = handler;
+    },
+    setNextQueueMove(handler: typeof nextQueueMove) {
+      nextQueueMove = handler;
     },
     setNextGetState(handler: typeof nextGetState) {
       nextGetState = handler;
@@ -536,6 +548,30 @@ test('rescanLocal preserves loaded pages on failure and resets only after succes
   await store.rescanLocal('musxi:local');
   assert.equal(store.getSnapshot().page, 1);
   assert.equal(store.getSnapshot().state?.tracks.length, 50);
+
+  release();
+  store.destroy();
+});
+
+test('queueMove returns false and triggers refresh on 409 conflict', async () => {
+  const initial = makeState({ queueVersion: 'v1' });
+  const refreshed = makeState({ queueVersion: 'v2' });
+  const mock = createMockTransport(initial);
+  const store = createLibraryStore(mock.transport, mock.observeLibraryChanges);
+  const release = store.acquire();
+
+  await store.refresh();
+  const callsBefore = mock.getStateCalls;
+  mock.setCurrentState(refreshed);
+  mock.setNextQueueMove(async () => {
+    throw new NativeError(409, '播放队列已更新，请重试');
+  });
+
+  const ok = await store.queueMove(0, 1, 'v1');
+  assert.equal(ok, false);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(mock.getStateCalls > callsBefore);
+  assert.equal(store.getSnapshot().state?.queueVersion, 'v2');
 
   release();
   store.destroy();
