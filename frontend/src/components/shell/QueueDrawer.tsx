@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../../composables/useLibrary';
 import { useLowPowerMode } from '../../composables/useLowPowerMode';
 import LiquidGlassSurface from '../LiquidGlassSurface';
+import type { MessageAction } from '../MessageAlerts';
 import QueueListContent from '../queue/QueueListContent';
 
 export interface QueueDrawerProps {
@@ -11,6 +12,7 @@ export interface QueueDrawerProps {
   onClose: () => void;
   library: ReturnType<typeof useLibrary>;
   liquidGlass?: boolean;
+  onNotice?: (notice: string | { text: string; action?: MessageAction }) => void;
 }
 
 const OTHER_OVERLAY_SELECTOR =
@@ -32,6 +34,7 @@ export default function QueueDrawer({
   onClose,
   library,
   liquidGlass,
+  onNotice,
 }: QueueDrawerProps) {
   const drawerRef = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
@@ -122,6 +125,7 @@ export default function QueueDrawer({
             library={library}
             open={open}
             onClose={restoreFocusAndClose}
+            onNotice={onNotice}
           />
         </DrawerSurface>
       )}

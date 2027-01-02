@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { useLibrary } from '../composables/useLibrary';
 import { useLowPowerMode } from '../composables/useLowPowerMode';
 import PlayerControl from './PlayerControl';
+import type { MessageAction } from './MessageAlerts';
 import QueueListContent from './queue/QueueListContent';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
@@ -16,6 +17,7 @@ export interface QueuePanelProps {
   drawerOpen?: boolean;
   onToggleDrawer?: () => void;
   popoverSide?: 'top' | 'bottom';
+  onNotice?: (notice: string | { text: string; action?: MessageAction }) => void;
 }
 
 export default function QueuePanel({
@@ -23,6 +25,7 @@ export default function QueuePanel({
   drawerOpen,
   onToggleDrawer,
   popoverSide = 'top',
+  onNotice,
 }: QueuePanelProps) {
   const [open, setOpen] = useState(false);
   const [lowPowerMode] = useLowPowerMode();
@@ -88,7 +91,7 @@ export default function QueuePanel({
                     : 0.15,
               }}
             >
-              <QueueListContent library={library} open={open} />
+              <QueueListContent library={library} open={open} onNotice={onNotice} />
             </QueueSurface>
           </PopoverContent>
         )}

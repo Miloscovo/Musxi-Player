@@ -22,6 +22,7 @@ import {
   rememberPlaylistLoadingCounts,
   rememberTrackLoadingCount,
 } from '../lib/playlistLoadingCounts';
+import { isCurrentSong } from '../lib/songPlayback';
 import { isBuiltinMusicPlatform, musicPlatformName, type BuiltinMusicPlatform as MusicPlatform, type Track } from '../native/library';
 import type { PlayerState } from '../native/types';
 import type { Theme } from '../native/window';
@@ -53,9 +54,15 @@ import { PageSession } from './PageSession';
 import SearchWorkspace from './search/SearchWorkspace';
 import SettingsWorkspace from './settings/SettingsWorkspace';
 
+export type LibraryCommandRequest =
+  | { id: number; kind: 'route'; route: ShellRoute }
+  | { id: number; kind: 'playlist'; playlistId: string; section: LibrarySection }
+  | { id: number; kind: 'search'; query: string };
+
 export default function LibraryView(props: {
   library?: ReturnType<typeof useLibrary>; theme?: Theme; appearance?: Appearance; onAppearance?: (next: Appearance) => void;
   transparency?: number; onTransparency?: (value: number) => void; updates?: AppUpdates; showUpdates?: number;
+  commandRequest?: LibraryCommandRequest | null;
   shortcuts?: ShortcutsController; overlay?: ReturnType<typeof useFullscreenAppOverlay>;
   playback?: PlayerMetaSnapshot | PlayerState | null; onResume?: () => void;
   wallpaper?: WallpaperController; wallpaperEnabled?: boolean; onWallpaperEnabled?: (value: boolean) => void;
@@ -71,6 +78,7 @@ export default function LibraryView(props: {
   const onTransparency = props.onTransparency ?? ctx?.onTransparency;
   const updates = props.updates ?? ctx?.updates;
   const showUpdates = props.showUpdates ?? 0;
+  const commandRequest = props.commandRequest ?? null;
   const shortcuts = props.shortcuts ?? ctx?.shortcuts;
   const overlay = props.overlay ?? ctx?.overlay;
   const playback = props.playback;
@@ -272,6 +280,37 @@ export default function LibraryView(props: {
     pageScroll.current?.querySelector('#fullscreen-app-overlay-shortcuts')?.scrollIntoView({ block: 'start' });
     jumpToFullscreenAppShortcuts.current = false;
   }, [route, navigationRevision]);
+
+  const lastCommandIdRef = useRef(0);
+  useEffect(() => {
+    if (!commandRequest || commandRequest.id === lastCommandIdRef.current) return;
+    lastCommandIdRef.current = commandRequest.id;
+    if (commandRequest.kind === 'search') {
+      const q = commandRequest.query.trim();
+      if (!q) return;
+      setQuery(q);
+      navigate(() => setRoute({ kind: 'discovery-search' }));
+      void search.submit(q, searchSource);
+      return;
+    }
+    if (commandRequest.kind === 'playlist') {
+      open(commandRequest.playlistId, commandRequest.section);
+      return;
+    }
+    const next = commandRequest.route;
+    navigate(() => {
+      resetScroll();
+      if (next.kind === 'library-collections') {
+        lastLibrarySection.current = next.section;
+        if (next.section === 'local') void lib.open('musxi:local');
+      } else if (next.kind === 'settings') {
+        lastSettingsSection.current = next.section;
+      } else if (next.kind === 'discovery-home') {
+        setQuery('');
+      }
+      setRoute(next);
+    });
+  }, [commandRequest]);
 
   function open(id: string, section: LibrarySection) {
     // Switch immediately and open the requested playlist.
@@ -506,6 +545,7 @@ export default function LibraryView(props: {
             removeFoldersOpen={removeFoldersOpen}
             onRemoveFoldersOpenChange={setRemoveFoldersOpen}
             onOpenPlaylist={id => open(id, librarySection)}
+            onPlayPlaylist={id => void lib.playPlaylist(id)}
             onImportLocal={lib.importLocal}
             onRemoveLocalFolder={id => void lib.removeLocalFolder(id)}
             onLoadSourceCollections={sourceId => void lib.sourceCollections(sourceId)}
@@ -566,6 +606,7 @@ export default function LibraryView(props: {
         const heroSubtitle = playlistMeta?.platform
           ? musicPlatformName(playlistMeta.platform, playlistMeta.platformLabel)
           : undefined;
+        const currentTrackIndex = rows.findIndex(song => isCurrentSong(song, playback, state?.now));
         return (
           <>
             {(route.kind === 'library-playlist' || route.kind === 'discovery-detail') && (
@@ -580,6 +621,12 @@ export default function LibraryView(props: {
                 showPlayPlaylist={headerSpec.showPlayPlaylist}
                 onPlayPlaylist={handlePlayPlaylist}
                 playPlaylistDisabled={playPlaylistDisabled}
+                showLocateCurrent={currentTrackIndex >= 0}
+                onLocateCurrent={() => {
+                  if (currentTrackIndex >= 0) {
+                    virtualSongs.scrollToIndex(currentTrackIndex, { align: 'center', behavior: lowPowerMode ? 'auto' : 'smooth' });
+                  }
+                }}
                 showRescanLocal={headerSpec.showRescanLocal}
                 onRescanLocal={handleRescanLocal}
                 rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}

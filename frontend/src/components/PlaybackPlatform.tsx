@@ -6,39 +6,142 @@ import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 
 const labels = { netease: '网易云', kugou: '酷狗', qq: 'QQ', local: '本地' };
+
+function SignalChainCard({
+  originLabel,
+  actualLabel,
+  borrowedTooltip,
+  qualityLabel,
+  queuePosition,
+}: {
+  originLabel: string;
+  actualLabel: string;
+  borrowedTooltip?: string;
+  qualityLabel: string;
+  queuePosition?: string;
+}) {
+  return (
+    <div className="playback-chain-card">
+      <strong>播放链路</strong>
+      <dl>
+        <div><dt>原始来源</dt><dd>{originLabel}</dd></div>
+        <div><dt>实际音源</dt><dd>{actualLabel}</dd></div>
+        {borrowedTooltip && <div><dt>换源说明</dt><dd>{borrowedTooltip}</dd></div>}
+        <div><dt>当前音质</dt><dd>{qualityLabel}</dd></div>
+        {queuePosition && <div><dt>队列位置</dt><dd>{queuePosition}</dd></div>}
+      </dl>
+    </div>
+  );
+}
+
 export default function PlaybackPlatform({ library, currentId, popoverSide = 'top' }: {
   library: ReturnType<typeof useLibrary>; currentId: string; popoverSide?: 'top' | 'bottom';
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [currentId]);
   if (!currentId) return null;
-  const source = library.state?.now.platform;
+
+  const state = library.state;
+  const source = state?.now.platform;
   const sourceSlot = resolvePlaybackSourceSlot({
     trackId: currentId,
     actualPlatform: source,
-    actualLabel: library.state?.now.platformLabel,
+    actualLabel: state?.now.platformLabel,
     isCurrent: true,
   });
   const borrowedProps = {
     'data-borrowed-source': sourceSlot.isBorrowed ? 'true' : undefined,
-    title: sourceSlot.isBorrowed ? sourceSlot.borrowedTooltip : undefined,
+    title: sourceSlot.isBorrowed ? sourceSlot.borrowedTooltip : '查看播放链路',
   };
-  if (isExternalMusicPlatform(source) || currentId.startsWith('ext:'))
-    return <span className="song-platform-tag playback-platform" {...borrowedProps}>{isExternalMusicPlatform(source)
-      ? musicPlatformName(source, library.state?.now.platformLabel) : '外置音源'}</span>;
+
+  const qualities = state?.qualities;
+  const activeQuality = qualities && (!qualities.id || qualities.id === currentId)
+    ? qualities.options.find(opt => opt.id === qualities.current)?.name || qualities.current
+    : '';
+  const queueTotal = state?.queueSnapshot?.count ?? state?.queue?.length ?? 0;
+  const queueIdx = state?.queueSelection?.index
+    ?? state?.queueSnapshot?.currentIndex
+    ?? (state?.queueCurrentId && state.queue ? state.queue.findIndex(item => item.id === state.queueCurrentId) : -1);
+  const queuePosition = queueTotal > 0 && queueIdx >= 0 ? `第 ${queueIdx + 1} / ${queueTotal} 首` : undefined;
+
+  if (isExternalMusicPlatform(source) || currentId.startsWith('ext:')) {
+    const extName = isExternalMusicPlatform(source)
+      ? musicPlatformName(source, state?.now.platformLabel)
+      : '外置音源';
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="unstyled" className="song-platform-tag playback-platform" aria-label="查看播放链路" {...borrowedProps}>
+            {extName}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent side={popoverSide} sideOffset={16} className="player-action-menu playback-chain-popover" aria-label="播放链路信息">
+          <SignalChainCard
+            originLabel={extName}
+            actualLabel={extName}
+            borrowedTooltip={sourceSlot.borrowedTooltip}
+            qualityLabel={activeQuality || '由扩展决定'}
+            queuePosition={queuePosition}
+          />
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
   const platform = source || (currentId.startsWith('local:') || currentId.startsWith('cue:') ? 'local' : currentId.startsWith('netease:') ? 'netease' : currentId.startsWith('qq:') ? 'qq' : 'kugou');
-  if (platform === 'local') return <span className="song-platform-tag playback-platform local">本地</span>;
-  const busy = library.pending || library.state?.operation.status === 'pending';
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button variant="unstyled" className={`song-platform-tag playback-platform ${platform}`} aria-label="切换播放平台" {...borrowedProps}>{labels[platform]}</Button></PopoverTrigger>
-    <PopoverContent side={popoverSide} sideOffset={16} className="player-action-menu" aria-label="播放平台">
-      {(['netease', 'kugou', 'qq'] as BuiltinMusicPlatform[]).filter(target => target === platform || library.state?.now.platforms?.includes(target)).map(target => {
-        const connected = library.state?.accounts?.find(account => account.platform === target)?.connected ?? (target === 'kugou' && library.state?.connected);
-        return <Button key={target} variant="unstyled" aria-pressed={platform === target} disabled={busy || !connected}
-          onClick={() => { if (target !== platform) void library.setPlatform(currentId, target); setOpen(false); }}>
-          {platformNames[target]}{!connected && '（未登录）'}
-        </Button>;
-      })}
-    </PopoverContent>
-  </Popover>;
+  if (platform === 'local') {
+    const localLabel = currentId.startsWith('cue:') ? '本地音频（CUE 分轨）' : '本地音频';
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="unstyled" className="song-platform-tag playback-platform local" aria-label="查看播放链路" title="查看播放链路">
+            本地
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent side={popoverSide} sideOffset={16} className="player-action-menu playback-chain-popover" aria-label="播放链路信息">
+          <SignalChainCard
+            originLabel={localLabel}
+            actualLabel="本地解码直出"
+            qualityLabel="原始文件"
+            queuePosition={queuePosition}
+          />
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  const busy = library.pending || state?.operation.status === 'pending';
+  const originPlatformLabel = currentId.startsWith('netease:')
+    ? platformNames.netease
+    : currentId.startsWith('qq:')
+      ? platformNames.qq
+      : currentId.startsWith('kugou:')
+        ? platformNames.kugou
+        : platformNames[platform];
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="unstyled" className={`song-platform-tag playback-platform ${platform}`} aria-label="切换播放平台" {...borrowedProps}>
+          {labels[platform]}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side={popoverSide} sideOffset={16} className="player-action-menu playback-chain-popover" aria-label="播放平台">
+        <SignalChainCard
+          originLabel={originPlatformLabel}
+          actualLabel={platformNames[platform]}
+          borrowedTooltip={sourceSlot.borrowedTooltip}
+          qualityLabel={activeQuality || '默认音质'}
+          queuePosition={queuePosition}
+        />
+        <div className="playback-chain-divider" aria-hidden="true" />
+        {(['netease', 'kugou', 'qq'] as BuiltinMusicPlatform[]).filter(target => target === platform || state?.now.platforms?.includes(target)).map(target => {
+          const connected = state?.accounts?.find(account => account.platform === target)?.connected ?? (target === 'kugou' && state?.connected);
+          return <Button key={target} variant="unstyled" aria-pressed={platform === target} disabled={busy || !connected}
+            onClick={() => { if (target !== platform) void library.setPlatform(currentId, target); setOpen(false); }}>
+            {platformNames[target]}{!connected && '（未登录）'}
+          </Button>;
+        })}
+      </PopoverContent>
+    </Popover>
+  );
 }

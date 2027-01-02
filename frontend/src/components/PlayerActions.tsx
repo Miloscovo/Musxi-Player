@@ -19,6 +19,8 @@ export default function PlayerActions({ library, currentId, onNotice, popoverSid
   const [orderOpen, setOrderOpen] = useState(false);
   const [qualityOpen, setQualityOpen] = useState(false);
   const [favoriteOpen, setFavoriteOpen] = useState(false);
+  const [heartPop, setHeartPop] = useState(false);
+  const prevLikedRef = useRef(false);
   const fetched = useRef({ track: '', update: '' });
 
 const state = library.state;
@@ -31,7 +33,21 @@ const state = library.state;
     void library.menu(currentId);
   }, [currentId, vm.isExternal, vm.isLocal, update, state, library.pending, library.menu]);
 
-useEffect(()=>setFavoriteOpen(false),[currentId]);
+  useEffect(() => {
+    setFavoriteOpen(false);
+    prevLikedRef.current = false;
+    setHeartPop(false);
+  }, [currentId]);
+
+  useEffect(() => {
+    if (vm.liked && !prevLikedRef.current && vm.ready) {
+      setHeartPop(true);
+      const timer = window.setTimeout(() => setHeartPop(false), 360);
+      prevLikedRef.current = vm.liked;
+      return () => window.clearTimeout(timer);
+    }
+    prevLikedRef.current = vm.liked;
+  }, [vm.liked, vm.ready]);
 
   const order = orders.find(item => item.id === state?.playbackOrder) || orders[0];
 
@@ -39,7 +55,7 @@ useEffect(()=>setFavoriteOpen(false),[currentId]);
   return <div className="play-controls">
     {vm.showFavorite && <Popover open={favoriteOpen} onOpenChange={setFavoriteOpen}>
     <PopoverTrigger asChild><PlayerControl variant="unstyled" aria-label={vm.liked ? '取消收藏当前歌曲' : '收藏当前歌曲'}
-      aria-pressed={vm.liked} disabled={vm.unavailable} className="player-favorite"
+      aria-pressed={vm.liked} disabled={vm.unavailable} className="player-favorite" data-pop={heartPop ? 'true' : undefined}
       onClick={event => { if (vm.isLocal) { event.preventDefault(); localNotice(); } else void library.menu(currentId); }}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S3 14.5 3 8.5a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1C21 14.5 12 20 12 20Z"/></svg>
     </PlayerControl></PopoverTrigger>
