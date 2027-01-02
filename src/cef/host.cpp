@@ -62,20 +62,37 @@ constexpr UINT TrayMessage=WM_APP+44;
 constexpr UINT ResizeBrowserMessage=WM_APP+45;
 bool resizeBrowserPending=false;
 HMONITOR frameMonitor=nullptr;
-int monitorFrameRate(HMONITOR monitor) {
+bool windowFocused=true;
+bool acceleratedPaint=false;
+ULONGLONG lastInputTick=0,lastFrameRateCheck=0;
+unsigned monitorRefreshFrequency(HMONITOR monitor) {
     MONITORINFOEXW info{};info.cbSize=sizeof(info);
     DEVMODEW mode{};mode.dmSize=sizeof(mode);
     if(!monitor || !GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info)) ||
-       !EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode))return musxi::cef_adapter::windowFrameRate(0);
-    return musxi::cef_adapter::windowFrameRate(mode.dmDisplayFrequency);
+       !EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode))return 0;
+    return mode.dmDisplayFrequency;
+}
+int monitorFrameRate(HMONITOR monitor) {
+    return musxi::cef_adapter::windowFrameRate(monitorRefreshFrequency(monitor));
+}
+void refreshAdaptiveFrameRate(HWND hwnd,bool force=false);
+void markUserInput(HWND hwnd) {
+    const auto now=GetTickCount64();
+    const bool wake=now-lastInputTick>=400;
+    lastInputTick=now;
+    if(wake && hwnd)refreshAdaptiveFrameRate(hwnd);
 }
 void updateWindowFrameRate(HWND hwnd,bool force=false) {
     const auto browser=musxi::cef_adapter::browserHost();if(!browser)return;
     const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
     if(!force && monitor==frameMonitor)return;
     frameMonitor=monitor;
-    const auto rate=monitorFrameRate(monitor);
-    if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+    if(smoke || verifyPaint || paintMetrics) {
+        const auto rate=monitorFrameRate(monitor);
+        if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+        return;
+    }
+    refreshAdaptiveFrameRate(hwnd,true);
 }
 void scheduleBrowserResize(HWND hwnd) {
     if(!resizeBrowserPending)resizeBrowserPending=PostMessageW(hwnd,ResizeBrowserMessage,0,0)!=FALSE;
@@ -212,6 +229,21 @@ bool compactTransitionWaiting=false;
 ULONGLONG compactTransitionStart=0;
 ULONGLONG compactFrameRequestTick=0;
 std::function<void(bool)> compactTransitionComplete;
+void refreshAdaptiveFrameRate(HWND hwnd,bool force) {
+    if(!hwnd || smoke || verifyPaint || paintMetrics)return;
+    const auto browser=musxi::cef_adapter::browserHost();if(!browser)return;
+    const auto now=GetTickCount64();
+    if(!force && now-lastFrameRateCheck<80)return;
+    lastFrameRateCheck=now;
+    const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    frameMonitor=monitor;
+    using musxi::cef_adapter::FrameRateMode;
+    const auto mode=(!IsWindowVisible(hwnd) || IsIconic(hwnd))?FrameRateMode::Hidden:
+        (!windowFocused && !compactTransitionRunning)?FrameRateMode::Unfocused:
+        (compactTransitionRunning || (now-lastInputTick<450))?FrameRateMode::Active:FrameRateMode::Steady;
+    const auto rate=musxi::cef_adapter::adaptiveWindowFrameRate(monitorRefreshFrequency(monitor),mode,acceleratedPaint);
+    if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+}
 void finishCompactTransition(bool success=true) {
     if(!compactTransitionRunning)return;
     compactTransitionRunning=false;compactTransitionWaiting=false;KillTimer(testWindow,103);
@@ -227,7 +259,7 @@ void finishCompactTransition(bool success=true) {
         else {const auto& r=compactTransitionFrom;SetWindowPos(testWindow,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);}
     }
     if(!surface.present(testWindow))PostMessageW(testWindow,musxi::cef_adapter::RecoveryFailed,0,0);
-    surface.setResizing(false);scheduleBrowserResize(testWindow);
+    surface.setResizing(false);scheduleBrowserResize(testWindow);refreshAdaptiveFrameRate(testWindow,true);
     auto complete=std::move(compactTransitionComplete);
     if(complete)complete(success);
 }
@@ -327,11 +359,13 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
-    case WM_SETFOCUS: if(browser)browser->SetFocus(true);return 0;
-    case WM_KILLFOCUS: if(browser){browser->SetFocus(false);if(imeActive)browser->ImeCancelComposition();}imeActive=false;return 0;
+    case WM_ACTIVATE: windowFocused=LOWORD(wp)!=WA_INACTIVE;refreshAdaptiveFrameRate(hwnd,true);break;
+    case WM_SETFOCUS: windowFocused=true;if(browser)browser->SetFocus(true);refreshAdaptiveFrameRate(hwnd,true);return 0;
+    case WM_KILLFOCUS: windowFocused=false;if(browser){browser->SetFocus(false);if(imeActive)browser->ImeCancelComposition();}imeActive=false;refreshAdaptiveFrameRate(hwnd,true);return 0;
     case WM_SETCURSOR: if(LOWORD(lp)==HTCLIENT){SetCursor(webCursor?webCursor:LoadCursorW(nullptr,IDC_ARROW));return TRUE;}break;
     case WM_MOUSEMOVE:
         if(browser) {
+            markUserInput(hwnd);
             if(!mouseTracked){TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);mouseTracked=true;}
             browser->SendMouseMoveEvent(mouseEvent(hwnd,lp),false);
         }return 0;
@@ -340,6 +374,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
     case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
         if(browser) {
+            markUserInput(hwnd);
             const bool up=msg==WM_LBUTTONUP || msg==WM_RBUTTONUP || msg==WM_MBUTTONUP;
             const auto button=(msg==WM_RBUTTONDOWN || msg==WM_RBUTTONUP || msg==WM_RBUTTONDBLCLK)?MBT_RIGHT:
                 (msg==WM_MBUTTONDOWN || msg==WM_MBUTTONUP || msg==WM_MBUTTONDBLCLK)?MBT_MIDDLE:MBT_LEFT;
@@ -352,11 +387,12 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }return 0;
     case WM_CAPTURECHANGED: if(browser && !releasingCapture)browser->SendCaptureLostEvent();return 0;
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
-        if(browser) {const auto event=mouseEvent(hwnd,lp,true);const int delta=GET_WHEEL_DELTA_WPARAM(wp);
+        if(browser) {markUserInput(hwnd);const auto event=mouseEvent(hwnd,lp,true);const int delta=GET_WHEEL_DELTA_WPARAM(wp);
             browser->SendMouseWheelEvent(event,msg==WM_MOUSEHWHEEL?delta:0,msg==WM_MOUSEWHEEL?delta:0);}
         return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: case WM_CHAR: case WM_SYSCHAR:
         if(browser) {
+            markUserInput(hwnd);
             CefKeyEvent key;key.windows_key_code=static_cast<int>(wp);key.native_key_code=static_cast<int>(lp);key.modifiers=modifiers();
             key.is_system_key=msg==WM_SYSKEYDOWN || msg==WM_SYSKEYUP || msg==WM_SYSCHAR;
             key.type=(msg==WM_CHAR || msg==WM_SYSCHAR)?KEYEVENT_CHAR:(msg==WM_KEYUP || msg==WM_SYSKEYUP)?KEYEVENT_KEYUP:KEYEVENT_RAWKEYDOWN;
@@ -391,6 +427,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_SHOWWINDOW: surface.invalidateRegion();break;
     case WM_DISPLAYCHANGE: surface.invalidateRegion();updateWindowFrameRate(hwnd,true);break;
     case WM_ENTERSIZEMOVE: {
+        markUserInput(hwnd);
         finishCompactTransition();
         surface.setBottomAligned(false);
         KillTimer(hwnd,102);
@@ -442,6 +479,8 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_SIZE: {
         surface.invalidateRegion();
         if(wp==SIZE_MINIMIZED)KillTimer(hwnd,102);
+        else markUserInput(hwnd);
+        refreshAdaptiveFrameRate(hwnd,true);
         if(browser) {
             browser->WasHidden(wp==SIZE_MINIMIZED);
             if(wp!=SIZE_MINIMIZED) {
@@ -547,7 +586,7 @@ void ready(void* window) {
     if(browser && !preview && !syncFullscreenAppOverlayWindows()) {fullscreenAppOverlayVisible=false;syncFullscreenAppOverlayWindows();}
 }
 void tick() {
-    if(testWindow)updateTaskbar(testWindow);
+    if(testWindow){updateTaskbar(testWindow);refreshAdaptiveFrameRate(testWindow);}
     if(!hostClosing) {
         musxi::cef_adapter::publishApplicationChanges();
         musxi::cef_adapter::updateSystemMedia();
@@ -848,7 +887,7 @@ bool setMainWindowCompact(bool compact,int height,std::function<void(bool)> comp
         }
     }
     if(!animate || !SetTimer(testWindow,103,USER_TIMER_MINIMUM,nullptr))finishCompactTransition();
-    else if(auto browser=musxi::cef_adapter::browserHost()){browser->WasHidden(false);browser->WasResized();browser->Invalidate(PET_VIEW);}
+    else if(auto browser=musxi::cef_adapter::browserHost()){refreshAdaptiveFrameRate(testWindow,true);browser->WasHidden(false);browser->WasResized();browser->Invalidate(PET_VIEW);}
     return true;
 }
 void presentDesktopLyrics(const void*,int,int) {} // Retained for the legacy CEF client interface.

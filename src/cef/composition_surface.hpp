@@ -88,6 +88,12 @@ public:
         else {
             if(width!=width_ || height!=height_) {width_=width;height_=height;bitmap_.Reset();popup_.clear();view_.resize(size);}
             const auto start=sample?PaintSample::Clock::now():PaintSample::Clock::time_point{};
+            // Large dirty regions (>= 60% of viewport) cost less to copy directly than memcmp+copy.
+            if(partial) {
+                const auto dirtyArea=static_cast<std::size_t>(dirty->right-dirty->left)*static_cast<std::size_t>(dirty->bottom-dirty->top);
+                const auto frameArea=static_cast<std::size_t>(width)*static_cast<std::size_t>(height);
+                if(dirtyArea*5>=frameArea*3)partial=false;
+            }
             // A CEF frame can change pixels outside its advertised damage.
             if(partial && !unchangedOutside(pixels,*dirty)) {
                 partial=false;
