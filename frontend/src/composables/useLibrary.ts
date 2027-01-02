@@ -20,6 +20,7 @@ export function useLibrary() {
     setPlatform: libraryStore.setPlatform,
     queueNext: libraryStore.queueNext,
     queueRemove: libraryStore.queueRemove,
+    queueMove: libraryStore.queueMove,
     queueClear: libraryStore.queueClear,
     recentRemove: libraryStore.recentRemove,
     recentClear: libraryStore.recentClear,

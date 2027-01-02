@@ -31,13 +31,54 @@ export const audioQualities = ['128', '320', 'flac', 'netease:hires', 'netease:j
 export type AudioQuality = typeof audioQualities[number];
 export type CoverSize = 300 | 1200;
 export type DefaultAudioQuality = '128' | '320' | 'flac' | 'best';
-export interface PlaybackSettings { defaultQuality: DefaultAudioQuality; outputDevice: string; devices: { id: string; name: string }[]; replayGain?: boolean; exclusiveMode?: boolean }
+export type EqualizerGains = [number, number, number];
+export interface PlaybackSettings { defaultQuality: DefaultAudioQuality; outputDevice: string; devices: { id: string; name: string }[]; replayGain?: boolean; exclusiveMode?: boolean; equalizer?: EqualizerGains }
+export interface AudioInfo {
+  sampleRate: number;
+  channels: number;
+  outputDeviceId: string;
+  outputDeviceName: string;
+  exclusiveMode: boolean;
+  replayGain: boolean;
+  equalizerActive: boolean;
+  equalizer: EqualizerGains;
+  underruns: number;
+}
+export type SleepTimerMode = 'off' | 'minutes' | 'end_of_track';
+export interface SleepTimerState {
+  mode: SleepTimerMode;
+  remainingMs: number;
+  targetEpochMs: number;
+}
+function isValidEqualizer(value: unknown): value is EqualizerGains {
+  return Array.isArray(value) && value.length === 3 && value.every(n => typeof n === 'number' && Number.isInteger(n) && n >= -12 && n <= 12);
+}
+export function parseAudioInfo(value: unknown): AudioInfo {
+  const v = object(value);
+  if (typeof v.sampleRate !== 'number' || !Number.isInteger(v.sampleRate) || v.sampleRate < 0
+    || typeof v.channels !== 'number' || !Number.isInteger(v.channels) || v.channels < 0
+    || typeof v.outputDeviceId !== 'string' || typeof v.outputDeviceName !== 'string'
+    || typeof v.exclusiveMode !== 'boolean' || typeof v.replayGain !== 'boolean'
+    || typeof v.equalizerActive !== 'boolean' || !isValidEqualizer(v.equalizer)
+    || typeof v.underruns !== 'number' || !Number.isInteger(v.underruns) || v.underruns < 0)
+    throw new NativeError(502, 'Invalid audio info');
+  return value as AudioInfo;
+}
+export function parseSleepTimer(value: unknown): SleepTimerState {
+  const v = object(value);
+  if (!['off', 'minutes', 'end_of_track'].includes(v.mode as string)
+    || typeof v.remainingMs !== 'number' || !Number.isFinite(v.remainingMs) || v.remainingMs < 0
+    || typeof v.targetEpochMs !== 'number' || !Number.isFinite(v.targetEpochMs) || v.targetEpochMs < 0)
+    throw new NativeError(502, 'Invalid sleep timer state');
+  return value as SleepTimerState;
+}
 export function parsePlaybackSettings(value: unknown): PlaybackSettings {
   const v = object(value);
   if (!['128', '320', 'flac', 'best'].includes(v.defaultQuality as string) || typeof v.outputDevice !== 'string' || v.outputDevice.length > 1024
     || !Array.isArray(v.devices) || v.devices.length > 256
     || (v.replayGain !== undefined && typeof v.replayGain !== 'boolean')
-    || (v.exclusiveMode !== undefined && typeof v.exclusiveMode !== 'boolean')) throw new NativeError(502, 'Invalid playback settings');
+    || (v.exclusiveMode !== undefined && typeof v.exclusiveMode !== 'boolean')
+    || (v.equalizer !== undefined && !isValidEqualizer(v.equalizer))) throw new NativeError(502, 'Invalid playback settings');
   const ids = new Set<string>();
   for (const device of v.devices) {
     const row = object(device);
@@ -98,7 +139,7 @@ export interface LibraryState {
   pairing?: LanPairingState;
   connected: boolean; busy: boolean; user: string; status: string; notice: string; qr: string; avatar: string;
   playlists: Track[]; localPlaylists?: Track[]; tracks: Track[]; trackCount: number; playlistId: string; playlistName: string;
-  queue?: Track[]; queueCurrentId?: string;
+  queue?: Track[]; queueCurrentId?: string; queueVersion?: string;
   playbackOrder?: PlaybackOrder;
   qualities?: { id: string; current: string; options: { id: AudioQuality; name: string }[] };
   search: Track[]; keywords: string; searchPage: number; searchMore: boolean; searchTotal: number;
@@ -225,6 +266,7 @@ export function parseLibraryState(value: unknown): LibraryState {
   }
   if (v.recent !== undefined) { validateRows(v.recent); if ((v.recent as unknown[]).length > 500) throw new NativeError(502, 'Invalid recent history'); }
   if (v.queueCurrentId !== undefined) fields(v, ['queueCurrentId'], 'string');
+  if (v.queueVersion !== undefined) fields(v, ['queueVersion'], 'string');
   if (v.queueSelection !== undefined && v.queueSelection !== null) {
     const sel = object(v.queueSelection);
     if (typeof sel.id !== 'string' || !sel.id || typeof sel.index !== 'number' || !Number.isSafeInteger(sel.index) || sel.index < 0)
@@ -360,6 +402,40 @@ export function createLibraryClient(host: CefTransport) {
     },
     async setExclusiveMode(enabled: boolean) {
       return parsePlaybackSettings(await request(host, 'library.setExclusiveMode', { enabled }));
+    },
+    async setEqualizer(gains: EqualizerGains) {
+      return parsePlaybackSettings(await request(host, 'library.setEqualizer', { gains }));
+    },
+    async getAudioInfo(signal?: AbortSignal): Promise<AudioInfo | null> {
+      try {
+        return parseAudioInfo(await request(host, 'library.getAudioInfo', {}, { signal }));
+      } catch (error) {
+        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        throw error;
+      }
+    },
+    async getSleepTimer(signal?: AbortSignal): Promise<SleepTimerState | null> {
+      try {
+        return parseSleepTimer(await request(host, 'library.getSleepTimer', {}, { signal }));
+      } catch (error) {
+        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        throw error;
+      }
+    },
+    async setSleepTimer(params: { mode: 'off' } | { mode: 'end_of_track' } | { mode: 'minutes'; minutes: number }, signal?: AbortSignal): Promise<SleepTimerState | null> {
+      try {
+        return parseSleepTimer(await request(host, 'library.setSleepTimer', params, { signal }));
+      } catch (error) {
+        if (error instanceof NativeError && (error.code === 404 || error.code === 400)) return null;
+        throw error;
+      }
+    },
+    async queueMove(fromIndex: number, toIndex: number, version: string, signal?: AbortSignal) {
+      const result = object(await request(host, 'library.queueMove', { fromIndex, toIndex, version }, { signal }));
+      fields(result, ['id', 'version'], 'string');
+      if (typeof result.currentIndex !== 'number' || !Number.isInteger(result.currentIndex) || result.currentIndex < -1)
+        throw new NativeError(502, 'Invalid queue move reply');
+      return { id: result.id as string, version: result.version as string, currentIndex: result.currentIndex as number };
     },
     getState,
     async getQueuePage(snapshot: Pick<QueueSnapshot, 'version' | 'count'> & Pick<LibraryState, 'pageSize'>, page: number, signal?: AbortSignal) {

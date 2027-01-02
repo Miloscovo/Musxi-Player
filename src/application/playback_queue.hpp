@@ -208,6 +208,29 @@ public:
         eraseAt(index);
         return true;
     }
+    bool move(int fromIndex,int toIndex) {
+        std::lock_guard lock(mutex_);
+        const int count=static_cast<int>(rows_.size());
+        if(fromIndex<0 || fromIndex>=count || toIndex<0 || toIndex>=count)return false;
+        if(fromIndex==toIndex)return true;
+        const auto rotateRange=[&](auto& values) {
+            auto begin=values.begin();
+            if(fromIndex<toIndex)std::rotate(begin+fromIndex,begin+fromIndex+1,begin+toIndex+1);
+            else std::rotate(begin+toIndex,begin+fromIndex,begin+fromIndex+1);
+        };
+        rotateRange(rows_);
+        rotateRange(entrySerials_);
+        const auto adjustCursor=[&](int cur) {
+            if(cur==fromIndex)return toIndex;
+            if(fromIndex<cur && cur<=toIndex)return cur-1;
+            if(toIndex<=cur && cur<fromIndex)return cur+1;
+            return cur;
+        };
+        if(predecessor_)predecessor_=adjustCursor(*predecessor_);
+        else if(selected_>=0)selected_=adjustCursor(selected_);
+        invalidate();
+        return true;
+    }
     bool insertNext(Json row,const std::string& playingId) {
         std::lock_guard lock(mutex_);
         const auto& id=requiredId(row);

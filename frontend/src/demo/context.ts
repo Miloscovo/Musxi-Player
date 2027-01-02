@@ -53,7 +53,13 @@ export function createDemoTransport(): CefTransport {
   });
   const platformLikes = new Map<MusicPlatform,Set<string>>();
   const listeners = new Map<number, (reply: string) => void>();
-  let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }], replayGain: false, exclusiveMode: false };
+  let playbackSettings = { defaultQuality: '128', outputDevice: '', devices: [{ id: 'demo-output', name: '演示音频设备' }], replayGain: false, exclusiveMode: false, equalizer: [0, 0, 0] as [number, number, number] };
+  let queueRevision = 1;
+  let sleepTimer: { mode: 'off' | 'minutes' | 'end_of_track'; deadlineMs: number; targetEpochMs: number } = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+  const sleepTimerView = () => sleepTimer.mode === 'minutes'
+    ? { mode: 'minutes', remainingMs: Math.max(0, sleepTimer.deadlineMs - Date.now()), targetEpochMs: sleepTimer.targetEpochMs }
+    : { mode: sleepTimer.mode, remainingMs: 0, targetEpochMs: 0 };
+  const queueVersionStr = () => `demo-${queueRevision}`;
   let requestId = 0, operationId = 0;
   let localId = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -84,9 +90,18 @@ export function createDemoTransport(): CefTransport {
       timer = setInterval(() => {
         const now = Date.now(); player.positionMs = Math.min(player.durationMs, player.positionMs + now - lastTick); lastTick = now;
         if (player.positionMs >= player.durationMs) {
-          if (library.playbackOrder === 'repeat-one') player.positionMs = 0;
+          if (sleepTimer.mode === 'end_of_track') {
+            sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+            player.playing = false; player.requestedPlaying = false; player.phase = 'paused';
+            library.notice = '本曲播放结束，已暂停播放';
+          } else if (library.playbackOrder === 'repeat-one') player.positionMs = 0;
           else if (queue().length) skip(1);
           else { player.playing = false; player.requestedPlaying = false; player.phase = 'ended'; }
+        }
+        if (sleepTimer.mode === 'minutes' && Date.now() >= sleepTimer.deadlineMs) {
+          sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+          player.playing = false; player.requestedPlaying = false; player.phase = 'paused';
+          library.notice = '定时关闭时间已到，已暂停播放';
         }
         emit('player.positionChanged');
       }, 250);
@@ -197,6 +212,37 @@ export function createDemoTransport(): CefTransport {
       playbackSettings = { ...playbackSettings, exclusiveMode: p.enabled as boolean };
       return playbackSettings;
     }
+    if (command === 'library.setEqualizer') {
+      if (!Array.isArray(p.gains) || p.gains.length !== 3 || !p.gains.every((n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= -12 && n <= 12))
+        fail('均衡器频段增益须为 -12 至 +12 的整数', 400);
+      playbackSettings = { ...playbackSettings, equalizer: [...p.gains] as [number, number, number] };
+      return playbackSettings;
+    }
+    if (command === 'library.getAudioInfo') {
+      const eq = playbackSettings.equalizer;
+      return {
+        sampleRate: player.opened ? 48000 : 0,
+        channels: player.opened ? 2 : 0,
+        outputDeviceId: playbackSettings.outputDevice,
+        outputDeviceName: playbackSettings.outputDevice ? '演示音频设备' : '系统默认',
+        exclusiveMode: playbackSettings.exclusiveMode,
+        replayGain: playbackSettings.replayGain,
+        equalizerActive: eq[0] !== 0 || eq[1] !== 0 || eq[2] !== 0,
+        equalizer: [...eq],
+        underruns: 0,
+      };
+    }
+    if (command === 'library.getSleepTimer') return sleepTimerView();
+    if (command === 'library.setSleepTimer') {
+      if (p.mode === 'off') sleepTimer = { mode: 'off', deadlineMs: 0, targetEpochMs: 0 };
+      else if (p.mode === 'end_of_track') sleepTimer = { mode: 'end_of_track', deadlineMs: 0, targetEpochMs: 0 };
+      else if (p.mode === 'minutes' && Number.isInteger(p.minutes) && p.minutes >= 1 && p.minutes <= 480) {
+        const ms = Number(p.minutes) * 60000;
+        const target = Date.now() + ms;
+        sleepTimer = { mode: 'minutes', deadlineMs: target, targetEpochMs: target };
+      } else fail('无效定时关闭参数', 400);
+      return sleepTimerView();
+    }
     if (command === 'library.setPlaybackSettings') {
       if (!['128','320','flac','best'].includes(p.defaultQuality as string) || (p.outputDevice !== '' && p.outputDevice !== 'demo-output')) fail('无效播放设置', 400);
       playbackSettings = { ...playbackSettings, defaultQuality: String(p.defaultQuality), outputDevice: String(p.outputDevice) };
@@ -207,7 +253,7 @@ export function createDemoTransport(): CefTransport {
       const rows = currentRows(); library.trackCount = rows.length;
       library.tracks = rows.slice((Math.max(1, p.page || 1) - 1) * 50, Math.max(1, p.page || 1) * 50);
       for (const list of [...library.playlists, ...library.localPlaylists!]) list.count = lists.get(list.id)?.length || 0;
-      return library;
+      return { ...library, queueVersion: queueVersionStr() };
     }
     if (command === 'library.discover') return {status:'completed', rows:p.kind === 'playlists'
       ? recommendationLists.filter(list => list.platform === p.platform) : recommendationSongs(p.platform)};
@@ -295,13 +341,26 @@ export function createDemoTransport(): CefTransport {
         }
         library.notice='已从歌单移除歌曲，磁盘文件未删除。';break;
       }
+      case 'library.queueMove': {
+        if (!Number.isInteger(p.fromIndex) || !Number.isInteger(p.toIndex) || typeof p.version !== 'string') fail('无效队列排序参数', 400);
+        if (p.version !== queueVersionStr()) fail('播放队列已更新，请重试', 409);
+        const rows = queue();
+        const from = Number(p.fromIndex), to = Number(p.toIndex);
+        if (from < 0 || from >= rows.length || to < 0 || to >= rows.length) fail('队列索引超出范围', 400);
+        if (from !== to) {
+          const [moved] = rows.splice(from, 1);
+          rows.splice(to, 0, moved);
+          queueRevision++;
+        }
+        return { id: String(++operationId), version: queueVersionStr(), currentIndex: rows.findIndex(row => row.id === player.trackId) };
+      }
       case 'library.queueNext': {
         const song = track(p.id); if (song.id === player.trackId) fail('歌曲正在播放');
         library.queue = queue().filter(row => row.id !== p.id);
-        queue().splice(queue().findIndex(row => row.id === player.trackId) + 1, 0, { ...song }); break;
+        queue().splice(queue().findIndex(row => row.id === player.trackId) + 1, 0, { ...song }); queueRevision++; break;
       }
-      case 'library.queueRemove': library.queue = queue().filter(row => row.id !== p.id); break;
-      case 'library.queueClear': library.queue = []; break;
+      case 'library.queueRemove': library.queue = queue().filter(row => row.id !== p.id); queueRevision++; break;
+      case 'library.queueClear': library.queue = []; queueRevision++; break;
       case 'library.recentRemove': library.recent=library.recent!.filter(row=>row.id!==p.id);break;
       case 'library.recentClear': library.recent=[];break;
       case 'library.skip': skip(p.delta); break;

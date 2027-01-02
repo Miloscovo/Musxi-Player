@@ -22,6 +22,8 @@ class FfmpegBackend final:public IAudioBackend {
     std::condition_variable wake_;
     bool exiting_=false;
     AudioState state_;
+    AudioOutputInfo outputInfo_;
+    EqualizerGains equalizer_{0,0,0};
     std::vector<AudioEvent> events_;
     std::wstring activePath_,inflightPath_,preferredDevice_,preparedPath_,inflightNextPath_;
     WasapiPlayer player_;
@@ -99,6 +101,15 @@ class FfmpegBackend final:public IAudioBackend {
                 state_.phase=request.path.empty()?"empty":failed?"failed":state_.pending?(request.seek!=seek?"seeking":"buffering"):
                     output.phase==OutputPhase::Playing?"playing":output.phase==OutputPhase::Ended?"ended":"paused";
                 state_.error=output.error;
+                if(request.path.empty()) {
+                    outputInfo_={};
+                } else {
+                    outputInfo_.sampleRate=output.format.sampleRate;
+                    outputInfo_.channels=output.format.channels;
+                    outputInfo_.outputDeviceId=output.outputDeviceId;
+                    outputInfo_.exclusive=request.exclusive;
+                    outputInfo_.underruns=output.underruns;
+                }
                 // Seek and device restarts reopen the decoder for the same adopted source.
                 // Only an explicit load/unload resets its identity.
                 if(crossed)state_.transitionToken=output.transitionToken;
@@ -167,6 +178,12 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);desired_.volume=value;changed();return {};
     }
     void setReplayGain(bool enabled) override {player_.setReplayGain(enabled);}
+    void setEqualizer(EqualizerGains gains) override {
+        for(auto& db:gains)db=std::clamp(db,-12,12);
+        {std::lock_guard<std::mutex> lock(mutex_);equalizer_=gains;}
+        player_.setEqualizer(gains);
+    }
+    AudioOutputInfo outputInfo() const override {std::lock_guard<std::mutex> lock(mutex_);return outputInfo_;}
     AudioResult unload() override {
         std::lock_guard<std::mutex> lock(mutex_);clearNext();desired_.path.clear();++desired_.source;++desired_.intent;desired_.seek=0;desired_.play=false;
         state_.transitionToken=0;

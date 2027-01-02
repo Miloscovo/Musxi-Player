@@ -26,6 +26,7 @@ import { useWallpaper } from './composables/useWallpaper';
 import { useWindow } from './composables/useWindow';
 import { AppShellProvider } from './contexts/AppShellContext';
 import { resolvePlaybackIdentity } from './native/adapter/identity';
+import { native } from './native/client';
 import { playerStore, usePlayerMeta } from './stores/playerStore';
 import { QUEUE_DRAWER_OVERLAY_BREAKPOINT } from './styles/breakpoints';
 import LibraryView, { type LibraryCommandRequest } from './views/LibraryView';
@@ -302,6 +303,10 @@ export default function App() {
       { id: 'cmd:next', group: '播放', title: '下一首', keywords: ['next', 'skip'], run: handleLyricsNext },
       { id: 'cmd:lyrics', group: '播放', title: lyricsOpen ? '收起沉浸歌词' : '展开沉浸歌词', keywords: ['lyrics', 'gc'], run: () => { void toggleLyrics(); } },
       { id: 'cmd:queue', group: '播放', title: drawerOpen ? '关闭播放列表' : '打开播放列表', keywords: ['queue', 'playlist'], run: handleToggleQueue },
+      { id: 'cmd:sleep-15', group: '定时关闭', title: '定时关闭 · 15 分钟', keywords: ['sleep', 'timer', '15'], run: () => { void native.library.setSleepTimer({ mode: 'minutes', minutes: 15 }).then(() => showActionNotice('已设置 15 分钟后暂停播放')); } },
+      { id: 'cmd:sleep-30', group: '定时关闭', title: '定时关闭 · 30 分钟', keywords: ['sleep', 'timer', '30'], run: () => { void native.library.setSleepTimer({ mode: 'minutes', minutes: 30 }).then(() => showActionNotice('已设置 30 分钟后暂停播放')); } },
+      { id: 'cmd:sleep-end', group: '定时关闭', title: '定时关闭 · 播完当前曲停止', keywords: ['sleep', 'timer', 'end'], run: () => { void native.library.setSleepTimer({ mode: 'end_of_track' }).then(() => showActionNotice('将在本曲播放结束后暂停')); } },
+      { id: 'cmd:sleep-off', group: '定时关闭', title: '取消定时关闭', keywords: ['sleep', 'cancel', 'off'], run: () => { void native.library.setSleepTimer({ mode: 'off' }).then(() => showActionNotice('已取消定时关闭')); } },
       { id: 'nav:discovery', group: '导航', title: '前往发现', keywords: ['discover', 'home'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'discovery-home' } }) },
       { id: 'nav:library-created', group: '导航', title: '前往音乐库 · 自建歌单', keywords: ['library', 'created'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'library-collections', section: 'created' } }) },
       { id: 'nav:library-saved', group: '导航', title: '前往音乐库 · 收藏歌单', keywords: ['library', 'saved'], run: () => sendLibraryCommand({ kind: 'route', route: { kind: 'library-collections', section: 'saved' } }) },
@@ -321,6 +326,13 @@ export default function App() {
       { id: 'ui:low-power-toggle', group: '外观', title: lowPowerMode ? '关闭低功耗模式' : '开启低功耗模式', keywords: ['low power', 'performance'], run: () => setLowPowerMode(!lowPowerMode) },
     ];
     if (library.state?.connected) {
+      items.push({
+        id: 'cmd:sync-library',
+        group: '播放',
+        title: '立即同步云端歌单',
+        keywords: ['sync', 'refresh', 'playlist'],
+        run: () => { void library.sync(); },
+      });
       items.push({
         id: 'pl:cloud-favorites',
         group: '歌单',

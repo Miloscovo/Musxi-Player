@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { useLibrary } from '../composables/useLibrary';
-import { isExternalMusicPlatform, musicPlatformName, platformNames, type BuiltinMusicPlatform } from '../native/library';
+import { native } from '../native/client';
+import { isExternalMusicPlatform, musicPlatformName, platformNames, type AudioInfo, type BuiltinMusicPlatform } from '../native/library';
 import { resolvePlaybackSourceSlot } from '../viewmodels/playbackSourceVm';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
@@ -20,19 +21,31 @@ function formatQualityLabel(id: string): string {
   return qualityLabels[id] ?? id;
 }
 
+function formatAudioProcessing(info: AudioInfo): string {
+  const parts: string[] = [];
+  if (info.replayGain) parts.push('响度均衡');
+  if (info.equalizerActive) parts.push('均衡器');
+  return parts.length ? parts.join(' · ') : '原声直通';
+}
+
 function SignalChainCard({
   originLabel,
   actualLabel,
   borrowedTooltip,
   qualityLabel,
   queuePosition,
+  audioInfo,
 }: {
   originLabel: string;
   actualLabel: string;
   borrowedTooltip?: string;
   qualityLabel: string;
   queuePosition?: string;
+  audioInfo?: AudioInfo | null;
 }) {
+  const formatText = audioInfo && audioInfo.sampleRate > 0
+    ? `${Number((audioInfo.sampleRate / 1000).toFixed(1))} kHz · ${audioInfo.channels}ch`
+    : '';
   return (
     <div className="playback-chain-card">
       <strong>播放链路</strong>
@@ -41,6 +54,10 @@ function SignalChainCard({
         <div><dt>实际音源</dt><dd>{actualLabel}</dd></div>
         {borrowedTooltip && <div><dt>换源说明</dt><dd>{borrowedTooltip}</dd></div>}
         <div><dt>当前音质</dt><dd>{qualityLabel}</dd></div>
+        {formatText && <div><dt>输出格式</dt><dd>{formatText}</dd></div>}
+        {audioInfo && <div><dt>输出模式</dt><dd>{audioInfo.exclusiveMode ? 'WASAPI 独占' : 'WASAPI 共享'}</dd></div>}
+        {audioInfo && <div><dt>音频处理</dt><dd>{formatAudioProcessing(audioInfo)}</dd></div>}
+        {audioInfo && <div><dt>输出设备</dt><dd>{audioInfo.outputDeviceName}</dd></div>}
         {queuePosition && <div><dt>队列位置</dt><dd>{queuePosition}</dd></div>}
       </dl>
     </div>
@@ -51,8 +68,19 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
   library: ReturnType<typeof useLibrary>; currentId: string; popoverSide?: 'top' | 'bottom'; queueOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [audioInfo, setAudioInfo] = useState<AudioInfo | null>(null);
   useEffect(() => setOpen(false), [currentId]);
   useEffect(() => { if (queueOpen) setOpen(false); }, [queueOpen]);
+  useEffect(() => {
+    if (!open || !currentId) return;
+    const controller = new AbortController();
+    void native.library.getAudioInfo(controller.signal).then(info => {
+      if (!controller.signal.aborted) setAudioInfo(info);
+    }).catch(() => {
+      if (!controller.signal.aborted) setAudioInfo(null);
+    });
+    return () => controller.abort();
+  }, [open, currentId]);
   if (!currentId) return null;
 
   const state = library.state;
@@ -96,6 +124,7 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
             borrowedTooltip={sourceSlot.borrowedTooltip}
             qualityLabel={activeQuality || '由扩展决定'}
             queuePosition={queuePosition}
+            audioInfo={audioInfo}
           />
         </PopoverContent>
       </Popover>
@@ -118,6 +147,7 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
             actualLabel="本地文件解码"
             qualityLabel="原始文件"
             queuePosition={queuePosition}
+            audioInfo={audioInfo}
           />
         </PopoverContent>
       </Popover>
@@ -146,6 +176,7 @@ export default function PlaybackPlatform({ library, currentId, popoverSide = 'to
           borrowedTooltip={sourceSlot.borrowedTooltip}
           qualityLabel={activeQuality || '默认音质'}
           queuePosition={queuePosition}
+          audioInfo={audioInfo}
         />
         <div className="playback-chain-divider" aria-hidden="true" />
         <div className="playback-chain-section-label">切换音源</div>

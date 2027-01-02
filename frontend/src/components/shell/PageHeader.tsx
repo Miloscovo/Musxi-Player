@@ -15,6 +15,9 @@ export interface PageHeaderProps {
   onRescanLocal: () => void;
   rescanLocalDisabled: boolean;
   rescanningLabel: string;
+  onSyncLibrary?: () => void;
+  syncLibraryVisible?: boolean;
+  syncLibraryDisabled?: boolean;
   extensionHeaderActionsRef?: (node: HTMLDivElement | null) => void;
   searchValue: string;
   onSearchChange: (value: string) => void;
@@ -37,6 +40,9 @@ export default function PageHeader({
   onRescanLocal,
   rescanLocalDisabled,
   rescanningLabel,
+  onSyncLibrary,
+  syncLibraryVisible = false,
+  syncLibraryDisabled = false,
   extensionHeaderActionsRef,
   searchValue,
   onSearchChange,
@@ -117,6 +123,17 @@ export default function PageHeader({
         ref={spec.attachExtensionActionsRef ? extensionHeaderActionsRef : undefined}
       >
         {spec.showPageToolbar && <PageToolbar />}
+        {spec.showSyncLibrary && syncLibraryVisible && onSyncLibrary && (
+          <Button
+            variant="unstyled"
+            className="playlist-play-button"
+            disabled={syncLibraryDisabled}
+            aria-label="同步歌单"
+            onClick={onSyncLibrary}
+          >
+            {syncLibraryDisabled ? '同步中…' : '同步歌单'}
+          </Button>
+        )}
         {spec.showClearRecent && (
           <Button
             variant="unstyled"

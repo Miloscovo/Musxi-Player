@@ -9,6 +9,7 @@ import { Button } from '../ui/button';
 import { MarqueeText } from '../ui/marquee-text';
 import PlayerSeekBar from './PlayerSeekBar';
 import PlayerVolumeControl from './PlayerVolumeControl';
+import SleepTimerButton from './SleepTimerButton';
 import type { PlayerLayout } from '../../composables/playerLayout';
 import type { MessageAction } from '../MessageAlerts';
 import { playerStore, type PlayerMetaSnapshot } from '../../stores/playerStore';
@@ -112,7 +113,7 @@ export default function PlayerDock({
 
           <PlayerControl variant="unstyled" aria-label="下一首" onClick={() => library.skip(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5v13" /><path d="M5.5 5.5v13L16 12z" /></svg></PlayerControl>
         </PlayerActions>}
-        <div className="player-side">{desktop.state.enabled && <PlayerControl variant="unstyled" className="desktop-lyrics-toggle" aria-label="歌词悬浮组件"
+        <div className="player-side"><SleepTimerButton popoverSide={popoverSide} onNotice={onNotice} />{desktop.state.enabled && <PlayerControl variant="unstyled" className="desktop-lyrics-toggle" aria-label="歌词悬浮组件"
           aria-pressed={desktop.state.visible} title={desktop.state.visible ? '关闭歌词悬浮组件' : '打开歌词悬浮组件'} onClick={() => void desktop.setVisible(!desktop.state.visible)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="4.5" width="18.4" height="15" rx="4" /><text x="12" y="16.1" textAnchor="middle">词</text></svg>
         </PlayerControl>}<PlayerVolumeControl onMute={onMute} />

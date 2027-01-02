@@ -1738,3 +1738,22 @@ main.app-shell.has-ambient-aurora .playlist-hero::before { display:none }
 :root:is([data-theme=dark],[data-theme=glass]) :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.extensions-header) [data-variant=secondary]:not(:hover) { background:rgba(255,255,255,.09); color:var(--ink); box-shadow:inset 0 0 0 1px rgba(255,255,255,.09) }
 :root:is([data-theme=dark],[data-theme=glass]) :is(.settings-card,.wallpaper-extension-card,.local-extension-card,.extensions-header) [data-variant=secondary]:enabled:hover { background:rgba(255,255,255,.15); color:#fff }
 :root[data-keyboard-navigation=false] :focus-visible { outline:none; box-shadow:none }
+
+/* Stage 3: 3-band EQ, sleep timer popover/badge & queue drag-reorder indicator. */
+.eq-presets { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.eq-sliders { display:flex; flex-direction:column; gap:12px }
+.eq-band-row { display:grid; grid-template-columns:96px minmax(0,1fr) 54px; align-items:center; gap:12px; font-size:13px }
+.eq-band-row label { color:var(--ink); font-weight:500 }
+.eq-band-freq { color:var(--muted); font-size:11.5px; font-weight:400; margin-left:4px }
+.eq-band-row input[type=range] { width:100%; accent-color:var(--accent-fill); cursor:pointer }
+.eq-band-value { text-align:right; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.sleep-timer-toggle { position:relative }
+.sleep-timer-toggle[aria-pressed="true"] { color:var(--accent) }
+.sleep-timer-badge { position:absolute; right:2px; bottom:2px; min-width:14px; padding:0 3px; border-radius:999px; background:var(--accent-fill); color:var(--tw-primary-contrast,#fff); font-size:9px; font-weight:700; line-height:14px; pointer-events:none }
+.sleep-timer-popover { min-width:168px }
+.sleep-timer-header { padding:4px 8px 6px; font-size:11px; font-weight:600; color:var(--muted); letter-spacing:.02em }
+.sleep-timer-option { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100% }
+.queue-row[draggable="true"] { cursor:grab }
+.queue-row.dragging { opacity:.48; cursor:grabbing }
+.queue-row[data-drop-position="before"] { box-shadow:inset 0 2px 0 var(--accent-fill) }
+.queue-row[data-drop-position="after"] { box-shadow:inset 0 -2px 0 var(--accent-fill) }

@@ -137,6 +137,28 @@ struct PlatformRollback {
 };
 PlatformRollback platformRollback;
 std::string playbackOrder="sequential";
+enum class SleepTimerMode { Off, Countdown, EndOfTrack };
+SleepTimerMode sleepTimerMode=SleepTimerMode::Off;
+ULONGLONG sleepTimerDeadlineMs=0;
+std::int64_t sleepTimerTargetEpochMs=0;
+std::string sleepTimerTrackId;
+void clearSleepTimer() {
+    sleepTimerMode=SleepTimerMode::Off;
+    sleepTimerDeadlineMs=0;
+    sleepTimerTargetEpochMs=0;
+    sleepTimerTrackId.clear();
+}
+Json sleepTimerSnapshot() {
+    if(sleepTimerMode==SleepTimerMode::Countdown) {
+        const auto now=GetTickCount64();
+        const auto remaining=sleepTimerDeadlineMs>now?sleepTimerDeadlineMs-now:0;
+        return {{"mode","minutes"},{"remainingMs",remaining},{"targetEpochMs",sleepTimerTargetEpochMs}};
+    }
+    if(sleepTimerMode==SleepTimerMode::EndOfTrack) {
+        return {{"mode","end_of_track"},{"remainingMs",0},{"targetEpochMs",0}};
+    }
+    return {{"mode","off"},{"remainingMs",0},{"targetEpochMs",0}};
+}
 Json currentPlaybackTrack=nullptr;
 std::wstring retainedPlaybackCache;
 ULONGLONG playbackSaveAt=0;
@@ -252,6 +274,7 @@ std::unique_ptr<musxi::IAudioBackend>& audioBackendStorage() {
         backend=musxi::makeFfmpegAudioBackend();
         backend->setOutputDevicePreference(cloud::toWide(preferredOutputDevice));
         backend->setReplayGain(playbackReplayGain);
+        backend->setEqualizer(playbackEqualizer);
         backend->setExclusiveMode(playbackExclusive);
     }
     return backend;
@@ -628,6 +651,15 @@ void advancePlayback() {
 }
 void pollAudio() {
     audioBackend().poll();syncAudioView();
+    if(sleepTimerMode==SleepTimerMode::Countdown && GetTickCount64()>=sleepTimerDeadlineMs) {
+        clearSleepTimer();
+        if(opened) {
+            libraryPlayPaused=true;
+            audioBackend().pause();
+            syncAudioView();
+        }
+        notice(L"定时关闭时间已到，已暂停播放");
+    }
     gaplessTick();
     collectAudioCaches();
     const auto audio=audioBackend().snapshot();
@@ -667,6 +699,14 @@ void pollAudio() {
         if(event.kind==musxi::AudioEventKind::Ended) {
             if(eventAudio.phase!="ended" || !libraryNextPlay.is_null() || (cloudAudioInFlight() && !libraryQualityChange))continue;
             if(libraryPlayPaused)continue;
+            if(sleepTimerMode==SleepTimerMode::EndOfTrack) {
+                clearSleepTimer();
+                libraryPlayPaused=true;
+                audioBackend().pause();
+                syncAudioView();
+                notice(L"本曲播放结束，已暂停播放");
+                continue;
+            }
             if(!cloudQueue.empty() && cloudBusy())
                 deferredAdvance=DeferredAdvance{cloudGeneration,eventAudio.generation,eventAudio.transitionToken};
             else advancePlayback();

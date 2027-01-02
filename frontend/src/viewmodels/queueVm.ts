@@ -79,6 +79,7 @@ export interface QueueVm {
   readonly currentId: string;
   readonly selectionKey: string;
   readonly canClear: boolean;
+  readonly canReorder: boolean;
   readonly pending: boolean;
   isCurrentRow(track: Track, globalIndex: number): boolean;
   canPlayRow(track: Track): boolean;
@@ -87,6 +88,7 @@ export interface QueueVm {
   retryLoad(): void;
   playTrack(trackId: string): Promise<void>;
   removeTrack(trackId: string): Promise<void>;
+  moveTrack(fromIndex: number, toIndex: number): Promise<void>;
   clearQueue(): Promise<void>;
 }
 
@@ -177,6 +179,17 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     await library.queueClear();
   }, [library]);
 
+  const queueVersion = library.state?.queueSnapshot?.version ?? library.state?.queueVersion ?? '';
+  const canReorder = count > 1 && !!queueVersion && !library.pending;
+
+  const moveTrack = useCallback(
+    async (fromIndex: number, toIndex: number) => {
+      if (!queueVersion || fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= count || toIndex >= count) return;
+      await library.queueMove(fromIndex, toIndex, queueVersion);
+    },
+    [library, queueVersion, count],
+  );
+
   const awaitingPagedTracks = !!snapshot && count > 0 && !tracks;
 
   return {
@@ -196,6 +209,7 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     currentId,
     selectionKey,
     canClear: count > 0 && !library.pending,
+    canReorder,
     pending: library.pending,
     isCurrentRow,
     canPlayRow,
@@ -204,6 +218,7 @@ export function useQueueVm({ library, open }: QueueVmOptions): QueueVm {
     retryLoad,
     playTrack,
     removeTrack,
+    moveTrack,
     clearQueue,
   };
 }

@@ -705,6 +705,7 @@ async function verifyLibraryFixtures(library: LibraryState) {
     setPlatform: async (id,platform) => { actions.push(`platform:${id}:${platform}`); },
     queueNext: async (source, id) => { actions.push(`next:${source}:${id}`); },
     queueRemove: async id => { actions.push(`remove:${id}`); },
+    queueMove: async (fromIndex, toIndex) => { actions.push(`move:${fromIndex}:${toIndex}`); },
     queueClear: async () => { actions.push('clearQueue'); },
     recentRemove: async id=>{actions.push(`recentRemove:${id}`);},
     recentClear: async ()=>{actions.push('recentClear');},

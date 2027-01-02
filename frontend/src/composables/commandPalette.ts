@@ -1,4 +1,4 @@
-export type CommandGroup = '播放' | '导航' | '歌单' | '外观' | '搜索';
+export type CommandGroup = '播放' | '定时关闭' | '导航' | '歌单' | '外观' | '搜索';
 
 export interface CommandItem {
   readonly id: string;

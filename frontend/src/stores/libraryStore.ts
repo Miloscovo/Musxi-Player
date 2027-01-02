@@ -43,6 +43,7 @@ export type LibraryTransport = Pick<
   | 'setPlatform'
   | 'queueNext'
   | 'queueRemove'
+  | 'queueMove'
   | 'queueClear'
   | 'recentRemove'
   | 'recentClear'
@@ -91,6 +92,7 @@ export interface LibraryStore {
   setPlatform(id: string, platform: MusicPlatform): Promise<void>;
   queueNext(source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string): Promise<void>;
   queueRemove(id: string): Promise<void>;
+  queueMove(fromIndex: number, toIndex: number, version: string): Promise<void>;
   queueClear(): Promise<void>;
   recentRemove(id: string): Promise<void>;
   recentClear(): Promise<void>;
@@ -529,6 +531,8 @@ export function createLibraryStore(
     queueNext: (source: 'search' | 'library' | 'local' | 'recent' | 'discovery', id: string) =>
       run('queue', signal => transport.queueNext(source, id, signal)),
     queueRemove: (id: string) => run('queue', signal => transport.queueRemove(id, signal)),
+    queueMove: (fromIndex: number, toIndex: number, version: string) =>
+      run('queue', signal => transport.queueMove(fromIndex, toIndex, version, signal)),
     queueClear: () => run('queue', signal => transport.queueClear(signal)),
     recentRemove: (id: string) => run('queue', signal => transport.recentRemove(id, signal)),
     recentClear: () => run('queue', signal => transport.recentClear(signal)),

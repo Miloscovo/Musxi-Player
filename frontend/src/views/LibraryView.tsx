@@ -689,6 +689,9 @@ export default function LibraryView(props: {
               onRescanLocal={handleRescanLocal}
               rescanLocalDisabled={busy || waitingForPlaylist || playlistOpenRejected}
               rescanningLabel={rescanning && busy ? '扫描中…' : '重新扫描'}
+              onSyncLibrary={() => void lib.sync()}
+              syncLibraryVisible={!!state?.connected}
+              syncLibraryDisabled={busy || !!state?.playlistsRefreshing}
               extensionHeaderActionsRef={setExtensionHeaderActions}
               searchValue={searchValue}
               onSearchChange={value => {

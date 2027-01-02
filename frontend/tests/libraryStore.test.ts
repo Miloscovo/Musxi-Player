@@ -143,6 +143,7 @@ function createMockTransport(initial: LibraryState = makeState()) {
     setQuality: ok,
     setPlatform: ok,
     queueNext: ok,
+    queueMove: async (_from, _to, version) => ({ id: 'op-1', version, currentIndex: 0 }),
     async queueRemove(id, signal) {
       if (nextQueueRemove) {
         const handler = nextQueueRemove;

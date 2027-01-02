@@ -33,6 +33,8 @@ export default function QueueListContent({
 }: QueueListContentProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [visibleCovers, setVisibleCovers] = useState<ReadonlySet<string>>(() => new Set());
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ index: number; position: 'before' | 'after' } | null>(null);
   const isPlaying = usePlayerMeta(meta => !!meta.state?.playing);
   const queue = useQueueVm({ library, open });
   const {
@@ -48,6 +50,7 @@ export default function QueueListContent({
     loadFailed,
     loading,
     canClear,
+    canReorder,
     pending,
     currentId,
     isCurrentRow,
@@ -57,6 +60,7 @@ export default function QueueListContent({
     retryLoad,
     playTrack,
     removeTrack,
+    moveTrack,
     clearQueue,
   } = queue;
   const locatePendingRef = useRef(false);
@@ -184,10 +188,52 @@ export default function QueueListContent({
             <li
               key={rowKey}
               ref={current ? currentRow : undefined}
-              className={`queue-row${current ? ' current' : ''}`}
+              className={`queue-row${current ? ' current' : ''}${dragIndex === globalIndex ? ' dragging' : ''}`}
+              draggable={canReorder}
+              data-drop-position={dropTarget?.index === globalIndex ? dropTarget.position : undefined}
               data-queue-entry-id={sourceSlot.entryId}
               data-borrowed-source={sourceSlot.isBorrowed ? 'true' : undefined}
               data-unavailable={cannotPlay ? 'true' : undefined}
+              onDragStart={event => {
+                if (!canReorder) return;
+                setDragIndex(globalIndex);
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', String(globalIndex));
+              }}
+              onDragOver={event => {
+                if (!canReorder || dragIndex === null || dragIndex === globalIndex) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                setDropTarget(prev => (prev?.index === globalIndex && prev.position === position ? prev : { index: globalIndex, position }));
+              }}
+              onDrop={event => {
+                if (!canReorder || dragIndex === null) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                const rawTarget = position === 'after' ? globalIndex + 1 : globalIndex;
+                const toIndex = dragIndex < rawTarget ? rawTarget - 1 : rawTarget;
+                const fromIndex = dragIndex;
+                setDragIndex(null);
+                setDropTarget(null);
+                if (fromIndex !== toIndex) void moveTrack(fromIndex, toIndex);
+              }}
+              onDragEnd={() => {
+                setDragIndex(null);
+                setDropTarget(null);
+              }}
+              onKeyDown={event => {
+                if (!canReorder || !event.altKey) return;
+                if (event.key === 'ArrowUp' && globalIndex > 0) {
+                  event.preventDefault();
+                  void moveTrack(globalIndex, globalIndex - 1);
+                } else if (event.key === 'ArrowDown' && globalIndex < count - 1) {
+                  event.preventDefault();
+                  void moveTrack(globalIndex, globalIndex + 1);
+                }
+              }}
             >
               <span className="queue-song-cover" data-queue-cover-key={rowKey}>
                 {coverVisible ? (
