@@ -563,6 +563,7 @@ void ready(void* window) {
             IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED)));
         SetWindowPos(testWindow,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
         info.SetAsWindowless(testWindow);
+        if(acceleratedPaint)info.shared_texture_enabled=true;
     } else info.SetAsPopup(nullptr,"Musxi Player - CEF Preview");
     info.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
     if(preview)info.bounds=CefRect(160,120,960,680);
@@ -661,6 +662,9 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     partialPaint=!preview && !updateFixture && !command->HasSwitch("cef-full-paint");
     verifyPaint=smoke && testApp && command->HasSwitch("cef-verify-paint");
     if(verifyPaint && !partialPaint)return 2;
+    acceleratedPaint=!preview && !command->HasSwitch("cef-software-paint") &&
+        !command->HasSwitch("cef-full-paint") && !verifyPaint && !paintMetrics &&
+        CompositionSurface::supportsHardwareSharedTexture();
     if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
@@ -997,6 +1001,40 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
     }
     surface.clear();
     if(!popup && surface.paint(testWindow,false,pixels,width,height))return;
+    renderFailed=true;
+    if(smoke)createFailed=true;
+    PostMessageW(testWindow,RecoveryFailed,0,0);
+}
+void presentBrowserAccelerated(bool popup,void* sharedHandle,const std::vector<CefRect>& dirty) {
+    if(!testWindow || renderFailed || !sharedHandle)return;
+    RECT bounds{};
+    bool hasDirty=false;
+    for(const auto& r:dirty) {
+        if(r.x<0 || r.y<0 || r.width<=0 || r.height<=0) {hasDirty=false;bounds={};break;}
+        const RECT rect{r.x,r.y,r.x+r.width,r.y+r.height};
+        if(!hasDirty){bounds=rect;hasDirty=true;}else UnionRect(&bounds,&bounds,&rect);
+    }
+    const bool retainGpu=smoke || compactTransitionRunning || GetPropW(testWindow,ResizeViewProperty)!=nullptr;
+    int width=0,height=0;
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),hasDirty?&bounds:nullptr,retainGpu,&width,&height)) {
+        if(!popup && width>0 && height>0) {
+            if(compactTransitionRunning) {
+                const int dpi=GetDpiForWindow(testWindow);
+                if(std::abs(width-MulDiv(resizeView.right,dpi,96))<=2 && std::abs(height-MulDiv(resizeView.bottom,dpi,96))<=2) {
+                    if(compactTransitionWaiting){compactTransitionWaiting=false;compactTransitionStart=GetTickCount64();}
+                }
+            }
+            RECT client{};GetClientRect(testWindow,&client);
+            if(!compactTransitionRunning && std::abs(client.right-width)<=1 && std::abs(client.bottom-height)<=1) {
+                KillTimer(testWindow,102);surface.setBottomAligned(false);
+            }
+        }
+        return;
+    }
+    surface.clear();
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height))return;
+    std::fputs("Accelerated OSR paint failed; triggering recovery\n",stderr);
+    OutputDebugStringA("Musxi: accelerated OSR paint failed\n");
     renderFailed=true;
     if(smoke)createFailed=true;
     PostMessageW(testWindow,RecoveryFailed,0,0);

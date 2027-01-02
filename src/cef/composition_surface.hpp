@@ -2,6 +2,8 @@
 #include <windows.h>
 #include "overlay_pixels.hpp"
 #include <d3d11.h>
+#include <d3d11_1.h>
+#include <dxgi1_2.h>
 #include <dcomp.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -35,11 +37,63 @@ class CompositionSurface {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
 public:
     bool regionFailed() const {return regionFailed_;}
+    bool acceleratedActive() const {return acceleratedActive_;}
+    static bool supportsHardwareSharedTexture() {
+        Ptr<ID3D11Device> dev;Ptr<ID3D11DeviceContext> ctx;Ptr<ID3D11Device1> dev1;
+        if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx)))return false;
+        return SUCCEEDED(dev.As(&dev1));
+    }
     void invalidateRegion() {regionReady_=false;}
     void setResizing(bool resizing) {if(resizing_!=resizing)invalidateRegion();resizing_=resizing;}
     void setBottomAligned(bool aligned) {if(bottomAligned_!=aligned)invalidateRegion();bottomAligned_=aligned;}
+    bool readbackGpuFrame() {
+        if(!gpuFrame_ || !device_ || !context_ || gpuFrameWidth_<=0 || gpuFrameHeight_<=0)return false;
+        const int w=gpuFrameWidth_,h=gpuFrameHeight_;
+        if(!gpuStaging_ || gpuStagingWidth_!=w || gpuStagingHeight_!=h) {
+            gpuStaging_.Reset();
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width=static_cast<UINT>(w);desc.Height=static_cast<UINT>(h);
+            desc.MipLevels=1;desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            if(FAILED(device_->CreateTexture2D(&desc,nullptr,&gpuStaging_)))return false;
+            gpuStagingWidth_=w;gpuStagingHeight_=h;
+        }
+        context_->CopyResource(gpuStaging_.Get(),gpuFrame_.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if(FAILED(context_->Map(gpuStaging_.Get(),0,D3D11_MAP_READ,0,&mapped)))return false;
+        const auto rowBytes=static_cast<std::size_t>(w)*4;
+        view_.resize(rowBytes*static_cast<std::size_t>(h));
+        for(int y=0;y<h;++y) {
+            std::memcpy(view_.data()+rowBytes*static_cast<std::size_t>(y),
+                static_cast<const std::uint8_t*>(mapped.pData)+static_cast<std::size_t>(mapped.RowPitch)*static_cast<std::size_t>(y),
+                rowBytes);
+        }
+        context_->Unmap(gpuStaging_.Get(),0);
+        return true;
+    }
     int alphaAt(int x,int y) const {
         y+=viewOffsetY_;
+        if(acceleratedActive_) {
+            if(!combined_.empty() && x>=0 && y>=0 && x<surfaceWidth_ && y<surfaceHeight_) {
+                return combined_[(static_cast<size_t>(y)*surfaceWidth_+x)*4+3];
+            }
+            if(!gpuFrame_ || !device_ || !context_ || x<0 || y<0 || x>=gpuFrameWidth_ || y>=gpuFrameHeight_)return -1;
+            if(!readbackPixel_) {
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width=1;desc.Height=1;desc.MipLevels=1;desc.ArraySize=1;
+                desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
+                desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+                if(FAILED(device_->CreateTexture2D(&desc,nullptr,&readbackPixel_)))return -1;
+            }
+            const D3D11_BOX box{static_cast<UINT>(x),static_cast<UINT>(y),0,static_cast<UINT>(x+1),static_cast<UINT>(y+1),1};
+            context_->CopySubresourceRegion(readbackPixel_.Get(),0,0,0,0,gpuFrame_.Get(),0,&box);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(FAILED(context_->Map(readbackPixel_.Get(),0,D3D11_MAP_READ,0,&mapped)))return -1;
+            const int alpha=static_cast<const std::uint8_t*>(mapped.pData)[3];
+            context_->Unmap(readbackPixel_.Get(),0);
+            return alpha;
+        }
         if((surfaceWidth_!=width_ || surfaceHeight_!=height_) && !combined_.empty()) {
             if(x<0 || y<0 || x>=surfaceWidth_ || y>=surfaceHeight_)return -1;
             return combined_[(static_cast<size_t>(y)*surfaceWidth_+x)*4+3];
@@ -65,13 +119,133 @@ public:
     }
     void clear() {
         invalidateRegion();
+        if(popupVisual_){popupVisual_->SetContent(nullptr);}
+        if(visual_){visual_->RemoveAllVisuals();visual_->SetContent(nullptr);}
         if(target_)target_->SetRoot(nullptr);
         if(composition_)composition_->Commit();
-        bitmap_.Reset();visual_.Reset();target_.Reset();composition_.Reset();context_.Reset();device_.Reset();
+        popupBitmap_.Reset();popupVisual_.Reset();popupSurfaceWidth_=popupSurfaceHeight_=0;
+        gpuStaging_.Reset();gpuStagingWidth_=gpuStagingHeight_=0;
+        readbackPixel_.Reset();gpuFrame_.Reset();gpuFrameWidth_=gpuFrameHeight_=0;
+        bitmap_.Reset();visual_.Reset();target_.Reset();composition_.Reset();
+        device1_.Reset();context_.Reset();device_.Reset();
+        hardwareDevice_=false;acceleratedActive_=false;
         view_.clear();popup_.clear();combined_.clear();width_=height_=surfaceWidth_=surfaceHeight_=0;
         bottomAligned_=false;viewOffsetY_=0;contentDirty_=true;
     }
-    void popup(bool visible,RECT rect) {invalidateRegion();popupVisible_=visible;popupRect_=rect;if(!visible)popup_.clear();contentDirty_=true;}
+    void popup(bool visible,RECT rect) {
+        invalidateRegion();popupVisible_=visible;popupRect_=rect;
+        if(!visible) {
+            popup_.clear();
+            if(popupVisual_)popupVisual_->SetContent(nullptr);
+            popupBitmap_.Reset();popupSurfaceWidth_=popupSurfaceHeight_=0;
+        }
+        contentDirty_=true;
+    }
+    bool paintAccelerated(HWND window,bool popup,HANDLE sharedHandle,const RECT* dirty=nullptr,bool retainGpuCopy=false,int* outWidth=nullptr,int* outHeight=nullptr) {
+        if(!sharedHandle)return false;
+        if(IsIconic(window))return true;
+        if(!composition_ && !initialize(window))return false;
+        if(!hardwareDevice_ || !device1_)return false;
+        Ptr<ID3D11Texture2D> src;
+        HRESULT hr=device1_->OpenSharedResource1(sharedHandle,IID_PPV_ARGS(&src));
+        if(FAILED(hr))hr=device_->OpenSharedResource(sharedHandle,IID_PPV_ARGS(&src));
+        if(FAILED(hr) || !src)return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        src->GetDesc(&desc);
+        const int width=static_cast<int>(desc.Width),height=static_cast<int>(desc.Height);
+        if(width<=0 || height<=0 || width>16384 || height>16384)return false;
+        if(outWidth)*outWidth=width;
+        if(outHeight)*outHeight=height;
+        if(popup) {
+            if(!popupVisible_)return true;
+            if(!popupVisual_)return false;
+            if(width!=popupSurfaceWidth_ || height!=popupSurfaceHeight_)popupBitmap_.Reset();
+            if(!popupBitmap_) {
+                if(FAILED(composition_->CreateSurface(width,height,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&popupBitmap_)) ||
+                   FAILED(popupVisual_->SetContent(popupBitmap_.Get())))return false;
+                popupSurfaceWidth_=width;popupSurfaceHeight_=height;
+            }
+            if(FAILED(popupVisual_->SetOffsetX(static_cast<float>(popupRect_.left))) ||
+               FAILED(popupVisual_->SetOffsetY(static_cast<float>(popupRect_.top))))return false;
+            Ptr<IDXGISurface> drawing;POINT offset{};
+            if(FAILED(popupBitmap_->BeginDraw(nullptr,IID_PPV_ARGS(&drawing),&offset)))return false;
+            Ptr<ID3D11Texture2D> dst;
+            const auto asResult=drawing.As(&dst);
+            if(SUCCEEDED(asResult)) {
+                const D3D11_BOX box{0,0,0,static_cast<UINT>(width),static_cast<UINT>(height),1};
+                context_->CopySubresourceRegion(dst.Get(),0,static_cast<UINT>(offset.x),static_cast<UINT>(offset.y),0,src.Get(),0,&box);
+                // CEF reuses the shared texture immediately after OnAcceleratedPaint returns (no keyed mutex).
+                context_->Flush();
+            }
+            const auto ended=popupBitmap_->EndDraw();
+            if(FAILED(asResult) || FAILED(ended) || FAILED(device_->GetDeviceRemovedReason()))return false;
+            return SUCCEEDED(composition_->Commit());
+        }
+        RECT rect{};GetClientRect(window,&rect);
+        const int slack=MulDiv(2,GetDpiForWindow(window),96);
+        if(!resizing_ && (std::abs(rect.right-width)>slack || std::abs(rect.bottom-height)>slack))return true;
+        const int canvasWidth=bottomAligned_?width:std::max(1L,rect.right);
+        const int canvasHeight=bottomAligned_?height:std::max(1L,rect.bottom);
+        viewOffsetY_=bottomAligned_?std::max(0L,height-rect.bottom):0;
+        if(FAILED(visual_->SetOffsetY(static_cast<float>(-viewOffsetY_))))return false;
+        if(canvasWidth!=surfaceWidth_ || canvasHeight!=surfaceHeight_) {bitmap_.Reset();invalidateRegion();}
+        if(!bitmap_) {
+            if(FAILED(composition_->CreateSurface(canvasWidth,canvasHeight,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&bitmap_)) ||
+               FAILED(visual_->SetContent(bitmap_.Get())))return false;
+            surfaceWidth_=canvasWidth;surfaceHeight_=canvasHeight;
+        }
+        if(retainGpuCopy || resizing_ || bottomAligned_ || (canvasWidth!=width || canvasHeight!=height)) {
+            if(!gpuFrame_ || gpuFrameWidth_!=width || gpuFrameHeight_!=height) {
+                gpuFrame_.Reset();
+                D3D11_TEXTURE2D_DESC copyDesc{};
+                copyDesc.Width=static_cast<UINT>(width);copyDesc.Height=static_cast<UINT>(height);
+                copyDesc.MipLevels=1;copyDesc.ArraySize=1;copyDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+                copyDesc.SampleDesc.Count=1;copyDesc.Usage=D3D11_USAGE_DEFAULT;
+                if(FAILED(device_->CreateTexture2D(&copyDesc,nullptr,&gpuFrame_)))return false;
+                gpuFrameWidth_=width;gpuFrameHeight_=height;
+            }
+            context_->CopyResource(gpuFrame_.Get(),src.Get());
+        }
+        const bool padded=canvasWidth!=width || canvasHeight!=height;
+        const bool useDirty=!padded && dirty && regionReady_ && !resizing_ && !bottomAligned_ &&
+            dirty->left>=0 && dirty->top>=0 && dirty->right<=width && dirty->bottom<=height &&
+            !IsRectEmpty(dirty) && !(dirty->left==0 && dirty->top==0 && dirty->right==width && dirty->bottom==height);
+        const RECT area=useDirty?*dirty:RECT{0,0,canvasWidth,canvasHeight};
+        Ptr<IDXGISurface> drawing;POINT offset{};
+        if(FAILED(bitmap_->BeginDraw(useDirty?dirty:nullptr,IID_PPV_ARGS(&drawing),&offset)))return false;
+        Ptr<ID3D11Texture2D> dst;
+        const auto asResult=drawing.As(&dst);
+        if(SUCCEEDED(asResult)) {
+            if(padded && readbackGpuFrame()) {
+                combined_.resize(static_cast<size_t>(canvasWidth)*canvasHeight*4);
+                copyResizingWindowPixels(combined_.data(),canvasWidth,canvasHeight,view_.data(),width,height,
+                    MulDiv(20,GetDpiForWindow(window),96),MulDiv(16,GetDpiForWindow(window),96));
+                uploadCompositionPixels(context_.Get(),dst.Get(),combined_.data(),canvasWidth,{0,0,canvasWidth,canvasHeight},offset);
+            } else {
+                combined_.clear();
+                const int copyW=std::min<int>(area.right-area.left,width-area.left);
+                const int copyH=std::min<int>(area.bottom-area.top,height-area.top);
+                if(copyW>0 && copyH>0) {
+                    const D3D11_BOX box{static_cast<UINT>(area.left),static_cast<UINT>(area.top),0,
+                        static_cast<UINT>(area.left+copyW),static_cast<UINT>(area.top+copyH),1};
+                    context_->CopySubresourceRegion(dst.Get(),0,static_cast<UINT>(offset.x),static_cast<UINT>(offset.y),0,src.Get(),0,&box);
+                }
+            }
+            // Flush before EndDraw and before releasing src back to CEF's shared-texture pool.
+            context_->Flush();
+        }
+        const auto ended=bitmap_->EndDraw();
+        if(FAILED(asResult) || FAILED(ended) || FAILED(device_->GetDeviceRemovedReason()))return false;
+        if(FAILED(composition_->Commit()))return false;
+        width_=width;height_=height;acceleratedActive_=true;
+        if(!resizing_ && !bottomAligned_ && !padded) {
+            combined_.clear();
+            gpuStaging_.Reset();gpuStagingWidth_=gpuStagingHeight_=0;
+        }
+        regionReady_=!resizing_ && !bottomAligned_ && !padded;
+        contentDirty_=false;
+        return true;
+    }
     bool paint(HWND window,bool popup,const void* pixels,int width,int height,PaintSample* sample=nullptr,const RECT* dirty=nullptr) {
         const bool ready=regionReady_;
         invalidateRegion();
@@ -121,6 +295,49 @@ public:
     }
     bool present(HWND window) {
         invalidateRegion();
+        if(acceleratedActive_) {
+            if(IsIconic(window))return true;
+            if(!composition_)return false;
+            RECT rect{};GetClientRect(window,&rect);
+            const int canvasWidth=bottomAligned_?width_:std::max(1L,rect.right);
+            const int canvasHeight=bottomAligned_?height_:std::max(1L,rect.bottom);
+            viewOffsetY_=bottomAligned_?std::max(0L,height_-rect.bottom):0;
+            if(FAILED(visual_->SetOffsetY(static_cast<float>(-viewOffsetY_))))return false;
+            if(bottomAligned_ && !contentDirty_ && bitmap_)return SUCCEEDED(composition_->Commit());
+            if(gpuFrame_ && (contentDirty_ || canvasWidth!=surfaceWidth_ || canvasHeight!=surfaceHeight_ || !bitmap_)) {
+                if(canvasWidth!=surfaceWidth_ || canvasHeight!=surfaceHeight_)bitmap_.Reset();
+                if(!bitmap_) {
+                    if(FAILED(composition_->CreateSurface(canvasWidth,canvasHeight,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&bitmap_)) ||
+                       FAILED(visual_->SetContent(bitmap_.Get())))return false;
+                    surfaceWidth_=canvasWidth;surfaceHeight_=canvasHeight;
+                }
+                const bool padded=canvasWidth!=gpuFrameWidth_ || canvasHeight!=gpuFrameHeight_;
+                Ptr<IDXGISurface> drawing;POINT offset{};
+                if(FAILED(bitmap_->BeginDraw(nullptr,IID_PPV_ARGS(&drawing),&offset)))return false;
+                Ptr<ID3D11Texture2D> dst;
+                const auto asResult=drawing.As(&dst);
+                if(SUCCEEDED(asResult)) {
+                    if(padded && readbackGpuFrame()) {
+                        combined_.resize(static_cast<size_t>(canvasWidth)*canvasHeight*4);
+                        copyResizingWindowPixels(combined_.data(),canvasWidth,canvasHeight,view_.data(),gpuFrameWidth_,gpuFrameHeight_,
+                            MulDiv(20,GetDpiForWindow(window),96),MulDiv(16,GetDpiForWindow(window),96));
+                        uploadCompositionPixels(context_.Get(),dst.Get(),combined_.data(),canvasWidth,{0,0,canvasWidth,canvasHeight},offset);
+                    } else {
+                        combined_.clear();
+                        const int copyW=std::min(canvasWidth,gpuFrameWidth_),copyH=std::min(canvasHeight,gpuFrameHeight_);
+                        if(copyW>0 && copyH>0) {
+                            const D3D11_BOX box{0,0,0,static_cast<UINT>(copyW),static_cast<UINT>(copyH),1};
+                            context_->CopySubresourceRegion(dst.Get(),0,static_cast<UINT>(offset.x),static_cast<UINT>(offset.y),0,gpuFrame_.Get(),0,&box);
+                        }
+                    }
+                    context_->Flush();
+                }
+                const auto ended=bitmap_->EndDraw();
+                if(FAILED(asResult) || FAILED(ended) || FAILED(device_->GetDeviceRemovedReason()))return false;
+            }
+            contentDirty_=false;
+            return SUCCEEDED(composition_->Commit());
+        }
         return presentFrame(window,nullptr,nullptr,false);
     }
 private:
@@ -185,15 +402,21 @@ private:
         contentDirty_=false;return true;
     }
     bool initialize(HWND window) {
+        hardwareDevice_=false;
         auto result=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&device_,nullptr,&context_);
-        if(FAILED(result))result=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        if(SUCCEEDED(result))hardwareDevice_=true;
+        else result=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&device_,nullptr,&context_);
+        if(SUCCEEDED(result))(void)device_.As(&device1_);
         Ptr<IDXGIDevice> dxgi;
         if(FAILED(result) || FAILED(device_.As(&dxgi)) ||
             FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&composition_))) ||
             FAILED(composition_->CreateTargetForHwnd(window,TRUE,&target_)) ||
-            FAILED(composition_->CreateVisual(&visual_)) || FAILED(target_->SetRoot(visual_.Get()))) {
+            FAILED(composition_->CreateVisual(&visual_)) ||
+            FAILED(composition_->CreateVisual(&popupVisual_)) ||
+            FAILED(visual_->AddVisual(popupVisual_.Get(),FALSE,nullptr)) ||
+            FAILED(target_->SetRoot(visual_.Get()))) {
             clear();return false;
         }
         return true;
@@ -201,11 +424,14 @@ private:
 #ifdef MUSXI_COMPOSITION_TEST
     friend struct CompositionFault;
 #endif
-    Ptr<ID3D11Device> device_;Ptr<ID3D11DeviceContext> context_;
+    Ptr<ID3D11Device> device_;Ptr<ID3D11Device1> device1_;Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> composition_;Ptr<IDCompositionTarget> target_;
-    Ptr<IDCompositionVisual> visual_;Ptr<IDCompositionSurface> bitmap_;
+    Ptr<IDCompositionVisual> visual_,popupVisual_;Ptr<IDCompositionSurface> bitmap_,popupBitmap_;
+    Ptr<ID3D11Texture2D> gpuFrame_,gpuStaging_;mutable Ptr<ID3D11Texture2D> readbackPixel_;
     int width_=0,height_=0,popupWidth_=0,popupHeight_=0;bool popupVisible_=false;RECT popupRect_{};
-    int surfaceWidth_=0,surfaceHeight_=0;
+    int surfaceWidth_=0,surfaceHeight_=0,popupSurfaceWidth_=0,popupSurfaceHeight_=0;
+    int gpuFrameWidth_=0,gpuFrameHeight_=0,gpuStagingWidth_=0,gpuStagingHeight_=0;
+    bool hardwareDevice_=false,acceleratedActive_=false;
     bool resizing_=false,regionReady_=false,regionFailed_=false;
     bool bottomAligned_=false,contentDirty_=true;
     int viewOffsetY_=0;

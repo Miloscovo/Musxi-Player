@@ -75,6 +75,53 @@ static void checkScaledFrames(HWND window) {
     }
 }
 
+static void checkAcceleratedPaint(HWND window) {
+    if(!CompositionSurface::supportsHardwareSharedTexture())return;
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    check(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context)));
+    constexpr int w=640,h=480;
+    check(SetWindowPos(window,nullptr,0,0,w,h,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)!=FALSE);
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.Usage=D3D11_USAGE_DEFAULT;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+    desc.MiscFlags=D3D11_RESOURCE_MISC_SHARED_NTHANDLE|D3D11_RESOURCE_MISC_SHARED;
+    std::vector<std::uint32_t> pixels(w*h,0x80204060u);
+    D3D11_SUBRESOURCE_DATA init{pixels.data(),static_cast<UINT>(w*4),0};
+    ComPtr<ID3D11Texture2D> sharedTex;
+    check(SUCCEEDED(device->CreateTexture2D(&desc,&init,&sharedTex)));
+    ComPtr<IDXGIResource1> res1;
+    check(SUCCEEDED(sharedTex.As(&res1)));
+    HANDLE handle=nullptr;
+    check(SUCCEEDED(res1->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ,nullptr,&handle)) && handle);
+    CompositionSurface surface;
+    int outW=0,outH=0;
+    check(surface.paintAccelerated(window,false,handle,nullptr,true,&outW,&outH));
+    check(surface.acceleratedActive() && outW==w && outH==h);
+    check(surface.alphaAt(100,100)==0x80);
+    // Partial dirty update through shared texture
+    const RECT dirty{40,50,120,90};
+    std::vector<std::uint32_t> patch(80*40,0xc0306090u);
+    const D3D11_BOX patchBox{40,50,0,120,90,1};
+    context->UpdateSubresource(sharedTex.Get(),0,&patchBox,patch.data(),80*4,0);
+    context->Flush();
+    check(surface.paintAccelerated(window,false,handle,&dirty,true));
+    check(surface.alphaAt(60,60)==0xc0 && surface.alphaAt(10,10)==0x80);
+    // Popup shared texture & hide
+    surface.popup(true,{10,10,50,50});
+    check(surface.paintAccelerated(window,true,handle,nullptr,false));
+    surface.popup(false,{});
+    // Recovery after clear()
+    surface.clear();
+    check(!surface.acceleratedActive());
+    check(surface.paintAccelerated(window,false,handle,nullptr,true));
+    check(surface.alphaAt(60,60)==0xc0);
+    CloseHandle(handle);
+}
+
 int main() {
     checkRegionUpload();
     const auto instance=GetModuleHandleW(nullptr);
@@ -177,6 +224,7 @@ int main() {
         check(surface.regionFailed());
     }
     checkScaledFrames(window);
+    checkAcceleratedPaint(window);
     DestroyWindow(window);
     UnregisterClassW(type.lpszClassName,instance);
 }

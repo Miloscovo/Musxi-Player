@@ -124,6 +124,10 @@ public:
         if(lyrics_) {if(type==PET_VIEW)presentDesktopLyrics(pixels,width,height);return;}
         presentBrowser(type==PET_POPUP,pixels,width,height,dirty);
     }
+    void OnAcceleratedPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList& dirty,const CefAcceleratedPaintInfo& info) override {
+        if(overlay_ || lyrics_ || tray_)return;
+        presentBrowserAccelerated(type==PET_POPUP,info.shared_texture_handle,dirty);
+    }
     void OnPopupShow(CefRefPtr<CefBrowser>,bool show) override {if(!lyrics_ && !overlay_)browserPopup(show,popupBounds_);}
     void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& bounds) override {popupBounds_=bounds;if(!lyrics_ && !overlay_)browserPopup(true,bounds);}
     bool OnCursorChange(CefRefPtr<CefBrowser>,CefCursorHandle cursor,cef_cursor_type_t,const CefCursorInfo&) override {
