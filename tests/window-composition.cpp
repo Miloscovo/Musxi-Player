@@ -97,6 +97,7 @@ static void checkAcceleratedPaint(HWND window) {
     check(SUCCEEDED(sharedTex.As(&res1)));
     HANDLE handle=nullptr;
     check(SUCCEEDED(res1->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ,nullptr,&handle)) && handle);
+    context->Flush();
     CompositionSurface surface;
     int outW=0,outH=0;
     check(surface.paintAccelerated(window,false,handle,nullptr,true,&outW,&outH));
@@ -110,15 +111,48 @@ static void checkAcceleratedPaint(HWND window) {
     context->Flush();
     check(surface.paintAccelerated(window,false,handle,&dirty,true));
     check(surface.alphaAt(60,60)==0xc0 && surface.alphaAt(10,10)==0x80);
-    // Popup shared texture & hide
+    // Ordinary frame (retainGpuCopy=false) must keep gpuFrame_ fresh for present() and alphaAt() (OSR-01).
+    std::vector<std::uint32_t> freshPixels(w*h,0xd0507090u);
+    D3D11_SUBRESOURCE_DATA freshInit{freshPixels.data(),static_cast<UINT>(w*4),0};
+    ComPtr<ID3D11Texture2D> freshTex;
+    check(SUCCEEDED(device->CreateTexture2D(&desc,&freshInit,&freshTex)));
+    ComPtr<IDXGIResource1> freshRes1;
+    check(SUCCEEDED(freshTex.As(&freshRes1)));
+    HANDLE freshHandle=nullptr;
+    check(SUCCEEDED(freshRes1->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ,nullptr,&freshHandle)) && freshHandle);
+    // Fresh texture created on a separate device must be flushed before cross-device OpenSharedResource read!
+    context->Flush();
+    check(surface.paintAccelerated(window,false,freshHandle,nullptr,false));
+    check(surface.present(window));
+    check(surface.alphaAt(100,100)==0xd0);
+    // Non-BGRA shared texture must be rejected (OSR-03).
+    D3D11_TEXTURE2D_DESC rgbaDesc=desc;
+    rgbaDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    ComPtr<ID3D11Texture2D> rgbaTex;
+    check(SUCCEEDED(device->CreateTexture2D(&rgbaDesc,&freshInit,&rgbaTex)));
+    ComPtr<IDXGIResource1> rgbaRes1;
+    check(SUCCEEDED(rgbaTex.As(&rgbaRes1)));
+    HANDLE rgbaHandle=nullptr;
+    check(SUCCEEDED(rgbaRes1->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ,nullptr,&rgbaHandle)) && rgbaHandle);
+    check(!surface.paintAccelerated(window,false,rgbaHandle,nullptr,false));
+    CloseHandle(rgbaHandle);
+    // Popup geometry-only update & hide (OSR-08).
     surface.popup(true,{10,10,50,50});
     check(surface.paintAccelerated(window,true,handle,nullptr,false));
+    surface.popup(true,{24,18,64,58});
+    check(surface.present(window));
     surface.popup(false,{});
+    // Software paint after accelerated paint at identical dimensions switches cleanly (OSR-06).
+    std::vector<std::uint32_t> swPixels(w*h,0xa5112233u);
+    check(surface.paint(window,false,swPixels.data(),w,h));
+    check(!surface.acceleratedActive());
+    check(surface.alphaAt(100,100)==0xa5);
     // Recovery after clear()
     surface.clear();
     check(!surface.acceleratedActive());
     check(surface.paintAccelerated(window,false,handle,nullptr,true));
     check(surface.alphaAt(60,60)==0xc0);
+    CloseHandle(freshHandle);
     CloseHandle(handle);
 }
 

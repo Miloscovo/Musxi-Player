@@ -119,24 +119,42 @@ public:
         const auto convert=[dpi](RECT r){return CefRect(MulDiv(r.left,96,dpi),MulDiv(r.top,96,dpi),MulDiv(r.right-r.left,96,dpi),MulDiv(r.bottom-r.top,96,dpi));};
         info.rect=convert(monitor.rcMonitor);info.available_rect=convert(monitor.rcWork);info.depth=32;info.depth_per_component=8;return true;
     }
-    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList& dirty,const void* pixels,int width,int height) override {
+    void OnPaint(CefRefPtr<CefBrowser> browser,PaintElementType type,const RectList& dirty,const void* pixels,int width,int height) override {
         if(overlay_) {if(type==PET_VIEW)presentFullscreenAppOverlay(testWindow_,pixels,width,height);return;}
         if(lyrics_) {if(type==PET_VIEW)presentDesktopLyrics(pixels,width,height);return;}
+        if(replaced_ || (!tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return;
         presentBrowser(type==PET_POPUP,pixels,width,height,dirty);
     }
-    void OnAcceleratedPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList& dirty,const CefAcceleratedPaintInfo& info) override {
+    void OnAcceleratedPaint(CefRefPtr<CefBrowser> browser,PaintElementType type,const RectList& dirty,const CefAcceleratedPaintInfo& info) override {
         if(overlay_ || lyrics_ || tray_)return;
-        presentBrowserAccelerated(type==PET_POPUP,info.shared_texture_handle,dirty);
+        if(replaced_ || !activeBrowser || !browser->IsSame(activeBrowser))return;
+        presentBrowserAccelerated(type==PET_POPUP,info.shared_texture_handle,info.format,dirty);
     }
-    void OnPopupShow(CefRefPtr<CefBrowser>,bool show) override {if(!lyrics_ && !overlay_)browserPopup(show,popupBounds_);}
-    void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& bounds) override {popupBounds_=bounds;if(!lyrics_ && !overlay_)browserPopup(true,bounds);}
-    bool OnCursorChange(CefRefPtr<CefBrowser>,CefCursorHandle cursor,cef_cursor_type_t,const CefCursorInfo&) override {
-        if(!testWindow_)return false;if(lyrics_ || overlay_){SetCursor(cursor);return true;}browserCursor(cursor);return true;
+    void OnPopupShow(CefRefPtr<CefBrowser> browser,bool show) override {
+        if(lyrics_ || overlay_)return;
+        if(replaced_ || (!tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return;
+        browserPopup(show,popupBounds_);
     }
-    void OnImeCompositionRangeChanged(CefRefPtr<CefBrowser>,const CefRange&,const RectList& bounds) override {if(!lyrics_ && !overlay_)browserImeBounds(bounds);}
+    void OnPopupSize(CefRefPtr<CefBrowser> browser,const CefRect& bounds) override {
+        if(lyrics_ || overlay_)return;
+        if(replaced_ || (!tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return;
+        popupBounds_=bounds;browserPopup(true,bounds);
+    }
+    bool OnCursorChange(CefRefPtr<CefBrowser> browser,CefCursorHandle cursor,cef_cursor_type_t,const CefCursorInfo&) override {
+        if(!testWindow_)return false;
+        if(lyrics_ || overlay_){SetCursor(cursor);return true;}
+        if(replaced_ || (!tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return false;
+        browserCursor(cursor);return true;
+    }
+    void OnImeCompositionRangeChanged(CefRefPtr<CefBrowser> browser,const CefRange&,const RectList& bounds) override {
+        if(lyrics_ || overlay_)return;
+        if(replaced_ || (!tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return;
+        browserImeBounds(bounds);
+    }
     void OnDraggableRegionsChanged(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
                                   const std::vector<CefDraggableRegion>& regions) override {
         if(!testWindow_ || !frame->IsMain() || frame->GetURL().ToString()!=url_)return;
+        if(replaced_ || (!overlay_ && !lyrics_ && !tray_ && (!activeBrowser || !browser->IsSame(activeBrowser))))return;
         if(!dragRegion_)dragRegion_=CreateRectRgn(0,0,0,0);
         SetRectRgn(dragRegion_,0,0,0,0);
         POINT origin{};
@@ -174,10 +192,13 @@ public:
         if(eventClients.empty())setApplicationPlayerEvents({});
         router_->OnBeforeClose(browser);subscriptions_.clear();desktopSubscriptions_.clear();overlaySubscriptions_.clear();changes_.clear();
         if(!lyrics_ && !overlay_)resetShortcutInput();
-        if(overlay_)overlayBrowsers.erase(testWindow_);else if(lyrics_)lyricsBrowser=nullptr;else activeBrowser=nullptr;
-        if(testWindow_)RemovePropW(testWindow_,DragRegionProperty);
+        if(overlay_)overlayBrowsers.erase(testWindow_);
+        else if(lyrics_)lyricsBrowser=nullptr;
+        else if(activeBrowser && activeBrowser->IsSame(browser))activeBrowser=nullptr;
+        if(testWindow_ && (overlay_ || lyrics_ || !activeBrowser))RemovePropW(testWindow_,DragRegionProperty);
         if(overlay_) {fullscreenAppOverlayClosed(testWindow_);if(shuttingDown)PostMessageW(window_,WM_CLOSE,0,0);return;}
         if(lyrics_) {desktopLyricsClosed();if(shuttingDown)PostMessageW(window_,WM_CLOSE,0,0);return;}
+        if(replaced_)return;
         if(closing_ || smoke_ || testWindow_) PostMessageW(window_,WM_CLOSE,0,0);
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,int,
@@ -576,6 +597,7 @@ public:
         return true;
     }
     void requestClose() {closing_=true;if(activeBrowser)activeBrowser->GetHost()->CloseBrowser(false);}
+    void markReplaced() {replaced_=true;}
     void deliverChange(const std::string& domain,const std::string& message) {
         const auto entries=changes_;
         for(const auto& [id,entry]:entries)if(entry.first==domain)entry.second->Success(message);
@@ -591,7 +613,7 @@ public:
         const auto entries=overlaySubscriptions_;for(const auto& entry:entries)entry.second->Success(message);
     }
 private:
-    std::string url_;HWND window_,testWindow_;bool smoke_,tray_,lyrics_,overlay_,closing_=false,recovered_=false;
+    std::string url_;HWND window_,testWindow_;bool smoke_,tray_,lyrics_,overlay_,closing_=false,recovered_=false,replaced_=false;
     HRGN dragRegion_=nullptr;
     CefRect popupBounds_;
     std::map<int64_t,std::pair<std::string,CefRefPtr<Callback>>> changes_;
@@ -654,5 +676,12 @@ bool trayBrowserReadyToClose() {return trayBrowser && trayBrowser->GetHost()->Is
 bool smokePassed() {return passed;}
 bool browserReadyToClose() {return activeBrowser && activeBrowser->GetHost()->IsReadyToBeClosed();}
 void retryBrowser() {if(activeBrowser)activeBrowser->Reload();}
+void beginMainBrowserReplace() {
+    if(!activeBrowser)return;
+    auto old=activeBrowser;
+    activeBrowser=nullptr;
+    static_cast<Client*>(old->GetHost()->GetClient().get())->markReplaced();
+    old->GetHost()->CloseBrowser(true);
+}
 CefRefPtr<CefBrowserHost> browserHost() {return activeBrowser?activeBrowser->GetHost():nullptr;}
 }

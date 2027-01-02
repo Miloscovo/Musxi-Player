@@ -60,10 +60,11 @@ HCURSOR webCursor=nullptr;
 bool mouseTracked=false,imeActive=false,releasingCapture=false,renderFailed=false;
 constexpr UINT TrayMessage=WM_APP+44;
 constexpr UINT ResizeBrowserMessage=WM_APP+45;
+constexpr UINT SoftwareFallbackMessage=WM_APP+48;
 bool resizeBrowserPending=false;
 HMONITOR frameMonitor=nullptr;
 bool windowFocused=true;
-bool acceleratedPaint=false;
+bool acceleratedPaint=false,softwareFallbackAttempted=false;
 ULONGLONG lastInputTick=0,lastFrameRateCheck=0;
 unsigned monitorRefreshFrequency(HMONITOR monitor) {
     MONITORINFOEXW info{};info.cbSize=sizeof(info);
@@ -80,7 +81,7 @@ void markUserInput(HWND hwnd) {
     const auto now=GetTickCount64();
     const bool wake=now-lastInputTick>=400;
     lastInputTick=now;
-    if(wake && hwnd)refreshAdaptiveFrameRate(hwnd);
+    if(wake && hwnd)refreshAdaptiveFrameRate(hwnd,true);
 }
 void updateWindowFrameRate(HWND hwnd,bool force=false) {
     const auto browser=musxi::cef_adapter::browserHost();if(!browser)return;
@@ -514,13 +515,42 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             exitButton=CreateWindowW(L"BUTTON",L"关闭播放器",WS_CHILD|WS_VISIBLE|WS_TABSTOP,200,140,140,44,hwnd,reinterpret_cast<HMENU>(2),instance,nullptr);
         }
         ShowWindow(recoveryText,SW_SHOW);ShowWindow(retryButton,SW_SHOW);ShowWindow(exitButton,SW_SHOW);SetFocus(retryButton);return 0;
+    case SoftwareFallbackMessage: {
+        if(!testWindow || hostClosing)return 0;
+        surface.clear();
+        musxi::cef_adapter::beginMainBrowserReplace();
+        CefWindowInfo info;
+        info.SetAsWindowless(testWindow);
+        info.shared_texture_enabled=false;
+        info.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
+        CefBrowserSettings settings;
+        settings.background_color=0;
+        settings.windowless_frame_rate=monitorFrameRate(MonitorFromWindow(testWindow,MONITOR_DEFAULTTONEAREST));
+        auto replaced=CefBrowserHost::CreateBrowserSync(info,
+            musxi::cef_adapter::makeClient(mainUrl,nativeWindow,smoke,testWindow),mainUrl,settings,nullptr,nullptr);
+        if(replaced) {
+            renderFailed=false;
+            SendMessageW(testWindow,WM_SIZE,0,0);
+            refreshAdaptiveFrameRate(testWindow,true);
+            return 0;
+        }
+        renderFailed=true;
+        if(smoke)createFailed=true;
+        PostMessageW(testWindow,musxi::cef_adapter::RecoveryFailed,0,0);
+        return 0;
+    }
     case WM_COMMAND:
         if(taskbarCommand(hwnd,wp))return 0;
         if(LOWORD(wp)==1) {
             renderFailed=false;
             ShowWindow(recoveryText,SW_HIDE);ShowWindow(retryButton,SW_HIDE);ShowWindow(exitButton,SW_HIDE);
             SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_NOREDIRECTIONBITMAP);
-            musxi::cef_adapter::retryBrowser();return 0;
+            if(musxi::cef_adapter::browserHost()) {
+                musxi::cef_adapter::retryBrowser();
+            } else {
+                PostMessageW(hwnd,SoftwareFallbackMessage,0,0);
+            }
+            return 0;
         }
         if(LOWORD(wp)==2)exitFromTray();return 0;
     case WM_CLOSE:
@@ -1005,8 +1035,23 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
     if(smoke)createFailed=true;
     PostMessageW(testWindow,RecoveryFailed,0,0);
 }
-void presentBrowserAccelerated(bool popup,void* sharedHandle,const std::vector<CefRect>& dirty) {
+void presentBrowserAccelerated(bool popup,void* sharedHandle,cef_color_type_t format,const std::vector<CefRect>& dirty) {
     if(!testWindow || renderFailed || !sharedHandle)return;
+    const auto fallbackToSoftware=[&]() {
+        if(acceleratedPaint && !softwareFallbackAttempted) {
+            softwareFallbackAttempted=true;acceleratedPaint=false;renderFailed=true;
+            std::fputs("Musxi: accelerated OSR unavailable; falling back to software OSR\n",stderr);
+            OutputDebugStringA("Musxi: accelerated OSR unavailable; falling back to software OSR\n");
+            PostMessageW(testWindow,SoftwareFallbackMessage,0,0);
+            return;
+        }
+        std::fputs("Accelerated OSR paint failed; triggering recovery\n",stderr);
+        OutputDebugStringA("Musxi: accelerated OSR paint failed\n");
+        renderFailed=true;
+        if(smoke)createFailed=true;
+        PostMessageW(testWindow,RecoveryFailed,0,0);
+    };
+    if(format!=CEF_COLOR_TYPE_BGRA_8888) {fallbackToSoftware();return;}
     RECT bounds{};
     bool hasDirty=false;
     for(const auto& r:dirty) {
@@ -1015,8 +1060,13 @@ void presentBrowserAccelerated(bool popup,void* sharedHandle,const std::vector<C
         if(!hasDirty){bounds=rect;hasDirty=true;}else UnionRect(&bounds,&bounds,&rect);
     }
     const bool retainGpu=smoke || compactTransitionRunning || GetPropW(testWindow,ResizeViewProperty)!=nullptr;
+    int reqW=0,reqH=0;
+    if(!popup && compactTransitionRunning) {
+        const int dpi=GetDpiForWindow(testWindow);
+        reqW=MulDiv(resizeView.right,dpi,96);reqH=MulDiv(resizeView.bottom,dpi,96);
+    }
     int width=0,height=0;
-    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),hasDirty?&bounds:nullptr,retainGpu,&width,&height)) {
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),hasDirty?&bounds:nullptr,retainGpu,&width,&height,reqW,reqH)) {
         if(!popup && width>0 && height>0) {
             if(compactTransitionRunning) {
                 const int dpi=GetDpiForWindow(testWindow);
@@ -1031,13 +1081,16 @@ void presentBrowserAccelerated(bool popup,void* sharedHandle,const std::vector<C
         }
         return;
     }
+    if(popup) {
+        surface.resetPopup();
+        if(surface.paintAccelerated(testWindow,true,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height))return;
+    }
     surface.clear();
-    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height))return;
-    std::fputs("Accelerated OSR paint failed; triggering recovery\n",stderr);
-    OutputDebugStringA("Musxi: accelerated OSR paint failed\n");
-    renderFailed=true;
-    if(smoke)createFailed=true;
-    PostMessageW(testWindow,RecoveryFailed,0,0);
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height,reqW,reqH)) {
+        if(popup)if(auto browser=musxi::cef_adapter::browserHost())browser->Invalidate(PET_VIEW);
+        return;
+    }
+    fallbackToSoftware();
 }
 void browserPopup(bool visible,const CefRect& bounds) {
     const int dpi=GetDpiForWindow(testWindow);

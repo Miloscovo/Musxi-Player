@@ -43,10 +43,11 @@ bool closeBrowsers();
 bool smokePassed();
 bool browserReadyToClose();
 void retryBrowser();
+void beginMainBrowserReplace();
 CefRefPtr<CefBrowserHost> browserHost();
 // Windowless paint/input helpers stay in the CEF host, outside Application/Core.
 void presentBrowser(bool popup, const void* pixels, int width, int height,const std::vector<CefRect>& dirty);
-void presentBrowserAccelerated(bool popup, void* sharedHandle, const std::vector<CefRect>& dirty);
+void presentBrowserAccelerated(bool popup, void* sharedHandle, cef_color_type_t format, const std::vector<CefRect>& dirty);
 void browserPopup(bool visible, const CefRect& bounds);
 void browserCursor(CefCursorHandle cursor);
 void browserImeBounds(const std::vector<CefRect>& bounds);
