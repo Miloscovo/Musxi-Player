@@ -60,22 +60,40 @@ HCURSOR webCursor=nullptr;
 bool mouseTracked=false,imeActive=false,releasingCapture=false,renderFailed=false;
 constexpr UINT TrayMessage=WM_APP+44;
 constexpr UINT ResizeBrowserMessage=WM_APP+45;
+constexpr UINT SoftwareFallbackMessage=WM_APP+48;
 bool resizeBrowserPending=false;
 HMONITOR frameMonitor=nullptr;
-int monitorFrameRate(HMONITOR monitor) {
+bool windowFocused=true;
+bool acceleratedPaint=false,softwareFallbackAttempted=false;
+ULONGLONG lastInputTick=0,lastFrameRateCheck=0;
+unsigned monitorRefreshFrequency(HMONITOR monitor) {
     MONITORINFOEXW info{};info.cbSize=sizeof(info);
     DEVMODEW mode{};mode.dmSize=sizeof(mode);
     if(!monitor || !GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info)) ||
-       !EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode))return musxi::cef_adapter::windowFrameRate(0);
-    return musxi::cef_adapter::windowFrameRate(mode.dmDisplayFrequency);
+       !EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode))return 0;
+    return mode.dmDisplayFrequency;
+}
+int monitorFrameRate(HMONITOR monitor) {
+    return musxi::cef_adapter::windowFrameRate(monitorRefreshFrequency(monitor));
+}
+void refreshAdaptiveFrameRate(HWND hwnd,bool force=false);
+void markUserInput(HWND hwnd) {
+    const auto now=GetTickCount64();
+    const bool wake=now-lastInputTick>=400;
+    lastInputTick=now;
+    if(wake && hwnd)refreshAdaptiveFrameRate(hwnd,true);
 }
 void updateWindowFrameRate(HWND hwnd,bool force=false) {
     const auto browser=musxi::cef_adapter::browserHost();if(!browser)return;
     const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
     if(!force && monitor==frameMonitor)return;
     frameMonitor=monitor;
-    const auto rate=monitorFrameRate(monitor);
-    if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+    if(smoke || verifyPaint || paintMetrics) {
+        const auto rate=monitorFrameRate(monitor);
+        if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+        return;
+    }
+    refreshAdaptiveFrameRate(hwnd,true);
 }
 void scheduleBrowserResize(HWND hwnd) {
     if(!resizeBrowserPending)resizeBrowserPending=PostMessageW(hwnd,ResizeBrowserMessage,0,0)!=FALSE;
@@ -212,6 +230,21 @@ bool compactTransitionWaiting=false;
 ULONGLONG compactTransitionStart=0;
 ULONGLONG compactFrameRequestTick=0;
 std::function<void(bool)> compactTransitionComplete;
+void refreshAdaptiveFrameRate(HWND hwnd,bool force) {
+    if(!hwnd || smoke || verifyPaint || paintMetrics)return;
+    const auto browser=musxi::cef_adapter::browserHost();if(!browser)return;
+    const auto now=GetTickCount64();
+    if(!force && now-lastFrameRateCheck<80)return;
+    lastFrameRateCheck=now;
+    const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    frameMonitor=monitor;
+    using musxi::cef_adapter::FrameRateMode;
+    const auto mode=(!IsWindowVisible(hwnd) || IsIconic(hwnd))?FrameRateMode::Hidden:
+        (!windowFocused && !compactTransitionRunning)?FrameRateMode::Unfocused:
+        (compactTransitionRunning || (now-lastInputTick<450))?FrameRateMode::Active:FrameRateMode::Steady;
+    const auto rate=musxi::cef_adapter::adaptiveWindowFrameRate(monitorRefreshFrequency(monitor),mode,acceleratedPaint);
+    if(browser->GetWindowlessFrameRate()!=rate)browser->SetWindowlessFrameRate(rate);
+}
 void finishCompactTransition(bool success=true) {
     if(!compactTransitionRunning)return;
     compactTransitionRunning=false;compactTransitionWaiting=false;KillTimer(testWindow,103);
@@ -227,7 +260,7 @@ void finishCompactTransition(bool success=true) {
         else {const auto& r=compactTransitionFrom;SetWindowPos(testWindow,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);}
     }
     if(!surface.present(testWindow))PostMessageW(testWindow,musxi::cef_adapter::RecoveryFailed,0,0);
-    surface.setResizing(false);scheduleBrowserResize(testWindow);
+    surface.setResizing(false);scheduleBrowserResize(testWindow);refreshAdaptiveFrameRate(testWindow,true);
     auto complete=std::move(compactTransitionComplete);
     if(complete)complete(success);
 }
@@ -327,11 +360,13 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
-    case WM_SETFOCUS: if(browser)browser->SetFocus(true);return 0;
-    case WM_KILLFOCUS: if(browser){browser->SetFocus(false);if(imeActive)browser->ImeCancelComposition();}imeActive=false;return 0;
+    case WM_ACTIVATE: windowFocused=LOWORD(wp)!=WA_INACTIVE;refreshAdaptiveFrameRate(hwnd,true);break;
+    case WM_SETFOCUS: windowFocused=true;if(browser)browser->SetFocus(true);refreshAdaptiveFrameRate(hwnd,true);return 0;
+    case WM_KILLFOCUS: windowFocused=false;if(browser){browser->SetFocus(false);if(imeActive)browser->ImeCancelComposition();}imeActive=false;refreshAdaptiveFrameRate(hwnd,true);return 0;
     case WM_SETCURSOR: if(LOWORD(lp)==HTCLIENT){SetCursor(webCursor?webCursor:LoadCursorW(nullptr,IDC_ARROW));return TRUE;}break;
     case WM_MOUSEMOVE:
         if(browser) {
+            markUserInput(hwnd);
             if(!mouseTracked){TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);mouseTracked=true;}
             browser->SendMouseMoveEvent(mouseEvent(hwnd,lp),false);
         }return 0;
@@ -340,6 +375,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
     case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
         if(browser) {
+            markUserInput(hwnd);
             const bool up=msg==WM_LBUTTONUP || msg==WM_RBUTTONUP || msg==WM_MBUTTONUP;
             const auto button=(msg==WM_RBUTTONDOWN || msg==WM_RBUTTONUP || msg==WM_RBUTTONDBLCLK)?MBT_RIGHT:
                 (msg==WM_MBUTTONDOWN || msg==WM_MBUTTONUP || msg==WM_MBUTTONDBLCLK)?MBT_MIDDLE:MBT_LEFT;
@@ -352,11 +388,12 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }return 0;
     case WM_CAPTURECHANGED: if(browser && !releasingCapture)browser->SendCaptureLostEvent();return 0;
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
-        if(browser) {const auto event=mouseEvent(hwnd,lp,true);const int delta=GET_WHEEL_DELTA_WPARAM(wp);
+        if(browser) {markUserInput(hwnd);const auto event=mouseEvent(hwnd,lp,true);const int delta=GET_WHEEL_DELTA_WPARAM(wp);
             browser->SendMouseWheelEvent(event,msg==WM_MOUSEHWHEEL?delta:0,msg==WM_MOUSEWHEEL?delta:0);}
         return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: case WM_CHAR: case WM_SYSCHAR:
         if(browser) {
+            markUserInput(hwnd);
             CefKeyEvent key;key.windows_key_code=static_cast<int>(wp);key.native_key_code=static_cast<int>(lp);key.modifiers=modifiers();
             key.is_system_key=msg==WM_SYSKEYDOWN || msg==WM_SYSKEYUP || msg==WM_SYSCHAR;
             key.type=(msg==WM_CHAR || msg==WM_SYSCHAR)?KEYEVENT_CHAR:(msg==WM_KEYUP || msg==WM_SYSKEYUP)?KEYEVENT_KEYUP:KEYEVENT_RAWKEYDOWN;
@@ -391,6 +428,7 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_SHOWWINDOW: surface.invalidateRegion();break;
     case WM_DISPLAYCHANGE: surface.invalidateRegion();updateWindowFrameRate(hwnd,true);break;
     case WM_ENTERSIZEMOVE: {
+        markUserInput(hwnd);
         finishCompactTransition();
         surface.setBottomAligned(false);
         KillTimer(hwnd,102);
@@ -442,6 +480,8 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_SIZE: {
         surface.invalidateRegion();
         if(wp==SIZE_MINIMIZED)KillTimer(hwnd,102);
+        else markUserInput(hwnd);
+        refreshAdaptiveFrameRate(hwnd,true);
         if(browser) {
             browser->WasHidden(wp==SIZE_MINIMIZED);
             if(wp!=SIZE_MINIMIZED) {
@@ -475,13 +515,42 @@ LRESULT CALLBACK testProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             exitButton=CreateWindowW(L"BUTTON",L"关闭播放器",WS_CHILD|WS_VISIBLE|WS_TABSTOP,200,140,140,44,hwnd,reinterpret_cast<HMENU>(2),instance,nullptr);
         }
         ShowWindow(recoveryText,SW_SHOW);ShowWindow(retryButton,SW_SHOW);ShowWindow(exitButton,SW_SHOW);SetFocus(retryButton);return 0;
+    case SoftwareFallbackMessage: {
+        if(!testWindow || hostClosing)return 0;
+        surface.clear();
+        musxi::cef_adapter::beginMainBrowserReplace();
+        CefWindowInfo info;
+        info.SetAsWindowless(testWindow);
+        info.shared_texture_enabled=false;
+        info.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
+        CefBrowserSettings settings;
+        settings.background_color=0;
+        settings.windowless_frame_rate=monitorFrameRate(MonitorFromWindow(testWindow,MONITOR_DEFAULTTONEAREST));
+        auto replaced=CefBrowserHost::CreateBrowserSync(info,
+            musxi::cef_adapter::makeClient(mainUrl,nativeWindow,smoke,testWindow),mainUrl,settings,nullptr,nullptr);
+        if(replaced) {
+            renderFailed=false;
+            SendMessageW(testWindow,WM_SIZE,0,0);
+            refreshAdaptiveFrameRate(testWindow,true);
+            return 0;
+        }
+        renderFailed=true;
+        if(smoke)createFailed=true;
+        PostMessageW(testWindow,musxi::cef_adapter::RecoveryFailed,0,0);
+        return 0;
+    }
     case WM_COMMAND:
         if(taskbarCommand(hwnd,wp))return 0;
         if(LOWORD(wp)==1) {
             renderFailed=false;
             ShowWindow(recoveryText,SW_HIDE);ShowWindow(retryButton,SW_HIDE);ShowWindow(exitButton,SW_HIDE);
             SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_NOREDIRECTIONBITMAP);
-            musxi::cef_adapter::retryBrowser();return 0;
+            if(musxi::cef_adapter::browserHost()) {
+                musxi::cef_adapter::retryBrowser();
+            } else {
+                PostMessageW(hwnd,SoftwareFallbackMessage,0,0);
+            }
+            return 0;
         }
         if(LOWORD(wp)==2)exitFromTray();return 0;
     case WM_CLOSE:
@@ -524,6 +593,7 @@ void ready(void* window) {
             IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED)));
         SetWindowPos(testWindow,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
         info.SetAsWindowless(testWindow);
+        if(acceleratedPaint)info.shared_texture_enabled=true;
     } else info.SetAsPopup(nullptr,"Musxi Player - CEF Preview");
     info.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
     if(preview)info.bounds=CefRect(160,120,960,680);
@@ -547,7 +617,7 @@ void ready(void* window) {
     if(browser && !preview && !syncFullscreenAppOverlayWindows()) {fullscreenAppOverlayVisible=false;syncFullscreenAppOverlayWindows();}
 }
 void tick() {
-    if(testWindow)updateTaskbar(testWindow);
+    if(testWindow){updateTaskbar(testWindow);refreshAdaptiveFrameRate(testWindow);}
     if(!hostClosing) {
         musxi::cef_adapter::publishApplicationChanges();
         musxi::cef_adapter::updateSystemMedia();
@@ -622,6 +692,9 @@ int run(HINSTANCE instance,int show,void* sandbox) {
     partialPaint=!preview && !updateFixture && !command->HasSwitch("cef-full-paint");
     verifyPaint=smoke && testApp && command->HasSwitch("cef-verify-paint");
     if(verifyPaint && !partialPaint)return 2;
+    acceleratedPaint=!preview && !command->HasSwitch("cef-software-paint") &&
+        !command->HasSwitch("cef-full-paint") && !verifyPaint && !paintMetrics &&
+        CompositionSurface::supportsHardwareSharedTexture();
     if(resourceSmoke && (preview || updateFixture || desktopSmoke))return 2;
     const bool serial=catalogSmoke && command->GetSwitchValue("cef-catalog-smoke").ToString()=="serial";
     const auto data=catalogSmoke?std::filesystem::temp_directory_path()/L"catalog-fixture":
@@ -848,7 +921,7 @@ bool setMainWindowCompact(bool compact,int height,std::function<void(bool)> comp
         }
     }
     if(!animate || !SetTimer(testWindow,103,USER_TIMER_MINIMUM,nullptr))finishCompactTransition();
-    else if(auto browser=musxi::cef_adapter::browserHost()){browser->WasHidden(false);browser->WasResized();browser->Invalidate(PET_VIEW);}
+    else if(auto browser=musxi::cef_adapter::browserHost()){refreshAdaptiveFrameRate(testWindow,true);browser->WasHidden(false);browser->WasResized();browser->Invalidate(PET_VIEW);}
     return true;
 }
 void presentDesktopLyrics(const void*,int,int) {} // Retained for the legacy CEF client interface.
@@ -961,6 +1034,63 @@ void presentBrowser(bool popup,const void* pixels,int width,int height,const std
     renderFailed=true;
     if(smoke)createFailed=true;
     PostMessageW(testWindow,RecoveryFailed,0,0);
+}
+void presentBrowserAccelerated(bool popup,void* sharedHandle,cef_color_type_t format,const std::vector<CefRect>& dirty) {
+    if(!testWindow || renderFailed || !sharedHandle)return;
+    const auto fallbackToSoftware=[&]() {
+        if(acceleratedPaint && !softwareFallbackAttempted) {
+            softwareFallbackAttempted=true;acceleratedPaint=false;renderFailed=true;
+            std::fputs("Musxi: accelerated OSR unavailable; falling back to software OSR\n",stderr);
+            OutputDebugStringA("Musxi: accelerated OSR unavailable; falling back to software OSR\n");
+            PostMessageW(testWindow,SoftwareFallbackMessage,0,0);
+            return;
+        }
+        std::fputs("Accelerated OSR paint failed; triggering recovery\n",stderr);
+        OutputDebugStringA("Musxi: accelerated OSR paint failed\n");
+        renderFailed=true;
+        if(smoke)createFailed=true;
+        PostMessageW(testWindow,RecoveryFailed,0,0);
+    };
+    if(format!=CEF_COLOR_TYPE_BGRA_8888) {fallbackToSoftware();return;}
+    RECT bounds{};
+    bool hasDirty=false;
+    for(const auto& r:dirty) {
+        if(r.x<0 || r.y<0 || r.width<=0 || r.height<=0) {hasDirty=false;bounds={};break;}
+        const RECT rect{r.x,r.y,r.x+r.width,r.y+r.height};
+        if(!hasDirty){bounds=rect;hasDirty=true;}else UnionRect(&bounds,&bounds,&rect);
+    }
+    const bool retainGpu=smoke || compactTransitionRunning || GetPropW(testWindow,ResizeViewProperty)!=nullptr;
+    int reqW=0,reqH=0;
+    if(!popup && compactTransitionRunning) {
+        const int dpi=GetDpiForWindow(testWindow);
+        reqW=MulDiv(resizeView.right,dpi,96);reqH=MulDiv(resizeView.bottom,dpi,96);
+    }
+    int width=0,height=0;
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),hasDirty?&bounds:nullptr,retainGpu,&width,&height,reqW,reqH)) {
+        if(!popup && width>0 && height>0) {
+            if(compactTransitionRunning) {
+                const int dpi=GetDpiForWindow(testWindow);
+                if(std::abs(width-MulDiv(resizeView.right,dpi,96))<=2 && std::abs(height-MulDiv(resizeView.bottom,dpi,96))<=2) {
+                    if(compactTransitionWaiting){compactTransitionWaiting=false;compactTransitionStart=GetTickCount64();}
+                }
+            }
+            RECT client{};GetClientRect(testWindow,&client);
+            if(!compactTransitionRunning && std::abs(client.right-width)<=1 && std::abs(client.bottom-height)<=1) {
+                KillTimer(testWindow,102);surface.setBottomAligned(false);
+            }
+        }
+        return;
+    }
+    if(popup) {
+        surface.resetPopup();
+        if(surface.paintAccelerated(testWindow,true,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height))return;
+    }
+    surface.clear();
+    if(surface.paintAccelerated(testWindow,popup,static_cast<HANDLE>(sharedHandle),nullptr,retainGpu,&width,&height,reqW,reqH)) {
+        if(popup)if(auto browser=musxi::cef_adapter::browserHost())browser->Invalidate(PET_VIEW);
+        return;
+    }
+    fallbackToSoftware();
 }
 void browserPopup(bool visible,const CefRect& bounds) {
     const int dpi=GetDpiForWindow(testWindow);
