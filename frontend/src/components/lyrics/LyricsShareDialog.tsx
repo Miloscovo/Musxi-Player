@@ -60,18 +60,22 @@ export default function LyricsShareDialog({
   const [previewUrl, setPreviewUrl] = useState('');
   const [feedback, setFeedback] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const defaultShowTranslationRef = useRef(defaultShowTranslation);
+  defaultShowTranslationRef.current = defaultShowTranslation;
 
   useEffect(() => {
     if (!open) return;
-    setSelected(defaultShareSelection(lines, activeIndex));
-    setShowTranslation(defaultShowTranslation);
+    setSelected(defaultShareSelection(lines, activeIndexRef.current));
+    setShowTranslation(defaultShowTranslationRef.current);
     setFeedback('');
     const raf = requestAnimationFrame(() => {
       const selectedItem = listRef.current?.querySelector<HTMLElement>('.lyrics-share-line-item[aria-pressed="true"]');
       selectedItem?.scrollIntoView({ block: 'center' });
     });
     return () => cancelAnimationFrame(raf);
-  }, [open, activeIndex, defaultShowTranslation, lines]);
+  }, [open, lines]);
 
   useEffect(() => {
     if (!open || !coverDataUrl) {

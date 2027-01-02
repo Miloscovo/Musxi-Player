@@ -86,6 +86,9 @@ export default function QueueDrawer({
     lowPowerMode ||
     (typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    if (reducedMotion && drawerRef.current) delete drawerRef.current.dataset.animating;
+  }, [reducedMotion]);
   const transition = {
     duration: reducedMotion ? 0 : 0.22,
     ease: [0.22, 1, 0.36, 1] as const,
@@ -119,6 +122,12 @@ export default function QueueDrawer({
           animate={{ opacity: 1, x: 0 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28 }}
           transition={transition}
+          onAnimationStart={() => {
+            if (!reducedMotion && drawerRef.current) drawerRef.current.dataset.animating = 'true';
+          }}
+          onAnimationComplete={() => {
+            if (drawerRef.current) delete drawerRef.current.dataset.animating;
+          }}
         >
           {liquidGlass && <LiquidGlassSurface />}
           <QueueListContent

@@ -177,6 +177,8 @@ export default function LyricsView({
   const lowPower = useDocumentLowPower();
   const [display] = useLyricsDisplay();
   const [background] = useLyricsBackground();
+  const backgroundRef = useRef(background);
+  backgroundRef.current = background;
   const [playerStyle] = usePlayerStyle();
   const [lyricsLayout, setLyricsLayout] = useLyricsLayout();
   const [viewportWidth, setViewportWidth] = useState(() =>
@@ -221,12 +223,13 @@ export default function LyricsView({
     (url: string, color: string, image: string, element?: HTMLImageElement) => {
       if (element) coverElementRef.current = { url, image, element };
       const suppressHeavy = lowPowerModeRef.current;
+      const mode = backgroundRef.current;
       setCoverColor({
         url,
         color,
         image,
-        blurredImage: !suppressHeavy && element ? createBlurredCoverDataUrl(element) : '',
-        aurora: !suppressHeavy && element ? sampleAuroraPalette(element) : null,
+        blurredImage: !suppressHeavy && mode === 'cover' && element ? createBlurredCoverDataUrl(element) : '',
+        aurora: !suppressHeavy && mode === 'aurora' && element ? sampleAuroraPalette(element) : null,
       });
     },
     [],
@@ -236,12 +239,13 @@ export default function LyricsView({
       const url = now?.cover || '';
       const image = event.target.currentSrc;
       coverElementRef.current = { url, image, element: event.target };
+      const mode = backgroundRef.current;
       setCoverColor({
         url,
         color: sampleCoverColor(event.target),
         image,
-        blurredImage: lowPowerMode ? '' : createBlurredCoverDataUrl(event.target),
-        aurora: lowPowerMode ? null : sampleAuroraPalette(event.target),
+        blurredImage: !lowPowerMode && mode === 'cover' ? createBlurredCoverDataUrl(event.target) : '',
+        aurora: !lowPowerMode && mode === 'aurora' ? sampleAuroraPalette(event.target) : null,
       });
     }
   }
@@ -310,7 +314,7 @@ export default function LyricsView({
     };
   }, []);
   const isVisible = pageVisible && docVisible;
-  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && isVisible;
+  const wordAnimate = wordLyricsEnabled && !lowPower && !reduced && isVisible && hasFocus;
   const wasVisibleRef = useRef(isVisible);
   const animateStage = !lowPowerMode && playing && present && isVisible && hasFocus;
   const activeAurora = !lowPowerMode && auroraActive && now?.cover && coverColor.url === now.cover ? coverColor.aurora : null;
