@@ -33,6 +33,19 @@ import type { LibraryState } from '../native/library';
 import { usePlayerPosition, usePlayerPositionSelector } from '../stores/playerStore';
 
 const origins: Record<string, string> = { 'lrc-file': '本地歌词文件', embedded: '内嵌歌词', online: '在线歌词', cache: '在线歌词', matched: '指定歌词' };
+const compactOrigins: Record<string, string> = { 'lrc-file': '本地', embedded: '内嵌', online: '在线', cache: '在线', matched: '指定' };
+
+function compactTranslationText(text: string): string {
+  if (!text) return '';
+  if (text.includes('网络') || text.includes('请求失败') || text.includes('获取翻译失败')) return '译文获取失败';
+  if (text.includes('超时')) return '译文超时';
+  if (text.includes('更新失败')) return '译文更新失败';
+  if (text.includes('暂无翻译')) return '暂无译文';
+  if (text.includes('暂不支持')) return '不支持翻译';
+  if (text.includes('版本不一致')) return '版本不一致';
+  if (text.includes('无法使用')) return '译文异常';
+  return text;
+}
 
 function createBlurredCoverDataUrl(image: HTMLImageElement): string {
   if (typeof document === 'undefined' || !image.naturalWidth || !image.naturalHeight) return '';
@@ -187,7 +200,7 @@ export default function LyricsView({
     const element = title.current;
     if (!element) return;
     const measure = () => {
-      const button = element.querySelector<HTMLElement>(':scope>button[data-variant=secondary]');
+      const button = element.querySelector<HTMLElement>('.lyrics-match-btn');
       const style = button && getComputedStyle(button);
       setTitleHeight(element.getBoundingClientRect().height - (button ? button.getBoundingClientRect().height + parseFloat(style!.marginTop) + parseFloat(style!.marginBottom) : 0));
     };
@@ -575,43 +588,59 @@ export default function LyricsView({
           </div>
         )}
         <div ref={title} className="lyrics-title">
-          <h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
-          <p>{now?.artist}</p>
-          {lyrics && origins[lyrics.origin] && <span className="lyrics-origin">{origins[lyrics.origin]}</span>}
-          {trackId.startsWith('local:') && (
-            <Button variant="secondary" size="sm" onClick={() => setMatching(true)}>
-              {lyrics?.kind === 'none' ? '搜索歌词' : '选择 / 替换歌词'}
-            </Button>
-          )}
-          {(translated || hint.text || hint.action) && (
-            <div className="lyrics-translation">
-              {translated && (
-                <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
-                  onClick={() => setShowTranslation(!showTranslation)}>
-                  <span aria-hidden="true" />显示翻译
-                </Button>
-              )}
-              {hint.action === 'recheck' && (
-                <TooltipProvider delayDuration={400}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
-                        data-pending={hint.pending || undefined} onClick={retryTranslation}>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></svg>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-              {hint.text && <span className={`lyrics-translation-status${hint.transient ? ' transient' : ''}`} role="status">{hint.text}</span>}
-              {hint.action === 'retry' && (
-                <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} onClick={retryTranslation}>
-                  {lyrics?.translation === 'available' ? '重试' : '重试获取翻译'}
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="lyrics-title-primary">
+            <h2 title={now?.name}>{now?.name || '尚未选择歌曲'}</h2>
+            {lyrics && origins[lyrics.origin] && (
+              <span className="lyrics-origin" title={origins[lyrics.origin]}>
+                {effectiveLayout === 'centered' ? compactOrigins[lyrics.origin] : origins[lyrics.origin]}
+              </span>
+            )}
+          </div>
+          <div className="lyrics-title-secondary">
+            {now?.artist && <p title={now.artist}>{now.artist}</p>}
+            {trackId.startsWith('local:') && (
+              <Button variant="secondary" size="sm" className="lyrics-match-btn" onClick={() => setMatching(true)}>
+                {lyrics?.kind === 'none' ? '搜索歌词' : '替换歌词'}
+              </Button>
+            )}
+            {(translated || hint.text || hint.action) && (
+              <div className="lyrics-translation">
+                {translated && (
+                  <Button variant="unstyled" className="lyrics-translation-toggle" role="switch" aria-checked={showTranslation}
+                    onClick={() => setShowTranslation(!showTranslation)}>
+                    <span aria-hidden="true" />{effectiveLayout === 'centered' ? '译文' : '显示翻译'}
+                  </Button>
+                )}
+                {hint.action === 'recheck' && (
+                  <TooltipProvider delayDuration={400}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button variant="unstyled" className="lyrics-translation-recheck" aria-label="重新检查翻译" disabled={hint.pending}
+                          data-pending={hint.pending || undefined} onClick={retryTranslation}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></svg>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" className="compact">重新检查翻译</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+                {hint.text && (
+                  <span
+                    className={`lyrics-translation-status${hint.transient ? ' transient' : ''}`}
+                    role="status"
+                    title={effectiveLayout === 'centered' ? hint.text : undefined}
+                  >
+                    {effectiveLayout === 'centered' ? compactTranslationText(hint.text) : hint.text}
+                  </span>
+                )}
+                {hint.action === 'retry' && (
+                  <Button variant="unstyled" className="lyrics-translation-retry" disabled={hint.pending} title={hint.text || undefined} onClick={retryTranslation}>
+                    {effectiveLayout === 'centered' || lyrics?.translation === 'available' ? '重试' : '重试获取翻译'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         {bottomOffset > 0 && effectiveLayout === 'split' && onTogglePlay && (
           <div className="lyrics-inline-controls">
